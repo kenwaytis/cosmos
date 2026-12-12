@@ -114,13 +114,24 @@ fn clock(ms: i64) -> String {
         .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
         .unwrap_or_default()
 }
+fn session_title(name: &str) -> String {
+    if name == "New session" {
+        tr(name).into()
+    } else {
+        timeline::single_line(name)
+    }
+}
+fn activity(text: &str) -> String {
+    let action = text.split("  ").next().unwrap_or_default();
+    timeline::single_line(conversation::tool_name(action).1)
+}
 fn age(ms: i64) -> String {
     let d = (chrono::Utc::now().timestamp_millis() - ms) / 1000;
     match d {
-        ..60 => "now".into(),
-        60..3600 => format!("{}m", d / 60),
-        3600..86400 => format!("{}h", d / 3600),
-        _ => format!("{}d", d / 86400),
+        ..60 => tr("now").into(),
+        60..3600 => format!("{}{}", d / 60, tr("m")),
+        3600..86400 => format!("{}{}", d / 3600, tr("h")),
+        _ => format!("{}{}", d / 86400, tr("d")),
     }
 }
 fn click(id: impl Into<ElementId>, action: Do, cx: &Context<Desk>) -> Stateful<Div> {
@@ -146,6 +157,7 @@ impl Desk {
     ) -> Stateful<Div> {
         let p = self.ink();
         let tip = match icon {
+            I::Plus if matches!(action, Do::Attach) => "Attach image",
             I::Plus => "New session",
             I::Settings => "Settings",
             I::PanelLeft => "Toggle sidebar",
@@ -154,6 +166,9 @@ impl Desk {
             I::Sun => "Light theme",
             I::LayoutGrid => "All workspaces",
             I::Command | I::Ellipsis => "Session actions",
+            I::Square => "Stop",
+            I::Zap if matches!(action, Do::Send(true)) => "Steer",
+            I::SlidersHorizontal if matches!(action, Do::Open(Menu::Effort)) => "Reasoning",
             I::Copy => "Copy",
             I::GitFork => "Fork through here",
             I::ArrowDown => "Jump to latest",
@@ -163,7 +178,7 @@ impl Desk {
         };
         click(id, action, cx)
             .when(text.is_empty() && !tip.is_empty(), |d| {
-                d.tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip).build(w, cx))
+                d.tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tr(tip)).build(w, cx))
             })
             .flex_shrink_0()
             .justify_center()
@@ -175,7 +190,9 @@ impl Desk {
             .text_size(px(13.))
             .hover(move |d| d.bg(rgb(p.hover)).text_color(rgb(p.fg)))
             .child(glyph(icon, 15.))
-            .when(!text.is_empty(), |d| d.child(text.to_owned()))
+            .when(!text.is_empty(), |d| {
+                d.child(div().min_w_0().truncate().child(tr(text).to_owned()))
+            })
     }
     fn primary(
         &self,
@@ -197,7 +214,7 @@ impl Desk {
             .text_color(rgb(0xffffff))
             .hover(|d| d.bg(rgb(0xa64626)))
             .child(glyph(icon, 16.))
-            .when(!text.is_empty(), |d| d.child(text.to_owned()))
+            .when(!text.is_empty(), |d| d.child(tr(text).to_owned()))
     }
     fn sidebar(&self, cx: &Context<Self>) -> AnyElement {
         let p = self.ink();
@@ -230,13 +247,13 @@ impl Desk {
                             .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(if n == 0 {
-                                "This computer".into()
+                                tr("This computer").into()
                             } else {
                                 host.name.clone()
                             }),
                     )
                     .when(active > 0, |d| {
-                        d.child(label(format!("{active} live"), p.green))
+                        d.child(label(format!("{active} {}", tr("running")), p.green))
                     })
                     .child(self.button(("plus", n), I::Plus, "", Do::HostNew(n), cx)),
             );
@@ -244,9 +261,9 @@ impl Desk {
                 tree = tree.child(
                     label(
                         if m.error.is_empty() {
-                            "Connecting…".into()
+                            tr("Connecting…").into()
                         } else {
-                            clip(&m.error, 170)
+                            clip(&diagnostic(&m.error), 170)
                         },
                         p.red,
                     )
@@ -353,7 +370,7 @@ impl Desk {
                                 .text_color(rgb(if selected { p.accent } else { p.soft }))
                                 .child(indicator),
                         )
-                        .child(grow().truncate().child(item.title.clone()))
+                        .child(grow().truncate().child(session_title(&item.title)))
                         .child(
                             label(
                                 if item.queued > 0 {
@@ -448,16 +465,16 @@ impl Desk {
         all.sort_by_key(|(_, s)| (s.state != "running", !s.pinned, -s.updated));
         let live = all.iter().filter(|(_, s)| s.state == "running").count();
         let mut content=col().max_w(px(760.)).w_full().gap_2().pb_12().pt(px(62.))
-            .child(row().gap_2().child(mark(26.)).child(label("COSMOS   /   OVERVIEW",p.accent).font_weight(FontWeight::SEMIBOLD)))
-            .child(div().mt_3().text_size(px(31.)).font_weight(FontWeight::MEDIUM).child(if all.is_empty(){"Where shall we work?"}else{"Across your workspaces"}))
-            .child(div().text_size(px(15.)).text_color(rgb(p.dim)).child(if all.is_empty(){"Choose a project to start. Your sessions stay on the machine that runs them.".into()}else{{let online=self.machines.iter().filter(|m|m.online).count();format!("{online} host{} online     /     {live} running     /     {} session{}",if online==1{""}else{"s"},all.len(),if all.len()==1{""}else{"s"})}}))
+            .child(row().gap_2().child(mark(26.)).child(label(tr("COSMOS   /   OVERVIEW"),p.accent).font_weight(FontWeight::SEMIBOLD)))
+            .child(div().mt_3().text_size(px(31.)).font_weight(FontWeight::MEDIUM).child(if all.is_empty(){tr("Where shall we work?")}else{tr("Across your workspaces")}))
+            .child(div().text_size(px(15.)).text_color(rgb(p.dim)).child(if all.is_empty(){tr("Choose a project to start. Your sessions stay on the machine that runs them.").into()}else{{let online=self.machines.iter().filter(|m|m.online).count();format!("{online} {}   /   {live} {}   /   {} {}",tr("online"),tr("running"),all.len(),tr("sessions"))}}))
             .child(row().mt_4().mb_8().gap_2().flex_wrap().when(!all.is_empty(),|d|d.child(self.primary("batch",I::Layers,"Run across projects",Do::Open(Menu::Dispatch),cx))).child(self.button("open",I::FolderOpen,"Open folder",Do::Pick,cx)).child(self.button("ssh",I::Server,"Connect over SSH",Do::Open(Menu::Settings),cx)));
         if all.is_empty() {
             for (i, (icon, title, body)) in [
                 (
                     I::SlidersHorizontal,
                     "Choose a model",
-                    "Configure an API or a local model in config.toml.",
+                    "Connect ChatGPT, DeepSeek or a local model.",
                 ),
                 (
                     I::Terminal,
@@ -474,21 +491,29 @@ impl Desk {
             .enumerate()
             {
                 content = content.child(
-                    click(("tip", i), Do::Open(Menu::Settings), cx)
-                        .w_full()
-                        .gap_4()
-                        .py_4()
-                        .border_t_1()
-                        .border_color(rgb(p.line))
-                        .child(div().text_color(rgb(p.accent)).child(glyph(icon, 18.)))
-                        .child(
-                            col()
-                                .gap_1()
-                                .flex_1()
-                                .child(div().font_weight(FontWeight::MEDIUM).child(title))
-                                .child(label(body, p.dim).text_size(px(13.))),
-                        )
-                        .child(glyph(I::ChevronRight, 14.)),
+                    click(
+                        ("tip", i),
+                        Do::Open(if i == 0 {
+                            Menu::Providers
+                        } else {
+                            Menu::Settings
+                        }),
+                        cx,
+                    )
+                    .w_full()
+                    .gap_4()
+                    .py_4()
+                    .border_t_1()
+                    .border_color(rgb(p.line))
+                    .child(div().text_color(rgb(p.accent)).child(glyph(icon, 18.)))
+                    .child(
+                        col()
+                            .gap_1()
+                            .flex_1()
+                            .child(div().font_weight(FontWeight::MEDIUM).child(tr(title)))
+                            .child(label(tr(body), p.dim).text_size(px(13.))),
+                    )
+                    .child(glyph(I::ChevronRight, 14.)),
                 );
             }
         } else {
@@ -517,12 +542,16 @@ impl Desk {
                                 div()
                                     .truncate()
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(s.title.clone()),
+                                    .child(session_title(&s.title)),
                             )
                             .child(label(
                                 format!(
                                     "{}  /  {}   ·   {}",
-                                    self.hosts[n].name,
+                                    if n == 0 {
+                                        tr("This computer")
+                                    } else {
+                                        &self.hosts[n].name
+                                    },
                                     leaf(&s.path),
                                     s.model
                                 ),
@@ -531,12 +560,12 @@ impl Desk {
                     )
                     .when(!s.activity.is_empty(), |d| {
                         d.child(
-                            label(s.activity.clone(), p.green)
+                            label(activity(&s.activity), p.green)
                                 .truncate()
                                 .max_w(relative(0.32)),
                         )
                     })
-                    .child(label(s.state.clone(), p.status(&s.state)))
+                    .child(label(tr(&s.state).to_owned(), p.status(&s.state)))
                     .child(label(age(s.updated), p.soft).w(px(44.)).text_right()),
                 );
             }
@@ -550,189 +579,12 @@ impl Desk {
             .child(row().justify_center().child(content))
             .into_any_element()
     }
-    fn timeline_item(&self, ix: usize, cx: &Context<Self>) -> AnyElement {
-        let p = self.ink();
-        let snap = self.data();
-        let mut item = col().w_full().max_w(px(858.)).gap_2().px_7().py_3();
-        let Some(e) = snap.entries.get(ix) else {
-            if !snap.live.action.is_empty() {
-                item = item
-                    .child(
-                        row()
-                            .gap_2()
-                            .child(dot(p.green))
-                            .child(label(snap.live.action.clone(), p.green).truncate()),
-                    )
-                    .child(div().child(snap.live.text.clone()));
-            } else if ix == 0 {
-                item=item.pt(px(64.)).child(div().text_color(rgb(p.accent)).child(glyph(I::Orbit,26.))).child(div().text_size(px(25.)).font_weight(FontWeight::MEDIUM).child("A fresh session")).child(label("Describe a task below. Use Shift + Enter for a new line, or ! to run a command.",p.dim).text_size(px(14.)));
-                if let Some(s) = self.current() {
-                    item = item.child(label(s.path.clone(), p.soft).mt_2());
-                }
-            }
-            return row().justify_center().child(item).into_any_element();
-        };
-        let kind = e.kind.as_str();
-        if kind == "assistant" && e.text.is_empty() {
-            return div().h(px(1.)).into_any_element();
-        }
-        if kind == "tool" {
-            let name = e.data["name"].as_str().unwrap_or("tool");
-            let arg = e.data["args"].as_str().unwrap_or_default();
-            let parsed = serde_json::from_str::<serde_json::Value>(arg).unwrap_or_default();
-            let detail = parsed["path"]
-                .as_str()
-                .or(parsed["command"].as_str())
-                .unwrap_or(arg);
-            let open = self.expanded.contains(&e.seq);
-            let bad = e.data["failed"] == true;
-            let mut block = col()
-                .rounded_lg()
-                .bg(rgb(p.sidebar))
-                .border_1()
-                .border_color(rgb(p.line));
-            block = block.child(
-                click(("tool", ix), Do::ToggleTool(e.seq), cx)
-                    .px_3()
-                    .gap_2()
-                    .h(px(35.))
-                    .text_size(px(13.))
-                    .text_color(rgb(if bad { p.red } else { p.dim }))
-                    .child(glyph(
-                        if open {
-                            I::ChevronDown
-                        } else {
-                            I::ChevronRight
-                        },
-                        14.,
-                    ))
-                    .child(glyph(
-                        if name == "shell" {
-                            I::Terminal
-                        } else {
-                            I::FileCode
-                        },
-                        14.,
-                    ))
-                    .child(div().font_weight(FontWeight::MEDIUM).child(name.to_owned()))
-                    .child(grow().truncate().child(clip(detail, 180)))
-                    .when(bad, |d| d.child(label("Failed", p.red)))
-                    .child(label(format!("{} ms", e.data["ms"]), p.soft))
-                    .child(glyph(if bad { I::X } else { I::Check }, 13.)),
-            );
-            if open {
-                block = block.child(
-                    col()
-                        .px_4()
-                        .pb_3()
-                        .gap_2()
-                        .text_size(px(13.))
-                        .child(row().child(label("OUTPUT", p.soft)).child(grow()).child(
-                            self.button(
-                                ("copytool", ix),
-                                I::Copy,
-                                "Copy",
-                                Do::Copy(e.text.clone()),
-                                cx,
-                            ),
-                        ))
-                        .child(if matches!(name, "edit" | "write") && !bad {
-                            col()
-                                .font_family(mono())
-                                .children(e.text.lines().map(|line| {
-                                    let color = if line.starts_with('+') {
-                                        p.green
-                                    } else if line.starts_with('-') {
-                                        p.red
-                                    } else if line.starts_with("@@") {
-                                        p.accent
-                                    } else {
-                                        p.dim
-                                    };
-                                    div().text_color(rgb(color)).child(line.to_owned())
-                                }))
-                                .into_any_element()
-                        } else {
-                            div()
-                                .font_family(mono())
-                                .child(if e.text.is_empty() {
-                                    "No output".into()
-                                } else {
-                                    e.text.clone()
-                                })
-                                .into_any_element()
-                        }),
-                );
-            }
-            item = item.py_1().child(block);
-        } else {
-            let (who, color) = match kind {
-                "user" => ("You", p.fg),
-                "assistant" => (e.data["model"].as_str().unwrap_or("Agent"), p.accent),
-                "error" => ("Error", p.red),
-                "summary" => ("Context summary", p.accent),
-                "command" => ("Command", p.green),
-                "output" => ("Output", p.dim),
-                "partial" => ("Partial", p.dim),
-                _ => ("Host", p.dim),
-            };
-            let head = row()
-                .gap_2()
-                .text_color(rgb(color))
-                .child(glyph(
-                    if kind == "assistant" {
-                        I::Orbit
-                    } else if kind == "user" {
-                        I::UserRound
-                    } else {
-                        I::Terminal
-                    },
-                    16.,
-                ))
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(who.to_owned()),
-                )
-                .child(label(clock(e.at), p.soft))
-                .child(grow())
-                .child(self.button(
-                    ("fork", ix),
-                    I::GitFork,
-                    "",
-                    Do::Call(Request::Fork {
-                        id: self.id.clone(),
-                        through: e.seq,
-                    }),
-                    cx,
-                ))
-                .child(self.button(("copy", ix), I::Copy, "", Do::Copy(e.text.clone()), cx));
-            item = item.child(head);
-            if matches!(kind, "assistant" | "summary") {
-                item = item.child(
-                    TextView::markdown(format!("md-{}-{}", self.id, e.seq), e.text.clone())
-                        .selectable(true),
-                );
-            } else {
-                item = item.child(
-                    div()
-                        .when(kind == "user", |d| d.bg(rgb(p.sidebar)).rounded_lg().p_3())
-                        .when(kind == "error", |d| d.text_color(rgb(p.red)))
-                        .when(matches!(kind, "command" | "output"), |d| {
-                            d.font_family(mono()).text_size(px(13.))
-                        })
-                        .child(e.text.clone()),
-                );
-            }
-        }
-        row()
-            .w_full()
-            .justify_center()
-            .child(item)
-            .into_any_element()
-    }
 }
+#[path = "conversation.rs"]
+mod conversation;
+#[path = "sweep.rs"]
+mod sweep;
+pub(super) use sweep::Sweep;
 #[path = "workspace.rs"]
 mod workspace;
 fn mono() -> &'static str {

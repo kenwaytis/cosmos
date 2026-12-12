@@ -1,0 +1,295 @@
+use super::*;
+#[derive(Default, Debug)]
+pub struct Answer {
+    pub text: String,
+    pub reasoning: String,
+    pub calls: BTreeMap<u64, Call>,
+    // Calls can be interleaved, and their provider indices need not be dense.
+    blocks: Vec<Block>,
+    call_order: Vec<u64>,
+    seen: std::collections::HashSet<(u64, bool, u64)>,
+    pub tokens: u64,
+    pub items: BTreeMap<u64, Value>,
+    pub usage: Value,
+    pub limits: BTreeMap<String, String>,
+    pub(super) done: bool,
+}
+impl Answer {
+    fn call(&mut self, index: u64) -> &mut Call {
+        self.calls.entry(index).or_insert_with(|| {
+            self.blocks.push(Block::Call(self.call_order.len()));
+            self.call_order.push(index);
+            Call::default()
+        })
+    }
+    fn append(&mut self, thought: bool, delta: &str) {
+        if delta.is_empty() {
+            return;
+        }
+        let buf = if thought {
+            &mut self.reasoning
+        } else {
+            &mut self.text
+        };
+        let start = buf.len();
+        buf.push_str(delta);
+        let range = start..buf.len();
+        match (thought, self.blocks.last_mut()) {
+            (true, Some(Block::Thought(r))) | (false, Some(Block::Text(r))) => r.end = range.end,
+            (true, _) => self.blocks.push(Block::Thought(range)),
+            _ => self.blocks.push(Block::Text(range)),
+        }
+    }
+    pub(crate) fn calls_in_order(&self) -> Vec<&Call> {
+        self.call_order.iter().map(|i| &self.calls[i]).collect()
+    }
+    pub(crate) fn draft(&self, model: &str, compact: bool, at: i64) -> Entry {
+        Entry {
+            at,
+            kind: if compact { "summary" } else { "assistant" }.into(),
+            text: self.text.clone(),
+            data: json!({"model":model, "reasoning":self.reasoning, "blocks":self.blocks, "calls":self.calls_in_order()}),
+            ..Default::default()
+        }
+    }
+    pub(crate) fn action(&self) -> &'static str {
+        match self.blocks.last() {
+            Some(Block::Call(_)) => "Preparing tools",
+            Some(Block::Text(_)) => "Writing",
+            _ => "Thinking",
+        }
+    }
+    fn usage(&mut self, u: &Value) {
+        if !u.is_object() {
+            return;
+        }
+        let input = u["input_tokens"]
+            .as_u64()
+            .or_else(|| u["prompt_tokens"].as_u64())
+            .unwrap_or_default();
+        let output = u["output_tokens"]
+            .as_u64()
+            .or_else(|| u["completion_tokens"].as_u64())
+            .unwrap_or_default();
+        let cached = u["input_tokens_details"]["cached_tokens"]
+            .as_u64()
+            .or_else(|| u["prompt_cache_hit_tokens"].as_u64())
+            .or_else(|| u["prompt_tokens_details"]["cached_tokens"].as_u64())
+            .or_else(|| u["cache_read_input_tokens"].as_u64());
+        self.tokens = u["total_tokens"].as_u64().unwrap_or(input + output);
+        self.usage = json!({"input":input,"output":output,"total":self.tokens,"cached":cached,"raw":u,"limits":self.limits});
+    }
+    pub(super) fn accept(&mut self, v: Value) -> Result<()> {
+        ensure!(
+            v["error"].is_null(),
+            "provider: {}",
+            clip(&v["error"].to_string(), 2000)
+        );
+        let i = v["index"].as_u64().unwrap_or_default();
+        match s(&v["type"]) {
+            "message_start" => self.usage(&v["message"]["usage"]),
+            "content_block_start" => {
+                let b = &v["content_block"];
+                if b["type"] == "tool_use" {
+                    *self.call(i) = Call {
+                        id: s(&b["id"]).into(),
+                        name: s(&b["name"]).into(),
+                        arguments: b["input"]
+                            .as_object()
+                            .filter(|o| !o.is_empty())
+                            .map(|_| b["input"].to_string())
+                            .unwrap_or_default(),
+                    };
+                } else {
+                    self.append(true, s(&b["thinking"]));
+                    self.append(false, s(&b["text"]));
+                }
+            }
+            "content_block_delta" => {
+                let d = &v["delta"];
+                self.append(true, s(&d["thinking"]));
+                self.append(false, s(&d["text"]));
+                if let Some(c) = self.calls.get_mut(&i) {
+                    c.arguments.push_str(s(&d["partial_json"]));
+                }
+            }
+            "message_delta" => {
+                let mut u = self.usage["raw"].clone();
+                u["output_tokens"] = v["usage"]["output_tokens"].clone();
+                self.usage(&u);
+                ensure!(
+                    v["delta"]["stop_reason"] != "max_tokens",
+                    "provider output limit reached"
+                );
+            }
+            "message_stop" => self.done = true,
+            _ => {
+                self.usage(&v["usage"]);
+                let c = &v["choices"][0];
+                let d = if c["message"].is_null() {
+                    &c["delta"]
+                } else {
+                    self.done = true;
+                    &c["message"]
+                };
+                self.append(true, s(&d["reasoning_content"]));
+                self.append(false, s(&d["content"]));
+                if let Some(calls) = d["tool_calls"].as_array() {
+                    for (j, tc) in calls.iter().enumerate() {
+                        let call = self.call(tc["index"].as_u64().unwrap_or(j as u64));
+                        call.id.push_str(s(&tc["id"]));
+                        call.name.push_str(s(&tc["function"]["name"]));
+                        call.arguments.push_str(s(&tc["function"]["arguments"]));
+                    }
+                }
+                if !c["finish_reason"].is_null() {
+                    ensure!(
+                        !matches!(
+                            s(&c["finish_reason"]),
+                            "length" | "content_filter" | "insufficient_system_resource"
+                        ),
+                        "model stopped: {}",
+                        c["finish_reason"]
+                    );
+                    self.done = true;
+                }
+            }
+        }
+        Ok(())
+    }
+    fn item(&mut self, i: u64, item: &Value) {
+        if item["type"] == "function_call" {
+            let c = self.call(i);
+            for (dst, key) in [
+                (&mut c.id, "call_id"),
+                (&mut c.name, "name"),
+                (&mut c.arguments, "arguments"),
+            ] {
+                if let Some(t) = item[key].as_str()
+                    && !t.is_empty()
+                {
+                    *dst = t.to_owned()
+                }
+            }
+        }
+        // Some relays send only item.done or completed. Recover missing items,
+        // but never append a terminal echo of already streamed text.
+        let thought = item["type"] == "reasoning";
+        if thought || item["type"] == "message" {
+            let parts = &item[if thought { "summary" } else { "content" }];
+            for (index, part) in parts.as_array().into_iter().flatten().enumerate() {
+                let text = part["text"].as_str().unwrap_or_else(|| s(&part["refusal"]));
+                if !text.is_empty() && self.seen.insert((i, thought, index as u64)) {
+                    self.append(thought, text);
+                }
+            }
+        }
+        if matches!(s(&item["type"]), "reasoning" | "function_call" | "message") {
+            self.items.insert(i, item.clone());
+        }
+    }
+    pub(super) fn response(&mut self, v: &Value) -> Result<()> {
+        let i = v["output_index"].as_u64().unwrap_or_default();
+        let r = &v["response"];
+        match s(&v["type"]) {
+            "response.output_text.delta"
+            | "response.refusal.delta"
+            | "response.reasoning_summary_text.delta"
+            | "response.reasoning_text.delta" => {
+                let thought = s(&v["type"]).starts_with("response.reasoning");
+                let part = v["summary_index"]
+                    .as_u64()
+                    .or_else(|| v["content_index"].as_u64())
+                    .unwrap_or_default();
+                let delta = s(&v["delta"]);
+                if !delta.is_empty() {
+                    self.seen.insert((i, thought, part));
+                    self.append(thought, delta);
+                }
+            }
+            "response.output_item.added" | "response.output_item.done" => self.item(i, &v["item"]),
+            "response.function_call_arguments.delta" => {
+                self.call(i).arguments.push_str(s(&v["delta"]))
+            }
+            "response.function_call_arguments.done" => {
+                self.call(i).arguments = s(&v["arguments"]).into()
+            }
+            "response.completed" => {
+                ensure!(
+                    r["error"].is_null()
+                        && !matches!(s(&r["status"]), "failed" | "incomplete" | "cancelled"),
+                    "Responses: {}",
+                    r["error"]
+                );
+                self.usage(&r["usage"]);
+                if let Some(items) = r["output"].as_array() {
+                    for (j, item) in items.iter().enumerate() {
+                        self.item(j as u64, item)
+                    }
+                }
+                self.done = true;
+            }
+            "response.failed" => {
+                anyhow::bail!("Responses: {}", clip(&r["error"].to_string(), 1500))
+            }
+            "response.incomplete" => {
+                anyhow::bail!("Incomplete response: {}", r["incomplete_details"])
+            }
+            "error" => anyhow::bail!("Responses: {} {} {}", v["code"], v["message"], v["error"]),
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interleaved_calls_keep_first_seen_positions_and_utf8_ranges() -> Result<()> {
+        let mut a = Answer::default();
+        for delta in [
+            json!({"reasoning_content":"思"}),
+            json!({"reasoning_content":"考","content":"Hi"}),
+            json!({"tool_calls":[{"index":9,"id":"a","function":{"arguments":"{"}}]}),
+            json!({"content":"好","tool_calls":[{"index":1,"id":"b","function":{"arguments":"{}"}}]}),
+            json!({"tool_calls":[{"index":9,"function":{"arguments":"}"}}]}),
+            json!({"reasoning_content":"?"}),
+        ] {
+            a.accept(json!({"choices":[{"delta":delta}]}))?;
+        }
+        let draft = a.draft("fixture", false, 10);
+        assert_eq!(
+            draft.data["blocks"],
+            json!([
+                Block::Thought(0..6),
+                Block::Text(0..2),
+                Block::Call(0),
+                Block::Text(2..5),
+                Block::Call(1),
+                Block::Thought(6..7)
+            ])
+        );
+        assert_eq!(draft.data["calls"][0]["id"], "a");
+        assert_eq!(draft.data["calls"][0]["arguments"], "{}");
+        assert_eq!(draft.data["calls"][1]["id"], "b");
+        assert_eq!(draft.text, "Hi好");
+        Ok(())
+    }
+
+    #[test]
+    fn terminal_items_fill_missing_parts_without_echo_or_private_state() -> Result<()> {
+        let mut a = Answer::default();
+        let thought = json!({"type":"reasoning","encrypted_content":"opaque","summary":[{"text":"一"},{"text":"二"}]});
+        let message = json!({"type":"message","content":[{"text":"答"}]});
+        a.response(&json!({"type":"response.reasoning_summary_text.delta","delta":"一"}))?;
+        a.response(&json!({"type":"response.output_item.done","item":thought}))?;
+        a.response(&json!({"type":"response.completed","response":{"output":[thought,message]}}))?;
+        let draft = a.draft("fixture", false, 10);
+        assert_eq!(draft.data["reasoning"], "一二");
+        assert_eq!(draft.text, "答");
+        assert!(!draft.data.to_string().contains("opaque"));
+        Ok(())
+    }
+}

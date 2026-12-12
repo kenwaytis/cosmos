@@ -6,9 +6,15 @@ Push-Location $root
 try {
     $out = (New-Item -ItemType Directory -Force target/dist).FullName
     $bundle = "$out/cosmos-windows-x64.zip"
-    $files = @('target/release/cosmos.exe','target/release/cosmos-desktop.exe','config.example.toml','LICENSE','README.md','docs','assets','examples','.github/workflows/ci.yml')
-    foreach ($file in $files) { if (!(Test-Path $file)) { throw "Missing $file" } }
-    tar -a -cf $bundle -C target/release cosmos.exe cosmos-desktop.exe -C ../.. config.example.toml LICENSE README.md docs assets examples .github/workflows/ci.yml
+    # Do not recursively include working directories: they can contain private files.
+    $files = @(
+        'config.example.toml','LICENSE','README.md','docs/architecture.md','docs/guide.zh.md',
+        'docs/extensions.md','docs/verification.md','docs/LICENSE-LUCIDE','docs/session.png',
+        'docs/image-session.png','docs/timeline.png','docs/dispatch.png','docs/night.png','assets/cosmos.png',
+        'assets/cosmos.svg','assets/cosmos.ico','assets/cosmos.rc','examples/brief.rs','.github/workflows/ci.yml'
+    )
+    foreach ($file in $files) { if (!(Test-Path $file -PathType Leaf)) { throw "Missing $file" } }
+    tar -a -cf $bundle -C target/release cosmos.exe cosmos-desktop.exe -C ../.. @files
     if ($LASTEXITCODE) { throw 'Windows archive failed' }
     $archives = @($bundle)
     foreach ($arch in 'x86_64','aarch64') {
@@ -19,7 +25,7 @@ try {
             $gzip = [IO.Compression.GZipStream]::new([IO.File]::Create($dest), [IO.Compression.CompressionMode]::Compress)
             $writer = [System.Formats.Tar.TarWriter]::new($gzip)
             try {
-                foreach ($name in 'cosmos','LICENSE','docs/architecture.md','config.example.toml') {
+                foreach ($name in 'cosmos','LICENSE','docs/architecture.md','docs/guide.zh.md','config.example.toml') {
                     $path = if ($name -eq 'cosmos') { "$dir/cosmos" } else { $name }
                     $entry = [System.Formats.Tar.UstarTarEntry]::new([System.Formats.Tar.TarEntryType]::RegularFile, $name)
                     $entry.Mode = if ($name -eq 'cosmos') { [System.IO.UnixFileMode]493 } else { [System.IO.UnixFileMode]420 }
@@ -30,6 +36,7 @@ try {
             $archives += $dest
         }
     }
-    $archives | ForEach-Object { $h = Get-FileHash $_; "$($h.Hash.ToLower())  $(Split-Path $_ -Leaf)" } | Set-Content -Encoding ascii "$out/SHA256SUMS"
+    $lines = $archives | ForEach-Object { $h = Get-FileHash $_; "$($h.Hash.ToLower())  $(Split-Path $_ -Leaf)" }
+    [IO.File]::WriteAllText("$out/SHA256SUMS", ($lines -join "`n") + "`n", [Text.Encoding]::ASCII)
     Get-Content "$out/SHA256SUMS"
 } finally { Pop-Location }

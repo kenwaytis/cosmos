@@ -4,6 +4,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{fs, path::PathBuf};
 
+mod auth;
+mod context;
+pub mod i18n;
+mod providers;
+mod web;
+pub use providers::{AccountInfo, Capability, Catalog};
 mod engine;
 mod model;
 mod skills;
@@ -62,6 +68,16 @@ pub struct Host {
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct Model {
+    #[serde(default)]
+    pub vision: bool,
+    #[serde(skip)]
+    pub capabilities: Capability,
+    #[serde(skip)]
+    pub account: String,
+    #[serde(skip)]
+    pub effort: String,
+    #[serde(skip)]
+    pub fast: bool,
     pub name: String,
     pub url: String,
     pub id: String,
@@ -120,12 +136,12 @@ impl Config {
                 "extra must be a table"
             );
             ensure!(
-                matches!(m.api.as_str(), "" | "openai" | "anthropic"),
+                matches!(m.api.as_str(), "" | "openai" | "anthropic" | "responses"),
                 "unsupported API {}",
                 m.api
             );
         }
-        let mut seen = vec!["read", "write", "edit", "shell"];
+        let mut seen = vec!["read", "write", "edit", "shell", "web_search", "web_fetch"];
         for e in &c.extensions {
             ensure!(
                 matches!(e.slot.as_str(), "tool" | "panel" | "context" | "prompt")
@@ -193,6 +209,12 @@ pub struct Session {
     pub parent: Option<String>,
     #[serde(default)]
     pub activity: String,
+    #[serde(default)]
+    pub effort: String,
+    #[serde(default)]
+    pub fast: bool,
+    #[serde(default)]
+    pub usage: Value,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Entry {
@@ -203,10 +225,26 @@ pub struct Entry {
     #[serde(default)]
     pub data: Value,
 }
+/// UTF-8 byte ranges in the portable assistant text / reasoning and indices
+/// into `calls`. Stored in the journal as well as the uncommitted tail.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Block {
+    Text(std::ops::Range<usize>),
+    Thought(std::ops::Range<usize>),
+    Call(usize),
+}
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct Live {
+    // Short status for CLI and older clients. Never contains tool arguments.
     pub text: String,
     pub action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draft: Option<Entry>,
+    /// In-flight executions keyed by provider call ID, scoped to the last answer.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub tools: std::collections::BTreeMap<String, String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Pending {
@@ -219,6 +257,8 @@ pub struct Snapshot {
     pub revision: u64,
     pub sessions: Vec<Session>,
     pub models: Vec<String>,
+    #[serde(default)]
+    pub catalog: Catalog,
     pub extensions: Vec<Extension>,
     pub id: String,
     pub entries: Vec<Entry>,
@@ -226,9 +266,20 @@ pub struct Snapshot {
     pub queue: Vec<Pending>,
     pub root: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
+    Provider {
+        action: String,
+        value: String,
+    },
+    Login {
+        port: u16,
+        account: String,
+    },
+    Callback {
+        query: String,
+    },
     Sync {
         id: String,
         after: i64,
@@ -243,6 +294,8 @@ pub enum Request {
         id: String,
         text: String,
         mode: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<String>,
     },
     Dequeue {
         id: String,
@@ -313,4 +366,37 @@ pub fn clip(s: &str, n: usize) -> String {
     } else {
         format!("{}…", &s[..s.floor_char_boundary(n)])
     }
+}
+
+/// Load local image bytes once. History must not silently change when files do.
+pub fn image_url(path: &std::path::Path) -> Result<Option<String>> {
+    use base64::Engine;
+    use std::io::Read;
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let mut f = fs::File::open(path)?;
+    let mut head = [0; 12];
+    if f.read(&mut head)? < 8 {
+        return Ok(None);
+    }
+    let mime = if head.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "png"
+    } else if head.starts_with(&[255, 216, 255]) {
+        "jpeg"
+    } else if head.starts_with(b"GIF8") {
+        "gif"
+    } else if head.starts_with(b"RIFF") && head.ends_with(b"WEBP") {
+        "webp"
+    } else {
+        return Ok(None);
+    };
+    ensure!(
+        f.metadata()?.len() <= 8 * 1024 * 1024,
+        "Image exceeds 8 MiB"
+    );
+    Ok(Some(format!(
+        "data:image/{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(fs::read(path)?)
+    )))
 }

@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, ensure};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use cosmos_agent::i18n::{self, diagnostic, tr};
 use cosmos_agent::{transport::*, *};
 
 #[derive(Parser)]
@@ -25,6 +26,7 @@ enum Cmd {
     Init,
     Hosts,
     Models,
+    Refresh,
     Reload,
     Shutdown,
     /// Launch the native desktop client.
@@ -44,6 +46,8 @@ enum Cmd {
     /// Create a session and start an agent. Use --detach to return immediately.
     Run {
         prompt: String,
+        #[arg(long)]
+        image: Vec<std::path::PathBuf>,
         #[arg(short, long, default_value = ".")]
         path: String,
         #[arg(long, default_value = "")]
@@ -54,6 +58,8 @@ enum Cmd {
     Send {
         id: String,
         prompt: String,
+        #[arg(long)]
+        image: Vec<std::path::PathBuf>,
         #[arg(long)]
         steer: bool,
     },
@@ -124,8 +130,12 @@ fn print_entry(e: &Entry) {
     println!(
         "\n{:>5}  {} {name}\n{}",
         e.seq,
-        e.kind.to_uppercase(),
-        e.text
+        tr(&e.kind).to_uppercase(),
+        if matches!(e.kind.as_str(), "error" | "notice") || e.data["failed"] == true {
+            diagnostic(&e.text)
+        } else {
+            e.text.clone()
+        }
     );
 }
 async fn watch(client: &mut Client, id: String, json: bool) -> Result<()> {
@@ -156,7 +166,7 @@ async fn watch(client: &mut Client, id: String, json: bool) -> Result<()> {
                 .find(|i| i.id == id)
                 .context("missing session")?;
             if session.state != "running" {
-                ensure!(session.state == "idle", "session {}", session.state);
+                ensure!(session.state == "idle", "{}", tr(&session.state));
                 return Ok(());
             }
         }
@@ -165,12 +175,76 @@ async fn watch(client: &mut Client, id: String, json: bool) -> Result<()> {
 }
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
-    let args = Args::parse();
+    let prefs = std::fs::read(home().join("desktop.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .unwrap_or_default();
+    let language = std::env::var("COSMOS_LANG")
+        .unwrap_or_else(|_| prefs["language"].as_str().unwrap_or("auto").into());
+    i18n::set(&language);
+    let mut command = Args::command().about(tr("Persistent coding agents, here and over SSH"));
+    for (name, key) in [
+        ("serve", "Run host"),
+        ("desktop", "Launch desktop"),
+        ("connect", "Relay NDJSON over SSH"),
+        ("init", "Create configuration"),
+        ("ls", "List sessions"),
+        ("hosts", "List hosts"),
+        ("models", "List models"),
+        ("new", "New session"),
+        ("run", "Start a new task"),
+        ("send", "Send"),
+        ("shell", "Run command"),
+        ("compact", "Summarize context"),
+        ("watch", "Follow session"),
+        ("resume", "Resume paused queue"),
+        ("stop", "Stop"),
+        ("queue", "Queue"),
+        ("set", "Change session settings"),
+        ("browse", "Browse"),
+        ("search", "Find a session"),
+        ("export", "Export transcript"),
+        ("refresh", "Refresh models"),
+        ("show", "Show session"),
+        ("shutdown", "Shut down host"),
+        ("drop", "Remove from queue"),
+        ("reload", "Reload host configuration"),
+        ("fork", "Fork session"),
+        ("action", "Run extension"),
+    ] {
+        command = command.mut_subcommand(name, |c| c.about(tr(key)));
+    }
+    let matches = match command.try_get_matches() {
+        Ok(matches) => matches,
+        Err(err) => {
+            let rendered = i18n::command_help(&err.to_string());
+            if err.use_stderr() {
+                eprint!("{rendered}");
+            } else {
+                print!("{rendered}");
+            }
+            std::process::exit(err.exit_code());
+        }
+    };
+    let args = Args::from_arg_matches(&matches)?;
+    let machine = args.json || matches!(args.command, Some(Cmd::Connect | Cmd::Serve));
+    if let Err(e) = execute(args).await {
+        if machine {
+            return Err(e);
+        }
+        eprintln!("{}: {}", tr("Error"), diagnostic(&format!("{e:#}")));
+        std::process::exit(1)
+    }
+    Ok(())
+}
+async fn execute(args: Args) -> Result<()> {
     let cmd = args.command.unwrap_or(Cmd::Desktop);
     match cmd {
         Cmd::Serve => return daemon().await,
         Cmd::Connect => return bridge().await,
         Cmd::Desktop => {
+            #[cfg(windows)]
+            isolate_stdio();
             let bin = std::env::current_exe()?.with_file_name(if cfg!(windows) {
                 "cosmos-desktop.exe"
             } else {
@@ -202,13 +276,22 @@ async fn main() -> Result<()> {
         .context("unknown host")?;
     let remote = !h.ssh.is_empty();
     let mut client = Client::connect(h).await?;
+    let attach = |files: Vec<std::path::PathBuf>| -> Result<Vec<String>> {
+        ensure!(files.len() <= 8, "Invalid or oversized image");
+        files
+            .iter()
+            .map(|file| image_url(file)?.context("Invalid or oversized image"))
+            .collect()
+    };
     let req = match cmd.clone() {
         Cmd::Run {
             prompt,
             path: p,
             model,
             detach,
+            image,
         } => {
+            let images = attach(image)?;
             let id = client
                 .call(Request::New {
                     path: path(p, remote)?,
@@ -222,6 +305,7 @@ async fn main() -> Result<()> {
             }
             client
                 .call(Request::Submit {
+                    images,
                     id: id.clone(),
                     text: prompt,
                     mode: "follow".into(),
@@ -246,17 +330,25 @@ async fn main() -> Result<()> {
             model,
             title,
         },
-        Cmd::Send { id, prompt, steer } => Request::Submit {
+        Cmd::Send {
+            id,
+            prompt,
+            steer,
+            image,
+        } => Request::Submit {
+            images: attach(image)?,
             id,
             text: prompt,
             mode: if steer { "steer" } else { "follow" }.into(),
         },
         Cmd::Shell { id, command } => Request::Submit {
+            images: vec![],
             id,
             text: command,
             mode: "shell".into(),
         },
         Cmd::Compact { id } => Request::Submit {
+            images: vec![],
             id,
             text: "Compact context".into(),
             mode: "compact".into(),
@@ -272,6 +364,10 @@ async fn main() -> Result<()> {
         Cmd::Set { id, field, value } => Request::Change { id, field, value },
         Cmd::Search { query } => Request::Search { query },
         Cmd::Fork { id, through } => Request::Fork { id, through },
+        Cmd::Refresh => Request::Provider {
+            action: "refresh".into(),
+            value: String::new(),
+        },
         Cmd::Reload => Request::Reload,
         Cmd::Shutdown => Request::Shutdown,
         Cmd::Action { id, name, input } => Request::Extension { id, name, input },
@@ -307,7 +403,7 @@ async fn main() -> Result<()> {
                     if !e.text.is_empty() {
                         println!(
                             "\n## {} · {}\n",
-                            e.kind,
+                            tr(&e.kind),
                             chrono::DateTime::from_timestamp_millis(e.at).unwrap_or_default()
                         );
                         if matches!(e.kind.as_str(), "tool" | "command" | "output") {
@@ -323,14 +419,22 @@ async fn main() -> Result<()> {
             Cmd::Models => println!("{}", s.models.join("\n")),
             Cmd::Queue { .. } => {
                 for p in s.queue {
-                    println!("{}  {}  {}", p.id, p.mode, p.text);
+                    println!("{}  {}  {}", p.id, tr(&p.mode), p.text);
                 }
             }
             Cmd::Ls { all } => {
                 for i in s.sessions.into_iter().filter(|i| all || !i.archived) {
                     println!(
                         "{}  {:<12} {:<15} {}  {}",
-                        i.id, i.state, i.model, i.title, i.path
+                        i.id,
+                        tr(&i.state),
+                        i.model,
+                        if i.title == "New session" {
+                            tr(&i.title)
+                        } else {
+                            &i.title
+                        },
+                        i.path
                     );
                 }
             }
@@ -339,7 +443,15 @@ async fn main() -> Result<()> {
                     print_entry(&e);
                 }
                 if !s.live.action.is_empty() {
-                    println!("{}\n{}", s.live.action, s.live.text);
+                    println!("{}", tr(&s.live.action));
+                    if let Some(draft) = &s.live.draft {
+                        println!("{}", draft.text);
+                    } else if !s.live.text.is_empty() {
+                        println!("{}", s.live.text);
+                    }
+                    for output in s.live.tools.values() {
+                        println!("{output}");
+                    }
                 }
             }
         }

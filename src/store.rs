@@ -3,7 +3,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 pub struct Store(pub Connection);
 const SESSION_COLUMNS:&str="SELECT id,path,title,model,state,updated,archived,pinned,tokens,parent,
- (SELECT count(*) FROM queue WHERE sid=s.id),coalesce((SELECT max(seq) FROM entries WHERE sid=s.id),0) FROM sessions s";
+ (SELECT count(*) FROM queue WHERE sid=s.id),coalesce((SELECT max(seq) FROM entries WHERE sid=s.id),0),effort,fast,usage FROM sessions s";
 fn session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
     Ok(Session {
         id: r.get(0)?,
@@ -19,6 +19,9 @@ fn session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         activity: String::new(),
         queued: r.get(10)?,
         last: r.get(11)?,
+        effort: r.get(12)?,
+        fast: r.get(13)?,
+        usage: serde_json::from_str(&r.get::<_, String>(14)?).unwrap_or_default(),
     })
 }
 fn entry(r: &rusqlite::Row) -> rusqlite::Result<Entry> {
@@ -42,6 +45,26 @@ impl Store {
             CREATE INDEX IF NOT EXISTS timeline ON entries(sid,seq);
             CREATE TABLE IF NOT EXISTS queue(id INTEGER PRIMARY KEY AUTOINCREMENT,sid TEXT REFERENCES sessions,text TEXT,mode TEXT);
             CREATE INDEX IF NOT EXISTS pending ON queue(sid,id);")?;
+        let tx = db.unchecked_transaction()?;
+        for (table, field, definition) in [
+            ("sessions", "effort", "TEXT NOT NULL DEFAULT ''"),
+            ("sessions", "fast", "INTEGER NOT NULL DEFAULT 0"),
+            ("sessions", "usage", "TEXT NOT NULL DEFAULT 'null'"),
+            ("queue", "images", "TEXT NOT NULL DEFAULT '[]'"),
+        ] {
+            let exists: bool = db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?) WHERE name=?)",
+                params![table, field],
+                |r| r.get(0),
+            )?;
+            if !exists {
+                db.execute(
+                    &format!("ALTER TABLE {table} ADD COLUMN {field} {definition}"),
+                    [],
+                )?;
+            }
+        }
+        tx.commit()?;
         let store = Store(db);
         for s in store.all()? {
             if s.state == "running" {
@@ -81,8 +104,8 @@ impl Store {
             &source.model,
         )?;
         self.0.execute(
-            "UPDATE sessions SET parent=? WHERE id=?",
-            params![source.id, id],
+            "UPDATE sessions SET parent=?, effort=?,fast=? WHERE id=?",
+            params![source.id, source.effort, source.fast, id],
         )?;
         self.0.execute("INSERT INTO entries(sid,at,kind,text,data) SELECT ?,at,kind,text,data FROM entries WHERE sid=? AND (?=0 OR seq<=?) ORDER BY seq",params![id,source.id,through,through])?;
         tx.commit()?;
@@ -111,17 +134,40 @@ impl Store {
             [id],
             |r| r.get(0),
         )?;
-        Ok(self.0.prepare("SELECT seq,at,kind,text,data FROM entries WHERE sid=? AND seq>=? AND kind IN ('user','assistant','summary','tool') ORDER BY seq")?.query_map(params![id,first],entry)?.collect::<rusqlite::Result<_>>()?)
+        let mut active=self.0.prepare("SELECT seq,at,kind,text,data FROM entries WHERE sid=? AND seq>=? AND kind IN ('user','assistant','summary','tool') ORDER BY seq")?.query_map(params![id,first],entry)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        if let Some(n) = active
+            .first()
+            .filter(|e| e.kind == "summary")
+            .and_then(|e| e.data["retain"].as_i64())
+            && n > 0
+        {
+            let mut tail=self.0.prepare("SELECT seq,at,kind,text,data FROM entries WHERE sid=? AND seq<? AND kind IN ('user','assistant','tool') ORDER BY seq DESC LIMIT ?")?.query_map(params![id,first,n],entry)?.collect::<rusqlite::Result<Vec<_>>>()?;
+            tail.reverse();
+            active.splice(1..1, tail);
+        }
+        Ok(active)
     }
     pub fn search(&self, q: &str) -> Result<Vec<(String, Entry)>> {
         Ok(self.0.prepare("SELECT seq,at,kind,substr(text,max(1,instr(lower(text),lower(?1))-60),220),'null',sid FROM entries WHERE instr(lower(text),lower(?1))>0 ORDER BY seq DESC LIMIT 100")?.query_map([q],|r|Ok((r.get(5)?,entry(r)?)))?.collect::<rusqlite::Result<_>>()?)
     }
-    pub fn push(&self, id: &str, kind: &str, text: &str, data: Value) -> Result<()> {
+    pub fn append(&self, id: &str, entry: Entry) -> Result<()> {
         self.0.execute(
             "INSERT INTO entries(sid,at,kind,text,data) VALUES(?,?,?,?,?)",
-            params![id, now(), kind, text, data.to_string()],
+            params![id, entry.at, entry.kind, entry.text, entry.data.to_string()],
         )?;
         Ok(())
+    }
+    pub fn push(&self, id: &str, kind: &str, text: &str, data: Value) -> Result<()> {
+        self.append(
+            id,
+            Entry {
+                kind: kind.into(),
+                text: text.into(),
+                at: now(),
+                data,
+                ..Default::default()
+            },
+        )
     }
     pub fn pending(&self, id: &str) -> Result<Vec<Pending>> {
         Ok(self
@@ -138,7 +184,8 @@ impl Store {
     }
     pub fn take(&self, id: &str, steer_only: bool) -> Result<Option<Pending>> {
         let tx = self.0.unchecked_transaction()?;
-        let next=self.0.query_row("DELETE FROM queue WHERE id=(SELECT id FROM queue WHERE sid=? AND (NOT ? OR mode='steer') ORDER BY mode='steer' DESC,id LIMIT 1) RETURNING id,text,mode",params![id,steer_only],|r|Ok(Pending{id:r.get(0)?,text:r.get(1)?,mode:r.get(2)?})).optional()?;
+        let mut images = String::new();
+        let next=self.0.query_row("DELETE FROM queue WHERE id=(SELECT id FROM queue WHERE sid=? AND (NOT ? OR mode='steer') ORDER BY mode='steer' DESC,id LIMIT 1) RETURNING id,text,mode,images",params![id,steer_only],|r|{images=r.get(3)?;Ok(Pending{id:r.get(0)?,text:r.get(1)?,mode:r.get(2)?})}).optional()?;
         if let Some(item) = &next {
             self.push(
                 id,
@@ -148,7 +195,11 @@ impl Store {
                     _ => "user",
                 },
                 &item.text,
-                Value::Null,
+                if images == "[]" {
+                    Value::Null
+                } else {
+                    serde_json::json!({"images":serde_json::from_str::<Value>(&images)?})
+                },
             )?;
         }
         tx.commit()?;
@@ -197,6 +248,30 @@ mod tests {
         assert_eq!(db.entries(&fork, 0)?.len(), 1);
         assert_eq!(db.search("STEER")?.len(), 2);
         assert_eq!(db.entries(&id, s.last)?.len(), 1);
+        Ok(())
+    }
+    #[test]
+    fn retained_tail_survives_fork_and_migration() -> Result<()> {
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch("CREATE TABLE sessions(id TEXT PRIMARY KEY,path TEXT,title TEXT,model TEXT,state TEXT DEFAULT 'idle',updated INTEGER,archived INTEGER DEFAULT 0,pinned INTEGER DEFAULT 0,tokens INTEGER DEFAULT 0,parent TEXT);INSERT INTO sessions(id,path,title,model,updated) VALUES('legacy','.','kept','local',1);")?;
+        let db = Store::setup(conn)?;
+        assert_eq!(db.get("legacy")?.title, "kept");
+        for t in ["old", "recent"] {
+            db.push("legacy", "user", t, Value::Null)?;
+        }
+        db.push(
+            "legacy",
+            "summary",
+            "summary",
+            serde_json::json!({"retain":1}),
+        )?;
+        let fork = db.fork(&db.get("legacy")?, 0)?;
+        for id in ["legacy", &fork] {
+            let ctx = db.context(id)?;
+            assert_eq!(ctx.len(), 2);
+            assert_eq!(ctx[1].text, "recent");
+            assert_eq!(db.entries(id, 0)?.len(), 3);
+        }
         Ok(())
     }
 }

@@ -4,16 +4,33 @@ Cosmos 把会话留在项目所在的机器上。窗口与 CLI 都只是客户�
 
 ## 第一次运行
 
-1. Windows 便携包解压到普通目录，保持 `cosmos.exe` 和 `cosmos-desktop.exe` 在一起。双击后者。源码构建见 [README](../README.md)。
-2. 左下角齿轮 → **Edit local configuration**。配置按机器隔离，默认在 `~/.cosmos/config.toml`。点击 Validate & save 校验并保存。外部编辑后点 Reload host；要让新增的 SSH 主机出现在左侧，重开窗口。
-3. 先选择模型。模板首项是 DeepSeek；按账户实际可用的模型名调整 `id`。密钥只引用环境变量名，不能把密钥填进 `key_env`。已运行的主机不会刷新环境变量，修改后先关窗口，等任务结束，运行 `cosmos shutdown`，再从有正确变量的终端启动。托管模型会收到上下文与工具输出。
-4. **Open folder** 进入项目。输入 `!git status --short` 可以先验证工作目录，不需要模型，也不会把这条命令和输出自动塞进模型上下文。普通文本发给 Agent，Shift + Enter 换行。
+[下载 Cosmos v0.2.0](https://github.com/kenwaytis/cosmos/releases/tag/v0.2.0) · [SHA256 校验值](https://github.com/kenwaytis/cosmos/releases/download/v0.2.0/SHA256SUMS) · [图片输入截图](https://github.com/kenwaytis/cosmos/blob/v0.2.0/docs/image-session.png)
+
+Windows x64 包含桌面端、命令行和主机。Linux x86-64 和 ARM64 包只包含命令行与无界面主机，在 Windows 上交叉编译，尚未在 Linux 上实机运行。请只在可信项目中使用，工具执行命令和写入文件前不会请求确认。
+
+1. Windows 便携包解压到普通目录，保持 `cosmos.exe` 和 `cosmos-desktop.exe` 在一起。双击后者。源码构建见 [README](https://github.com/kenwaytis/cosmos/tree/v0.2.0#build)。
+2. 在概览右上角或左下角齿轮打开 **服务商与模型**，先选本机或 SSH 主机。如需尝试实验性的 ChatGPT 登录（Windows 下已用真实会话验证推理和工具调用，未实测令牌续期、撤销或套餐限额），点击 **使用 ChatGPT 继续**，在系统浏览器中选择正确的账号和工作区，批准 Cosmos。回到桌面，点 **默认模型**。从账号实际可用的模型中选择。OpenAI API Key、ChatGPT 订阅和 DeepSeek API 分开计费，不会互相替代。
+3. 要使用 DeepSeek 或让其他模型联网，请在同一主机的 DeepSeek 输入框保存密钥。即时生效。**移除密钥** 后若主机仍有 `DEEPSEEK_API_KEY`，会回退到环境变量。选择 **刷新模型** 可重新发现账号能力；目录基于实际账号，不会把随包元数据当作授权。若登录后尚未授予订阅权限，点账号旁的 **授权使用订阅**。收到订阅限额错误后会暂停该账号的新请求，确认限制解除后点 **刷新模型** 再继续。用量与限额会打开 [ChatGPT 用量](https://chatgpt.com/settings/usage)，请确认浏览器里的账号。
+4. **打开文件夹**，选择可信的项目目录，确认输入框下的模型，再发送「这个项目的测试在哪里，如何运行？请不要修改文件。」若已有会话，请直接在输入框下改模型，修改默认值不会覆盖已有会话。输入 `!git status --short` 只在主机执行，不自动送入模型。Shift + Enter 换行。
+5. 齿轮 → **界面语言** 支持跟随系统、English、简体中文、繁體中文、日本語。立即生效，重启保留。终端可设置 `COSMOS_LANG=zh-CN`、`zh-TW`、`ja` 或 `en`，不会改写对话、程序标识或 JSON。**编辑本地配置** 只编辑本机 TOML；外部编辑后重载，新增 SSH 主机后重开窗口。`key_env` 只填变量名。修改环境变量后需在主机空闲时执行 `cosmos shutdown` 并从新环境重启。
+
+无需 API Key 也可以试用命令行：将解压目录加入 `PATH`，在可信工作目录执行 `cosmos new .`，将返回的会话 ID 替换到 `cosmos shell ID 'echo hello'` 与 `cosmos watch ID` 中，依次执行即可查看输出。
+
+[查看 0.2.0 会话时间线截图](https://github.com/kenwaytis/cosmos/blob/v0.2.0/docs/timeline.png)：智能体复现 UTF-16 索引错误，修改代码并重新运行测试。
+
+### 模型、推理与工具
+
+- 主机按账号获取目录，选择器显示已知上下文、输出上限和图像能力。点击推理按钮切换当前模型提供的强度，切换模型重置强度；优先服务仅在账号声明支持时可选。点击时间线上的思考行展开供应商提供的文本或摘要。状态栏累计令牌与最近一次请求的总量、缓存命中是不同指标，不等同于剩余订阅额度。
+- `read`、`write`、`edit`、`shell` 在项目主机运行。`web_search` 与 `web_fetch` 分别向 DeepSeek 发送查询和网址，**不随模型更换**，单独计费。不要在查询或网址里放秘密。网页是数据，打开外链前核对来源。
+- 点击输入框的 + 添加本地 PNG/JPEG/WebP/GIF。单图最多 8 MiB，最多 8 张，编码后合计不超过 24 MiB。附件会发送给所选主机；模型也可用 `read` 读该主机的图片。历史图像在不支持图片的模型上用文字提示代替。命令行示例：`cosmos run --model DeepSeek/deepseek-flash --image ./assets/cosmos.png '描述图标'`。`cosmos send` 同样支持重复 `--image`。
+- `cosmos models --json` 查看能力，`cosmos refresh` 刷新，`cosmos set ID effort high` 调整，`cosmos set ID model MODEL_NAME` 切换到目录中的模型。自动压缩优先保留近期消息，手动压缩生成交接摘要；摘要可能丢细节，原文仍可搜索。切换账号或供应商后，普通历史和工具输出会随请求发送给新模型；不要混用有保密要求的会话。
+- 桌面登录只在本机临时监听 `127.0.0.1`；授权码通过原连接发到选定主机，由其完成交换和刷新。不导入其他应用的令牌。退出清除本地授权并尝试撤销，保留账号注册标识供重新登录。凭据文件 `providers.dat` 在 Windows 使用当前用户 DPAPI，在 Unix 使用受权限保护的本地文件（不是磁盘加密）。不要复制到另一台主机。网页设置中的账号可能与 Cosmos 不同。
 
 使用已有本地推理服务时可将以下内容作为配置的第一项。URL 和 ID 换成实际值。若服务拒绝 stream_options，则设置 `stream_usage = false`。服务还须支持流式 Chat Completions 与工具调用。
 
 ```toml
 [[models]]
-name = "Local Qwen"
+name = "Local server"
 id = "your-model-id"
 url = "http://127.0.0.1:8080/v1/chat/completions"
 extra = { temperature = 0.2, max_tokens = 8192 }
@@ -32,8 +49,10 @@ extra = { temperature = 0.2, max_tokens = 8192 }
 | 停止 | Stop 取消当前轮，未执行队列保留。可以逐条移除或 Resume paused queue。再次发送也会启动现有队列。 |
 | 分叉 | 消息右侧分叉按钮复制截至该消息的历史；右上角菜单可复制整条线。**不会复制工作目录或回滚文件**，并发修改同一仓库时请自行使用不同 checkout/worktree。 |
 | 管理历史 | 右上角菜单重命名、置顶、归档、压缩。侧栏 Archive 可恢复。搜索框实时过滤标题和路径，Enter 检索当前主机历史，点命中项定位消息。 |
-| 查看调用 | 点击工具行展开输出，edit/write 成功会显示统一 diff。点击向下箭头回到最新位置。 |
+| 查看调用 | 点击思考或工具行，查看并复制供应商返回的思考摘要、命令、参数和输出。`edit` / `write` 有补丁时显示彩色 diff。上滚或展开详情暂停跟随；滚回底部或点击右上角向下箭头，恢复跟随。 |
 | 模型与扩展 | 输入框下切换模型。命令图标与右上角菜单都能启动扩展。活动轮次保留启动时的模型与配置，下轮生效。 |
+
+运行中的思考和工具与历史记录使用同一行。流光表示正在生成或执行，等待执行、失败和取消有独立标记。相邻 `read` 最多四个并行；写入和命令仍按顺序执行。折叠时的省略号只影响预览。详情展示主机实际返回的内容：Shell 运行中显示最近 4,000 字节，完成后保留最近 48,000 字节；补丁最多展示 16,000 字节，修改前后合计达到 500,000 字节时不生成补丁。需要完整进程日志时，请让命令另存文件。
 
 ## 远程主机
 
@@ -53,7 +72,7 @@ binary = ".local/bin/cosmos"
 ```sh
 cosmos -H lab models
 cosmos -H lab browse '~/src'
-cosmos -H lab new /absolute/project --model 'Local Qwen'
+cosmos -H lab new /absolute/project --model 'Local server'
 cosmos -H lab send SESSION_ID '检查项目，先不要改代码'
 cosmos -H lab watch SESSION_ID
 cosmos -H lab queue SESSION_ID
@@ -64,6 +83,6 @@ cosmos -H lab export SESSION_ID > handoff.md
 
 ## 数据与故障排查
 
-`COSMOS_HOME` 可覆盖默认位置，建议用绝对路径。Unix 上目录须为私有（0700）。每台机器目录中的 `history.sqlite3` 保存历史、工具参数和待执行队列；`daemon.log` 记录启动和连接错误；`desktop.json` 保存主题、选中会话和阅读游标。备份时先关闭所有客户端并停止无活动任务的主机，或使用 SQLite 一致性备份。不要把运行目录提交进 Git。
+`COSMOS_HOME` 可覆盖默认位置，建议用绝对路径。Unix 上目录须为私有（0700）。每台机器目录中的 `history.sqlite3` 保存历史、工具参数和待执行队列；`daemon.log` 记录启动和连接错误；`desktop.json` 保存语言、主题、选中会话和阅读游标。备份时先关闭所有客户端并停止无活动任务的主机，或使用 SQLite 一致性备份。不要把运行目录提交进 Git。
 
 连接异常先单独测试 `ssh lab-alias .local/bin/cosmos --version`。若有额外欢迎语输出到标准输出，请把它限制在交互终端中。`cosmos serve` 可前台运行排查；同一目录同时只允许一个主机。请求断线后若不能确认命令是否送达，先查看 `show` 或 `queue`，再决定是否重发。

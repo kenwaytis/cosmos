@@ -1,0 +1,424 @@
+use super::*;
+use crate::timeline::{Part, Phase, Tool, single_line};
+use serde_json::Value;
+
+pub(super) fn column() -> Div {
+    col().w_full().min_w_0().max_w(px(858.)).px_7()
+}
+
+pub(super) fn tool_name(name: &str) -> (I, &str) {
+    match name {
+        "shell" | "Shell" => (I::Terminal, tr("Run command")),
+        "read" => (I::FileText, tr("Read")),
+        "edit" => (I::FilePen, tr("Edit")),
+        "write" => (I::Pencil, tr("Write")),
+        "web_search" => (I::Search, tr("Web search")),
+        "web_fetch" => (I::Globe, tr("Web fetch")),
+        "" => (I::Boxes, tr("tool")),
+        _ => (I::Boxes, tr(name)),
+    }
+}
+
+fn title(name: &str, preview: &str) -> String {
+    let name = single_line(name);
+    if preview.is_empty() {
+        name
+    } else {
+        format!("{name}  ·  {preview}")
+    }
+}
+
+fn text_block(text: &str) -> Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .overflow_hidden()
+        .font_family(mono())
+        .text_size(px(13.))
+        .line_height(px(20.))
+        .child(text.to_owned())
+}
+
+impl Desk {
+    pub(super) fn timeline_item(&self, ix: usize, cx: &Context<Self>) -> AnyElement {
+        let p = self.ink();
+        let snap = self.data();
+        let item = column().overflow_hidden();
+        let content = if let Some(r) = self.timeline.rows.get(ix) {
+            let open = self.expanded.contains(&ix);
+            let entry = r.entry(snap);
+            match &r.part {
+                Part::Body(range) => {
+                    let e = entry.unwrap();
+                    self.message(item, ix, e, &e.text[range.clone()], cx)
+                }
+                Part::Thought(range) => {
+                    let thought =
+                        &entry.unwrap().data["reasoning"].as_str().unwrap()[range.clone()];
+                    let preview =
+                        single_line(thought.trim_start().lines().next().unwrap_or_default())
+                            .replace("**", "");
+                    let state = if self
+                        .timeline
+                        .rows
+                        .get(ix + 1)
+                        .is_some_and(|next| next.source == r.source)
+                    {
+                        Phase::Done
+                    } else {
+                        r.phase(snap)
+                    };
+                    let mut line = item.child(self.activity_row(
+                        ix,
+                        I::Atom,
+                        title(tr("Thinking"), &preview),
+                        state,
+                        cx,
+                    ));
+                    if open {
+                        line = line.child(
+                            self.details()
+                                .child(self.copy_header(ix, "thought", "Thinking", thought, cx))
+                                .child(self.markdown(ix, "thought", thought)),
+                        );
+                    }
+                    line
+                }
+                Part::Tool { .. } => {
+                    let running = self.current().is_some_and(|s| s.state == "running");
+                    let tool = self.timeline.tool(ix, snap, running);
+                    let (icon, name) = tool_name(tool.name);
+                    let summary = if tool.preparing && tool.preview.is_empty() {
+                        tr("Preparing…")
+                    } else {
+                        tool.preview
+                    };
+                    item.child(self.activity_row(ix, icon, title(name, summary), tool.phase, cx))
+                        .when(open, |line| line.child(self.tool_details(ix, tool, cx)))
+                }
+                Part::Pending => {
+                    let live = &snap.live;
+                    let shell = live.action == "Shell";
+                    let label = if shell {
+                        tr("Run command")
+                    } else if live.action.contains("  ") {
+                        tr("Preparing tools")
+                    } else {
+                        tr(&live.action)
+                    };
+                    let mut line = item.child(self.activity_row(
+                        ix,
+                        if shell { I::Terminal } else { I::Atom },
+                        single_line(label),
+                        Phase::Active,
+                        cx,
+                    ));
+                    if open
+                        && !live.text.is_empty()
+                        && !live.action.contains("  ")
+                        && live.action != "Preparing tools"
+                    {
+                        line = line.child(self.details().child(text_block(&live.text)));
+                    }
+                    line
+                }
+            }
+        } else {
+            item.pt(px(64.)).gap_2().child(div().text_color(rgb(p.accent)).child(glyph(I::Orbit,26.)))
+                .child(div().text_size(px(25.)).font_weight(FontWeight::MEDIUM).child(tr("A fresh session")))
+                .child(label(tr("Describe a task below. Use Shift + Enter for a new line, or ! to run a command."),p.dim).text_size(px(14.)))
+                .when_some(self.current(), |d,s| d.child(label(s.path.clone(),p.soft).mt_2()))
+        };
+        row()
+            .w_full()
+            .min_w_0()
+            .justify_center()
+            .overflow_hidden()
+            .child(content)
+            .into_any_element()
+    }
+
+    fn tool_details(&self, ix: usize, tool: Tool<'_>, cx: &Context<Self>) -> Div {
+        let mut details = self.details();
+        let args = tool
+            .raw
+            .filter(|_| tool.name == "shell")
+            .and_then(|s| serde_json::from_str::<Value>(s).ok());
+        if let Some(cmd) = tool
+            .command
+            .or_else(|| args.as_ref()?.get("command")?.as_str())
+        {
+            details = details
+                .child(self.copy_header(ix, "command", "Command", cmd, cx))
+                .child(text_block(cmd));
+        }
+        if let Some(raw) = tool.raw {
+            details = details
+                .child(self.copy_header(ix, "args", "Arguments", raw, cx))
+                .child(text_block(raw));
+        }
+        if let Some(text) = tool.output {
+            let output = self
+                .copy_header(ix, "output", "OUTPUT", text, cx)
+                .when_some(tool.ms, |d, ms| {
+                    d.child(label(format!("{ms} ms"), self.ink().soft))
+                })
+                .when_some(tool.through, |d, seq| {
+                    d.child(self.button(
+                        ("fork", ix),
+                        I::GitFork,
+                        "",
+                        Do::Call(Request::Fork {
+                            id: self.id.clone(),
+                            through: seq,
+                        }),
+                        cx,
+                    ))
+                });
+            details = details
+                .child(output)
+                .child(self.tool_output(ix, tool.name, text, tool.phase));
+        }
+        details
+    }
+
+    fn activity_row(
+        &self,
+        ix: usize,
+        icon: I,
+        text: String,
+        phase: Phase,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.ink();
+        let open = self.expanded.contains(&ix);
+        let running = phase == Phase::Active && self.machines[self.host].online;
+        let pending = matches!(self.timeline.rows[ix].part, Part::Pending);
+        let live = &self.data().live;
+        let expandable = !pending
+            || !(live.text.is_empty()
+                || live.action.contains("  ")
+                || live.action == "Preparing tools");
+        if expandable {
+            click(("activity", ix), Do::ToggleTool(ix), cx).hover(move |d| d.bg(rgb(p.hover)))
+        } else {
+            row().id(("activity", ix))
+        }
+        .w_full()
+        .min_w_0()
+        .h(px(28.))
+        .flex_shrink_0()
+        .overflow_hidden()
+        .gap_2()
+        .rounded_md()
+        .px_1()
+        .text_color(rgb(if phase == Phase::Failed { p.red } else { p.dim }))
+        .child(glyph(if open { I::ChevronDown } else { icon }, 14.))
+        .child(self.sweep.label(text, running, p))
+        .when(phase == Phase::Failed, |d| {
+            d.child(label(tr("Failed"), p.red).flex_shrink_0())
+        })
+        .when(phase == Phase::Cancelled, |d| {
+            d.child(label(tr("Cancelled"), p.soft).flex_shrink_0())
+        })
+        .when(phase == Phase::Waiting, |d| {
+            d.child(label(tr("Waiting"), p.soft).flex_shrink_0())
+        })
+    }
+    fn details(&self) -> Div {
+        let p = self.ink();
+        col()
+            .min_w_0()
+            .ml(px(11.))
+            .pl_4()
+            .pr_1()
+            .pb_2()
+            .mb_1()
+            .border_l_1()
+            .border_color(rgb(p.line))
+            .text_size(px(13.))
+            .text_color(rgb(p.dim))
+            .overflow_hidden()
+    }
+    fn copy_header(
+        &self,
+        ix: usize,
+        key: &'static str,
+        name: &'static str,
+        text: &str,
+        cx: &Context<Self>,
+    ) -> Div {
+        row()
+            .gap_2()
+            .child(label(tr(name), self.ink().soft))
+            .child(grow())
+            .child(self.button((key, ix), I::Copy, "", Do::Copy(text.to_owned()), cx))
+    }
+    fn markdown(&self, ix: usize, key: &str, text: &str) -> Div {
+        div().w_full().min_w_0().overflow_hidden().child(
+            TextView::markdown(
+                format!("{key}-{}-{}-{ix}", self.host, self.id),
+                text.to_owned(),
+            )
+            .selectable(true)
+            .w_full()
+            .min_w_0(),
+        )
+    }
+    fn tool_output(&self, ix: usize, name: &str, text: &str, phase: Phase) -> AnyElement {
+        let p = self.ink();
+        if phase == Phase::Done {
+            if name == "web_search"
+                && let Ok(data) = serde_json::from_str::<Value>(text)
+                && let Some(results) = data["results"].as_array().filter(|r| !r.is_empty())
+            {
+                let mut rows = col().id(("results", ix)).gap_2().min_w_0();
+                for (index, result) in results.iter().enumerate() {
+                    let url = result["url"].as_str().unwrap_or_default().to_owned();
+                    let valid = reqwest::Url::parse(&url).is_ok_and(|u| {
+                        matches!(u.scheme(), "https" | "http")
+                            && u.username().is_empty()
+                            && u.password().is_none()
+                    });
+                    rows =
+                        rows.child(
+                            col()
+                                .gap_1()
+                                .min_w_0()
+                                .child(
+                                    div().font_weight(FontWeight::MEDIUM).child(
+                                        result["title"].as_str().unwrap_or_default().to_owned(),
+                                    ),
+                                )
+                                .child(label(url.clone(), p.accent).id(("source", index)).when(
+                                    valid,
+                                    |d| {
+                                        d.cursor_pointer()
+                                            .on_click(move |_, _, cx| cx.open_url(&url))
+                                    },
+                                ))
+                                .child(div().child(
+                                    result["summary"].as_str().unwrap_or_default().to_owned(),
+                                )),
+                        );
+                }
+                return rows.into_any_element();
+            }
+            if name == "web_fetch" {
+                return self.markdown(ix, "fetch", text).into_any_element();
+            }
+            if matches!(name, "edit" | "write") {
+                return col()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .children(text.lines().map(|line| {
+                        let color = match line.as_bytes().first() {
+                            Some(b'+') => p.green,
+                            Some(b'-') => p.red,
+                            Some(b'@') => p.accent,
+                            _ => p.dim,
+                        };
+                        text_block(line).text_color(rgb(color))
+                    }))
+                    .into_any_element();
+            }
+        }
+        text_block(if text.is_empty() {
+            tr("No output")
+        } else {
+            text
+        })
+        .when(phase == Phase::Failed, |d| d.text_color(rgb(p.red)))
+        .into_any_element()
+    }
+    fn message(&self, item: Div, ix: usize, e: &Entry, text: &str, cx: &Context<Self>) -> Div {
+        let p = self.ink();
+        let kind = e.kind.as_str();
+        let user = kind == "user";
+        let (name, color) = match kind {
+            "user" => ("You", p.fg),
+            "assistant" => (e.data["model"].as_str().unwrap_or("Agent"), p.accent),
+            "summary" => ("Context summary", p.accent),
+            "command" => ("Command", p.green),
+            "output" => ("Output", p.dim),
+            "partial" => ("Partial", p.dim),
+            "error" => ("Error", p.red),
+            _ => ("Host", p.dim),
+        };
+        let head = row()
+            .w_full()
+            .min_w_0()
+            .gap_2()
+            .text_color(rgb(color))
+            .when(user, |d| d.justify_end())
+            .child(glyph(
+                if kind == "assistant" {
+                    I::Orbit
+                } else if user {
+                    I::UserRound
+                } else {
+                    I::Terminal
+                },
+                15.,
+            ))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(single_line(tr(name))),
+            )
+            .child(label(clock(e.at), p.soft).flex_shrink_0())
+            .when(!user, |d| d.child(grow()))
+            .when(e.seq > 0, |d| {
+                d.child(self.button(
+                    ("fork", ix),
+                    I::GitFork,
+                    "",
+                    Do::Call(Request::Fork {
+                        id: self.id.clone(),
+                        through: e.seq,
+                    }),
+                    cx,
+                ))
+            })
+            .child(self.button(("copy", ix), I::Copy, "", Do::Copy(text.to_owned()), cx));
+        let mut item = item
+            .py_2()
+            .gap_1()
+            .child(head)
+            .when(user, |d| d.items_end());
+        if let Some(n) = e.data["images"].as_array().map(Vec::len).filter(|n| *n > 0) {
+            item = item.child(label(format!("{} × {n}", tr("Image")), p.accent));
+        }
+        if matches!(kind, "assistant" | "summary")
+            || kind == "partial" && e.data["blocks"].is_array()
+        {
+            item.child(self.markdown(ix, "body", text))
+        } else {
+            item.child(
+                div()
+                    .min_w_0()
+                    .max_w_full()
+                    .overflow_hidden()
+                    .when(user, |d| {
+                        d.max_w(relative(0.86))
+                            .bg(rgb(p.sidebar))
+                            .rounded_lg()
+                            .px_3()
+                            .py_2()
+                    })
+                    .when(kind == "error", |d| d.text_color(rgb(p.red)))
+                    .when(matches!(kind, "command" | "output"), |d| {
+                        d.font_family(mono()).text_size(px(13.))
+                    })
+                    .child(if matches!(kind, "error" | "notice") {
+                        diagnostic(text)
+                    } else {
+                        text.to_owned()
+                    }),
+            )
+        }
+    }
+}

@@ -70,7 +70,28 @@ pub async fn daemon() -> Result<()> {
     }
     Ok(())
 }
+/// The OS can inherit the *original* CLI pipe handles even when Command
+/// assigns NUL to the daemon's stdio. Keep only the explicitly duplicated
+/// child handles inheritable, otherwise `cosmos ls | ...` hangs on first use.
+#[cfg(windows)]
+pub fn isolate_stdio() {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    for handle in [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ] {
+        // SAFETY: borrowed process handles. A GUI process may have no stdio;
+        // SetHandleInformation returns false for absent handles.
+        unsafe {
+            SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+        }
+    }
+}
 fn launch() -> Result<()> {
+    #[cfg(windows)]
+    isolate_stdio();
     let bin = std::env::current_exe()?.with_file_name(if cfg!(windows) {
         "cosmos.exe"
     } else {

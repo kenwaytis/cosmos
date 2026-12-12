@@ -1,0 +1,295 @@
+# en|zh-CN|zh-TW|ja
+Automatic|跟随系统|跟隨系統|システムに合わせる
+Language|界面语言|介面語言|表示言語
+Overview|概览|總覽|概要
+COSMOS   /   OVERVIEW|COSMOS   /   工作区概览|COSMOS   /   工作區總覽|COSMOS   /   ワークスペース一覧
+Where shall we work?|从哪个项目开始？|要從哪個專案開始？|どのプロジェクトから始めますか？
+Across your workspaces|所有工作区|所有工作區|すべてのワークスペース
+Choose a project to start. Your sessions stay on the machine that runs them.|选择项目开始工作。会话保存在运行它的主机上。|選擇專案開始工作。對話會保存在執行該工作的主機上。|プロジェクトを選んでください。セッションは実行先のホストに保存されます。
+Choose a model|选择模型|選擇模型|モデルを選択
+Connect ChatGPT, DeepSeek or a local model.|登录 ChatGPT、配置 DeepSeek 或使用本地模型。|登入 ChatGPT、設定 DeepSeek 或使用本機模型。|ChatGPT にログインするか、DeepSeek やローカルモデルを設定します。
+Work directly|直接操作|直接操作|そのまま実行
+Tools operate with your OS permissions, without approval prompts.|工具使用你的系统权限执行操作，不会逐次请求批准。|工具會以你的系統權限執行，不會逐次詢問。|ツールは確認を求めず、ユーザーの OS 権限で動作します。
+Keep going|随时回来|隨時回來|いつでも再開
+Close the window and return later. The host keeps working.|关闭窗口后，主机仍会继续工作。|關閉視窗後，主機仍會繼續工作。|ウィンドウを閉じてもホストは処理を続けます。
+This computer|本机|本機|このコンピューター
+Connecting…|正在连接…|連線中…|接続中…
+New session|新建会话|新增對話|新規セッション
+A fresh session|新会话|新對話|新しいセッション
+Describe a task below. Use Shift + Enter for a new line, or ! to run a command.|在下方描述任务。Shift + Enter 换行，以 ! 开头可运行命令。|在下方說明工作內容。按 Shift + Enter 換行，輸入 ! 執行指令。|下に依頼内容を入力してください。Shift + Enter で改行、先頭に ! を付けるとコマンドを実行します。
+Open project|打开项目|開啟專案|プロジェクトを開く
+Open folder|打开文件夹|開啟資料夾|フォルダーを開く
+Connect over SSH|连接 SSH 主机|連線至 SSH 主機|SSH で接続
+Run across projects|跨项目执行|跨專案執行|複数のプロジェクトで実行
+Settings|设置|設定|設定
+Workspace settings|工作区设置|工作區設定|ワークスペース設定
+Toggle sidebar|切换侧栏|顯示或隱藏側邊欄|サイドバーを切り替え
+Find session|查找会话|尋找對話|セッションを検索
+Find a session|查找会话|尋找對話|セッションを検索
+Dark theme|深色主题|深色主題|ダークテーマ
+Light theme|浅色主题|淺色主題|ライトテーマ
+All workspaces|全部工作区|全部工作區|すべてのワークスペース
+Session actions|会话操作|對話操作|セッションの操作
+Copy|复制|複製|コピー
+Fork through here|从这里创建分支|從這裡建立分支|ここまでを分岐
+Jump to latest|跳至最新消息|跳至最新訊息|最新のメッセージへ
+Reload host configuration|重新加载主机配置|重新載入主機設定|ホスト設定を再読み込み
+Dismiss|关闭|關閉|閉じる
+Active|未归档|未封存|アクティブ
+Archive|归档|封存|アーカイブ
+Restore|恢复|還原|復元
+Restore session|恢复会话|還原對話|セッションを復元
+Resume paused queue|继续处理队列|繼續處理佇列|キューを再開
+Stop|停止|停止|停止
+Steer|插入指令|插入指示|途中で指示
+Queue|加入队列|加入佇列|キューに追加
+Send|发送|傳送|送信
+Ctrl + Enter to steer|Ctrl + Enter 插入指令|Ctrl + Enter 插入指示|Ctrl + Enter で途中指示
+Shift + Enter for a new line|Shift + Enter 换行|Shift + Enter 換行|Shift + Enter で改行
+Rename session|重命名会话|重新命名對話|セッション名を変更
+Local configuration · TOML|本地配置 · TOML|本機設定 · TOML|ローカル設定 · TOML
+HOST|主机|主機|ホスト
+PROJECT DIRECTORY|项目目录|專案目錄|プロジェクトの場所
+Filter titles and paths, or press Enter to search messages on this host.|筛选标题和路径，或按 Enter 搜索本机消息。|篩選標題和路徑，或按 Enter 搜尋此主機的訊息。|タイトルとパスで絞り込みます。Enter でこのホストのメッセージを検索します。
+Choose folder…|选择文件夹…|選擇資料夾…|フォルダーを選択…
+Browse|浏览|瀏覽|参照
+Save|保存|儲存|保存
+Create|创建|建立|作成
+Start|开始|開始|開始
+A separate session per project. Each uses the model shown below.|每个项目独立创建会话，使用下方所示的模型。|各專案會建立獨立對話，使用下方顯示的模型。|各プロジェクトに個別のセッションを作成し、下記のモデルを使用します。
+Models and extensions reload on save. Reopen Cosmos to apply SSH host changes.|保存后立即重载模型和扩展。更改 SSH 主机后请重新打开 Cosmos。|儲存後會重新載入模型和擴充功能。變更 SSH 主機後請重新開啟 Cosmos。|モデルと拡張機能は保存時に再読み込みされます。SSH ホストの変更は Cosmos の再起動後に反映されます。
+Validate & save|验证并保存|驗證並儲存|検証して保存
+Rename|重命名|重新命名|名前を変更
+Unpin|取消置顶|取消釘選|ピン留めを解除
+Pin|置顶|釘選|ピン留め
+Fork entire session|为整个会话创建分支|為整段對話建立分支|セッション全体を分岐
+Summarize context|压缩上下文|壓縮上下文|コンテキストを要約
+Copy project path|复制项目路径|複製專案路徑|プロジェクトのパスをコピー
+Working tree changes|工作区变更|工作區變更|作業ツリーの変更
+Draft a review request|起草审查请求|草擬審查要求|レビュー依頼を作成
+Edit local configuration|编辑本地配置|編輯本機設定|ローカル設定を編集
+Reveal local config|定位本地配置|顯示本機設定檔|設定ファイルを表示
+Reload host|重载主机配置|重新載入主機設定|ホスト設定を再読み込み
+SSH HOSTS|SSH 主机|SSH 主機|SSH ホスト
+Install cosmos on the remote PATH and verify key-based SSH. Add a host to the local configuration, then reopen Cosmos.|将 cosmos 安装到远端 PATH，确认可用密钥登录 SSH。在本地配置中添加主机后重新打开 Cosmos。|將 cosmos 安裝至遠端 PATH，確認可透過 SSH 金鑰登入。在本機設定中新增主機後重新開啟 Cosmos。|リモートの PATH に cosmos を配置し、SSH 鍵で接続できることを確認します。ローカル設定にホストを追加し、Cosmos を開き直してください。
+KEYBOARD|快捷键|快速鍵|ショートカット
+New session · Search · Sidebar|新建会话 · 搜索 · 侧栏|新增對話 · 搜尋 · 側邊欄|新規セッション · 検索 · サイドバー
+Parent directory|上级目录|上層目錄|親フォルダー
+Connection lost · reconnecting automatically|连接中断，正在自动重连|連線中斷，正在自動重新連線|接続が切れました。再接続中です
+Offline · request not sent|主机离线，请求未发送|主機離線，未送出要求|オフラインのため送信できませんでした
+Failed|失败|失敗|失敗
+OUTPUT|输出|輸出|出力
+No output|无输出|沒有輸出|出力なし
+You|你|你|あなた
+Agent|智能体|代理程式|エージェント
+Error|错误|錯誤|エラー
+Context summary|上下文摘要|上下文摘要|コンテキストの要約
+Command|命令|指令|コマンド
+Output|输出|輸出|出力
+Partial|未完成|未完成|途中までの出力
+Host|主机|主機|ホスト
+Thinking|思考|思考|思考
+Read|读取|讀取|読み取り
+Write|写入|寫入|書き込み
+Edit|编辑|編輯|編集
+Web search|网页搜索|網頁搜尋|ウェブ検索
+Web fetch|网页获取|網頁擷取|ウェブ取得
+Arguments|参数|引數|引数
+Cancelled|已取消|已取消|キャンセル済み
+Preparing…|生成中…|產生中…|準備中…
+Waiting|等待执行|等候執行|待機中
+Preparing tools|准备调用工具|準備呼叫工具|ツールを準備中
+Writing|生成中|產生中|生成中
+Summarizing|正在压缩上下文|正在壓縮上下文|コンテキストを要約中
+Running…|运行中…|執行中…|実行中…
+now|刚刚|剛剛|今
+m|分钟|分鐘|分
+h|小时|小時|時間
+d|天|天|日
+online|在线|上線|オンライン
+running|运行中|執行中|実行中
+idle|空闲|閒置|待機中
+interrupted|已中断|已中斷|中断
+stopped|已停止|已停止|停止済み
+failed|失败|失敗|失敗
+sessions|会话|對話|セッション
+steer|插入指令|插入指示|途中指示
+follow|后续任务|後續工作|次の依頼
+compact|压缩|壓縮|要約
+shell|命令行|命令列|シェル
+Ask for a change, or type ! to run a command…|描述你想要的修改，或输入 ! 运行命令…|說明想要的修改，或輸入 ! 執行指令…|変更内容を入力するか、! でコマンドを実行…
+One prompt, a fresh session in each selected project…|输入任务，在每个所选项目中新建会话…|輸入工作內容，在各選取的專案中新增對話…|選択した各プロジェクトで新規セッションを開始…
+Providers & models|服务商与模型|服務供應商與模型|プロバイダーとモデル
+Credentials and requests stay on this host.|凭据保存在此主机，请求也由它发出。|憑證保存在此主機，要求也由此主機送出。|認証情報の保存とリクエストの送信はこのホストで行います。
+Continue with ChatGPT|使用 ChatGPT 继续|使用 ChatGPT 繼續|ChatGPT で続行
+Waiting for browser…|等待浏览器授权…|等待瀏覽器授權…|ブラウザーでの認証を待っています…
+Signed in. Return to Cosmos.|已登录。请返回 Cosmos。|已登入。請返回 Cosmos。|ログインしました。Cosmos に戻ってください。
+Sign-in failed. Return to Cosmos.|登录失败。请返回 Cosmos。|登入失敗。請返回 Cosmos。|ログインできませんでした。Cosmos に戻ってください。
+Sign out|注销|登出|ログアウト
+Switch|切换|切換|切り替え
+Usage & limits|用量与限额|用量與額度|使用量と上限
+Refresh models|刷新模型|重新整理模型|モデルを更新
+Refreshing…|正在刷新…|正在重新整理…|更新中…
+Saved on host|已保存到主机|已儲存至主機|ホストに保存済み
+Environment|环境变量|環境變數|環境変数
+Not configured|未配置|尚未設定|未設定
+Save key|保存密钥|儲存金鑰|キーを保存
+Remove key|移除密钥|移除金鑰|キーを削除
+DeepSeek key for models and Web Search & Fetch. Web calls are billed separately.|供模型和网页搜索、抓取共用。联网工具按请求单独计费。|模型與網頁搜尋、擷取共用此金鑰。網路工具按次另計費。|モデルとウェブ検索・取得に共通のキーです。ウェブツールはリクエストごとに別途課金されます。
+Default model|默认模型|預設模型|既定のモデル
+Default|默认|預設|既定
+Reasoning|推理强度|推理強度|推論レベル
+none|关闭|關閉|オフ
+minimal|最低|最低|最小
+low|低|低|低
+medium|中|中|中
+high|高|高|高
+xhigh|极高|極高|非常に高い
+max|最高|最高|最大
+Priority|优先处理|優先處理|優先処理
+Context|上下文|上下文|コンテキスト
+Cached|缓存命中|快取命中|キャッシュ利用
+Image|图片|圖片|画像
+Attach image|添加图片|加入圖片|画像を添付
+Remove|移除|移除|削除
+Enter a task and select a project|请输入任务并选择项目|請輸入工作內容並選擇專案|依頼を入力し、プロジェクトを選択してください
+A selected host is offline|所选主机离线|選取的主機已離線|選択したホストがオフラインです
+Configuration changed on disk; reopen to avoid overwriting changes|磁盘上的配置已变更，请重新打开以免覆盖|磁碟上的設定已變更，請重新開啟以免覆寫|設定ファイルが変更されました。上書きを避けるため開き直してください
+Stopped by user|用户已停止|使用者已停止|ユーザーが停止しました
+Compact context|压缩上下文|壓縮上下文|コンテキストを要約
+unknown host|未知主机|未知主機|不明なホスト
+unknown session|未知会话|未知對話|不明なセッション
+unknown model|未知模型|未知模型|不明なモデル
+model not found|找不到模型|找不到模型|モデルが見つかりません
+model missing; change model or reload configuration|当前模型不可用，请切换模型或重载配置|目前的模型無法使用，請切換模型或重新載入設定|モデルを利用できません。モデルを変更するか設定を再読み込みしてください
+enter an existing absolute project directory or ~/path on this host|请输入此主机上已存在的项目绝对路径或 ~/路径|請輸入此主機上現有專案的絕對路徑或 ~/路徑|このホストに存在するプロジェクトの絶対パスまたは ~/ からのパスを入力してください
+invalid model URL|模型地址无效|模型網址無效|モデルの URL が無効です
+stream interrupted before finish|响应流提前中断|回應串流提前中斷|応答ストリームが途中で切断されました
+Configure a DeepSeek API key on this host|请为此主机配置 DeepSeek API 密钥|請為此主機設定 DeepSeek API 金鑰|このホストに DeepSeek API キーを設定してください
+Sign in with ChatGPT again|请重新登录 ChatGPT|請重新登入 ChatGPT|ChatGPT に再ログインしてください
+Login expired|登录已超时|登入逾時|ログインの有効期限が切れました
+Missing OAuth code|缺少 OAuth 授权码|缺少 OAuth 授權碼|OAuth 認証コードがありません
+ChatGPT authorization declined|已拒绝 ChatGPT 授权|已拒絕 ChatGPT 授權|ChatGPT の認証が拒否されました
+ChatGPT plan usage not authorized|未授权使用 ChatGPT 订阅|未授權使用 ChatGPT 訂閱|ChatGPT プランの利用が許可されていません
+Signed out locally. Revocation not confirmed; check ChatGPT settings.|本机已注销，未确认远端撤销。请检查 ChatGPT 设置。|本機已登出，未確認遠端撤銷。請檢查 ChatGPT 設定。|ローカルでログアウトしました。失効を確認できません。ChatGPT の設定を確認してください。
+Select a model with image input|请选择支持图片输入的模型|請選擇支援圖片輸入的模型|画像入力対応モデルを選択してください
+Invalid or oversized image|图片无效或过大|圖片無效或過大|画像が無効かサイズが大きすぎます
+Image exceeds 8 MiB|单张图片不能超过 8 MiB|單張圖片不可超過 8 MiB|画像が 8 MiB を超えています
+Unsupported reasoning effort|模型不支持此推理强度|模型不支援此推理強度|サポートされていない推論レベルです
+subscription_sharing_usage_limit_exceeded|已达到 ChatGPT 用量限制，请查看用量，恢复后点击刷新模型。|已達 ChatGPT 用量限制，請查看用量，恢復後重新整理模型。|ChatGPT の利用上限に達しました。使用量を確認し、回復後にモデルを更新してください。
+subscription_sharing_usage_unavailable|订阅额度暂不可用|訂閱額度暫時無法使用|現在プランを利用できません
+connection closed.|连接已关闭。|連線已關閉。|接続が閉じられました。
+Context too large. Shorten the message or switch models.|上下文过长，请缩短消息或切换模型。|上下文過長，請縮短訊息或切換模型。|コンテキストが長すぎます。入力を短くするかモデルを切り替えてください。
+Persistent coding agents, here and over SSH|在本地或 SSH 主机上持续运行编程智能体|在本機或 SSH 主機上持續執行程式設計代理|ローカルと SSH で動作し続けるコーディングエージェント
+Run host|前台运行主机|在前景執行主機|ホストを起動
+Launch desktop|打开桌面应用|開啟桌面應用程式|デスクトップアプリを起動
+Relay NDJSON over SSH|通过 SSH 中继 NDJSON|透過 SSH 轉送 NDJSON|SSH 経由で NDJSON を中継
+Create configuration|创建初始配置|建立初始設定|初期設定を作成
+List sessions|列出会话|列出對話|セッションを一覧表示
+List hosts|列出主机|列出主機|ホストを一覧表示
+List models|列出模型|列出模型|モデルを一覧表示
+Start a new task|新建并执行任务|建立並執行工作|新しいタスクを開始
+Run command|执行命令|執行指令|コマンドを実行
+Follow session|跟踪会话输出|追蹤對話輸出|セッションの出力を追跡
+Change session settings|修改会话设置|變更對話設定|セッション設定を変更
+Export transcript|导出记录|匯出紀錄|履歴をエクスポート
+Show session|显示会话|顯示對話|セッションを表示
+Shut down host|关闭主机服务|關閉主機服務|ホストを終了
+Remove from queue|移出队列|從佇列移除|キューから削除
+Fork session|创建会话分支|建立對話分支|セッションを分岐
+Run extension|运行扩展|執行擴充功能|拡張機能を実行
+user|用户|使用者|ユーザー
+assistant|助手|助理|アシスタント
+tool|工具|工具|ツール
+error|错误|錯誤|エラー
+notice|提示|提示|お知らせ
+summary|摘要|摘要|要約
+command|命令|指令|コマンド
+output|输出|輸出|出力
+partial|未完成|未完成|途中までの出力
+restore session first|请先恢复会话|請先還原對話|先にセッションを復元してください
+unknown mode|未知模式|未知模式|不明なモード
+empty message|消息不能为空|訊息不可空白|メッセージが空です
+no paused queue to resume|没有暂停的队列|沒有暫停的佇列|再開できるキューはありません
+not running|未在运行|尚未執行|実行されていません
+already started|已开始|已開始|すでに開始されています
+stop session before archiving|请先停止会话再归档|請先停止對話再封存|アーカイブする前にセッションを停止してください
+empty value|值不能为空|值不可空白|値が空です
+unknown field|未知字段|未知欄位|不明なフィールド
+host has active sessions|主机仍有运行中的会话|主機上仍有執行中的對話|実行中のセッションがあります
+host stopping|主机正在关闭|主機正在關閉|ホストを停止中です
+Invalid API key|密钥无效|金鑰無效|API キーが無効です
+Protocol mismatch. Update cosmos on both hosts.|协议不匹配，请更新两端的 Cosmos。|通訊協定不符，請更新兩端的 Cosmos。|プロトコルが一致しません。両方の Cosmos を更新してください。
+Host stopped before this turn finished. Check any side effects before resuming.|本轮完成前主机已停止。请在继续前检查已执行的操作。|本輪完成前主機已停止。繼續前請檢查已執行的操作。|処理中にホストが停止しました。再開前に実行済みの操作を確認してください。
+empty provider response|模型返回空响应|模型回傳空白回應|モデルの応答が空です
+cancelled|已取消|已取消|キャンセルしました
+DeepSeek API Key|DeepSeek API 密钥|DeepSeek API 金鑰|DeepSeek API キー
+tokens|令牌|權杖|トークン
+Input|输入|輸入|入力
+Last request|最近一次请求|上次請求|前回のリクエスト
+ChatGPT account changed|ChatGPT 账户已切换|已切換 ChatGPT 帳戶|ChatGPT アカウントが変更されました
+ChatGPT identity mismatch|ChatGPT 账户不匹配|ChatGPT 帳戶不符|ChatGPT アカウントが一致しません
+Invalid authorization URL|授权地址无效|授權網址無效|認証 URL が無効です
+Invalid callback URL|回调地址无效|回呼網址無效|コールバック URL が無効です
+Invalid OAuth client|OAuth 客户端不匹配|OAuth 用戶端不符|OAuth クライアントが一致しません
+Invalid ID token claims|身份令牌校验失败|身分權杖驗證失敗|ID トークンの検証に失敗しました
+Invalid ID signature|身份令牌签名无效|身分權杖簽章無效|ID トークンの署名が無効です
+OAuth state mismatch|登录会话不匹配|登入工作階段不符|認証セッションが一致しません
+Priority not available|当前模型不支持优先服务|目前的模型不支援優先服務|優先サービスを利用できません
+Empty summary|摘要为空|摘要為空|要約が空です
+Invalid model catalog|模型列表无效|模型清單無效|モデル一覧が無効です
+Request failed|请求失败|請求失敗|リクエストに失敗しました
+Shell|终端|終端機|ターミナル
+no such action|没有此操作|沒有此操作|操作が見つかりません
+provider output limit reached|已达到模型输出上限|已達模型輸出上限|モデルの出力上限に達しました
+invalid tool call|工具调用无效|工具呼叫無效|ツール呼び出しが無効です
+Missing query|缺少搜索词|缺少搜尋詞|検索語がありません
+Missing URL|缺少网址|缺少網址|URL がありません
+Expected 1–128 characters|请输入 1 至 128 个字符|請輸入 1 至 128 個字元|1～128 文字で入力してください
+Expected HTTP(S) URL without credentials|请使用不含凭据的 HTTP(S) 网址|請使用不含憑證的 HTTP(S) 網址|認証情報を含まない HTTP(S) URL を使用してください
+Enable plan usage|授权使用订阅|授權使用訂閱|プラン利用を許可
+subscription_sharing_user_not_eligible|当前用户或工作区不允许使用此订阅|目前的使用者或工作區無法使用此訂閱|このユーザーまたはワークスペースではプランを利用できません
+subscription_sharing_unsupported_capability|订阅不支持此请求参数|訂閱不支援此請求參數|プランがこのリクエスト項目に対応していません
+subscription_sharing_user_unavailable|暂时无法获取账户信息|暫時無法取得帳戶資訊|アカウント情報を取得できません
+Print this message or the help of the given subcommand(s)|显示此帮助或指定子命令的帮助|顯示本說明或指定子命令的說明|このヘルプまたはサブコマンドのヘルプを表示
+Print version|显示版本|顯示版本|バージョンを表示
+Print help|显示帮助|顯示說明|ヘルプを表示
+Usage:|用法：|用法：|使い方：
+Arguments:|参数：|引數：|引数：
+Options:|选项：|選項：|オプション：
+Commands:|命令：|指令：|コマンド：
+[default:|[默认值：|[預設值：|[既定値：
+[OPTIONS]|[选项]|[選項]|[オプション]
+[COMMAND]|[命令]|[指令]|[コマンド]
+error:|错误：|錯誤：|エラー：
+the following required arguments were not provided:|缺少以下必需参数：|缺少下列必要引數：|次の必須引数がありません：
+unrecognized subcommand|无法识别的子命令|無法辨識的子命令|不明なサブコマンド
+unexpected argument|不支持的参数|不支援的引數|予期しない引数
+For more information, try '--help'.|使用 '--help' 查看详细说明。|使用 '--help' 查看詳細說明。|詳しくは '--help' をご覧ください。
+a similar subcommand exists:|相近的子命令：|類似的子命令：|類似のサブコマンド：
+a similar argument exists:|相近的参数：|類似的引數：|類似の引数：
+tip:|提示：|提示：|ヒント：
+invalid value|无效值|無效值|無効な値
+possible values:|有效值：|可用值：|使用可能な値：
+but none was supplied|但尚未提供|但尚未提供|値が指定されていません
+a value is required for|以下选项需要指定值|下列選項需指定值|次のオプションに値が必要です
+Set this environment variable and restart the host|设置以下环境变量后重启主机服务|設定下列環境變數後重新啟動主機服務|次の環境変数を設定してホストを再起動してください
+model needs an HTTP(S) URL and id|模型需要 HTTP(S) 网址和 ID|模型需要 HTTP(S) 網址和 ID|モデルの HTTP(S) URL と ID が必要です
+define at least one [[models]]|请至少配置一个 [[models]]|請至少設定一個 [[models]]|[[models]] を 1 つ以上設定してください
+extra must be a table|extra 必须是表|extra 必須是表格|extra はテーブルで指定してください
+tool schema must be an object|工具架构必须是对象|工具結構描述必須是物件|ツールスキーマにはオブジェクトを指定してください
+invalid or duplicate extension|扩展无效或重名|擴充功能無效或重複|無効または重複した拡張機能
+invalid or duplicate host|主机无效或重名|主機無效或重複|無効または重複したホスト
+unsupported API|不支持的 API|不支援的 API|未対応の API
+invalid/duplicate model|模型无效或重名|模型無效或重複|無効または重複したモデル
+invalid extension|扩展无效|擴充功能無效|無効な拡張機能
+invalid reply; check remote login banner and protocol version|响应无效，请检查远程登录横幅和协议版本|回應無效，請檢查遠端登入訊息和通訊協定版本|応答が無効です。リモートログイン時の表示とプロトコルのバージョンを確認してください
+host exited|主机服务已退出|主機服務已結束|ホストが終了しました
+remote binary must be a simple path|远程程序需使用简单路径|遠端程式需使用簡單路徑|リモートの実行ファイルには単純なパスを指定してください
+old text must match once|原文必须恰好匹配一次|原文必須剛好符合一次|元のテキストが 1 か所だけ一致する必要があります
+file does not exist|文件不存在|檔案不存在|ファイルがありません
+invalid file|文件无效|檔案無效|ファイルが無効です
+concurrent change; read again|文件已被修改，请重新读取|檔案已變更，請重新讀取|ファイルが変更されました。再度読み込んでください
+unknown tool|未知工具|未知工具|不明なツール
+missing session|找不到会话|找不到對話|セッションが見つかりません
+build both executables with cargo build|请用 cargo build 编译两个程序|請用 cargo build 編譯兩個程式|cargo build で両方の実行ファイルをビルドしてください

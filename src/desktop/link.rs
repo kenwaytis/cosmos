@@ -17,7 +17,7 @@ pub enum Intent {
     },
 }
 pub enum Update {
-    Sync(Box<Snapshot>),
+    Sync(Box<Snapshot>, bool),
     Result(Box<Reply>, Request),
     Offline(String),
     Error(String, Option<Request>),
@@ -57,10 +57,22 @@ async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize,
                         biased;
                         event=inbox.recv()=>match event {
                             Ok(Intent::Focus(id))=>{focus=id;revision=0;after=0;delay=0;continue;}
+                            // Catalog I/O must not block Stop or live updates. Never
+                            // retain a submitted credential in the UI reply queue.
+                            Ok(Intent::Call(Request::Provider{action,value}))=>{
+                                let target=host.clone();let out=out.clone();
+                                tokio::spawn(async move {
+                                    let tag=Request::Provider{action:action.clone(),value:String::new()};
+                                    let result=async{Client::connect(&target).await?.call(Request::Provider{action,value}).await}.await;
+                                    let update=match result{Ok(r)=>Update::Result(Box::new(r),tag),Err(e)=>Update::Error(format!("{e:#}"),Some(tag))};
+                                    let _=out.send((n,update)).await;
+                                });
+                                continue;
+                            }
                             Ok(Intent::Call(req))=>req,
                             Ok(Intent::Dispatch{path,model,text})=>{
                                 match c.call(Request::New{path:path.clone(),model,title:String::new()}).await{
-                                    Ok(reply)=>Request::Submit{id:reply.id,text,mode:"follow".into()},
+                                    Ok(reply)=>Request::Submit{images:vec![],id:reply.id,text,mode:"follow".into()},
                                     Err(e)=>{
                                         let _=out.send((n,Update::Error(format!("{path}: {e:#}"),None))).await;
                                         if e.is::<Rejected>() {continue;}
@@ -78,14 +90,15 @@ async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize,
                             backoff = 1;
                             if let Some(snapshot) = reply.snapshot {
                                 delay = if snapshot.sessions.iter().any(|s| s.state == "running") {
-                                    85
+                                    50
                                 } else {
                                     1200
                                 };
                                 revision = snapshot.revision;
+                                let full = after == 0;
                                 after = snapshot.entries.last().map_or(after, |e| e.seq);
                                 if out
-                                    .send((n, Update::Sync(Box::new(snapshot))))
+                                    .send((n, Update::Sync(Box::new(snapshot), full)))
                                     .await
                                     .is_err()
                                 {

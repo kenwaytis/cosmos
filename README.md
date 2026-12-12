@@ -2,33 +2,71 @@
 
 # Cosmos
 
-**Native workspaces for coding agents.** Start a task on the machine that owns the checkout. Close the window, switch networks, or follow the same session from a terminal. No web server, embedded browser or cloud coordinator.
+**Run coding agents from a native desktop app or the command line, locally or over SSH.** Start a task in the desktop app, close the window, and follow the same session from a terminal. The host runs alongside your checkout and keeps the conversation, tool results and queued work in SQLite. No cloud coordinator is required.
 
-[中文使用指南](docs/guide.zh.md) · [Architecture & protocol](docs/architecture.md) · [Extensions](docs/extensions.md) · [Verification & limits](docs/verification.md)
+[Download v0.2.0](https://github.com/kenwaytis/cosmos/releases/tag/v0.2.0) · [中文使用指南](docs/guide.zh.md) · [Architecture](docs/architecture.md) · [Extensions](docs/extensions.md) · [Verification & limits](docs/verification.md)
 
-![Cosmos on Windows with a real local model and a second host connected over loopback SSH](docs/session.png)
+| Platform | Download | Contents |
+| --- | --- | --- |
+| Windows x64 | [ZIP](https://github.com/kenwaytis/cosmos/releases/download/v0.2.0/cosmos-windows-x64.zip) | Desktop, CLI and host |
+| Linux x86-64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.2.0/cosmos-linux-x86_64-musl.tar.gz) | CLI and headless host (musl) |
+| Linux ARM64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.2.0/cosmos-linux-aarch64-musl.tar.gz) | CLI and headless host (musl) |
 
-The session above shows a local Qwen model fixing a real failing Rust test. [Dark theme](docs/night.png) · [Verification notes](docs/verification.md)
+Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/download/v0.2.0/SHA256SUMS) using PowerShell `Get-FileHash` or Linux `sha256sum`. The packages are unsigned. Windows x64 was tested locally. Both Linux builds were cross-compiled on Windows and have not been run on Linux.
 
-Cosmos is a Rust/GPUI desktop client and a separately installable headless host. It is an early release for trusted machines, not a hosted service. Local projects use exactly the same host and session engine as SSH projects.
+![Cosmos v0.2 on Windows: a coding agent runs a failing test, edits the Python code and reruns the test](docs/timeline.png)
 
-- **See the whole room.** Projects are grouped by host. Active sessions float to the top of Overview. Dispatch a prompt to several projects, inspect their progress, or switch without losing your draft.
-- **Change direction.** Enter queues a follow-up; Ctrl/Cmd + Enter steers at a tool boundary. Stop leaves pending work intact. Fork at a message, change models, summarize context, or search the original transcript.
-- **Four built-in tools.** `read`, `write`, `edit`, `shell`. Add capabilities with executable extensions, Markdown skills, host and project instructions. GUI actions can fill the composer or open a native output panel.
-- **Bring the endpoint.** OpenAI Chat Completions-compatible streaming servers, Anthropic Messages and local servers. Configure full URLs, environment keys, additional headers and provider-specific JSON.
+*Windows, v0.2.0 (Chinese UI): the agent finds a UTF-16 indexing error, edits the code and reruns the test.* [Image input](docs/image-session.png) · [Earlier English UI](docs/session.png) and [diff view](docs/night.png) (v0.1)
 
-## Start here
+## First session
 
-Keep `cosmos` and `cosmos-desktop` next to each other. On Windows, double-click `cosmos-desktop.exe`. Or add the directory to PATH:
+> **Use a trusted checkout and a non-privileged account.** Agents and extensions can read files, write changes and run commands without confirmation or a sandbox. Prompts, file contents and tool results may be sent to your provider and saved in plain text on the host.
+
+**Windows desktop**
+
+1. Extract the ZIP. Keep both executables together and open `cosmos-desktop.exe`.
+2. In **Providers & models**, select the host, configure a provider and choose a default model. For a local server, set the `Local` URL and model ID in `~/.cosmos/config.toml` and run `cosmos reload`. See [example configuration](config.example.toml).
+3. Choose **Open folder**, select a trusted repository and ask: *Where are the tests, and how do I run them? Do not edit files.* To try the terminal without a model, enter `!git status --short` instead.
+4. Add the extracted directory to `PATH`. Run `cosmos ls` to find the session ID, then `cosmos watch SESSION_ID` to follow it after closing the window.
+
+**Try the CLI without an API key**
+
+Extract the archive for your platform and add the directory containing `cosmos` to `PATH`. From a trusted working directory, run the following in PowerShell or a Linux shell. Replace `SESSION_ID` with the ID printed by `cosmos new .`.
 
 ```sh
-cosmos init                 # prints the configuration path; does not overwrite it
-cosmos desktop              # or just cosmos
+cosmos --version
+cosmos new .
+cosmos shell SESSION_ID 'echo hello'
+cosmos watch SESSION_ID
 ```
 
-Settings → **Edit local configuration** opens the TOML editor. The first model is the default. Use a model ID available on your account or change the Local URL and ID to match your server. Set API keys in the environment of **the host process**, before it starts. If it is already running, close clients, finish or stop active sessions, run `cosmos shutdown`, and relaunch from the updated environment. `cosmos reload` rereads TOML, not environment variables. A model is not needed for `!` commands.
+You should see `hello` in the session history. For a remote Linux host, see [SSH setup](#ssh).
+
+## Working with sessions
+
+- **Monitor projects.** Projects are grouped by host. Active sessions float to the top of Overview. Dispatch a prompt to several projects, inspect their progress, or switch without losing your draft.
+- **Control a running session.** Enter queues a follow-up; Ctrl/Cmd + Enter steers at a tool boundary. Stop leaves pending work intact. Fork at a message, change models, summarize context, or search the original transcript.
+- **Six built-in tools.** `read`, `write`, `edit`, `shell`, `web_search`, `web_fetch`. The last two use DeepSeek standalone APIs, regardless of the selected model. Add capabilities with executable extensions, Markdown skills, host and project instructions. GUI actions can fill the composer or open a native output panel.
+- **Choose a provider.** Experimental ChatGPT sign-in, DeepSeek API, OpenAI Responses or Chat Completions-compatible streaming servers, Anthropic Messages and local servers. Configure full URLs, environment keys, additional headers and provider-specific JSON.
+
+## Provider setup
+
+Each host authenticates independently. Use **Providers & models** for the selected machine, or run `cosmos init` on the host to print its configuration path without overwriting an existing file.
+
+1. **ChatGPT (experimental):** choose **Continue with ChatGPT** in the desktop app and approve access in your browser. Only models returned for your account are offered under `ChatGPT/`. This is separate from OpenAI API billing. A [live Windows session](docs/verification.md#native-conversation-timeline) exercised inference and tool calls. Token renewal, revocation and plan limits were not tested against a live account.
+2. For DeepSeek models or web tools, enter a DeepSeek API key and choose **Save key**. This takes precedence over `DEEPSEEK_API_KEY` on the host. Web requests are separately billed, including when a different model invokes them. Search sends the query and Fetch sends the URL to DeepSeek. Web content is untrusted.
+3. Open a folder. Use the composer to select a model, supported reasoning level and images. Model changes take effect on the next turn. Switching providers can send the conversation and previous tool results to the new provider; start a new session if that history must stay private. A fork copies earlier messages. **Settings → Language** overrides system detection (English, 简体中文, 繁體中文, 日本語); `COSMOS_LANG` overrides CLI display. Identifiers, JSON and conversation language are independent of UI language.
+
+### Configuration and CLI
+
+Settings → **Edit local configuration** manages additional models, SSH and extensions. Use `api = "responses"` for an API-key Responses endpoint or `vision = true` for image-capable Chat Completions. The first configured model normally supplies the initial default; the host preference takes precedence. Set `key_env` to an environment variable **name**, never its value. `cosmos reload` rereads TOML; use `cosmos refresh` to rediscover providers. Changing the daemon environment requires an idle `cosmos shutdown` and relaunch. A model is not needed for `!` commands. When upgrading, close old clients and shut down the old host before replacing binaries. Keep your existing profile; the host migrates history in place.
+
+Use the model names returned by your own host. The examples below assume the corresponding providers are configured.
 
 ```sh
+cosmos models --json
+cosmos run --model DeepSeek/deepseek-flash --image ./assets/cosmos.png 'Describe this icon.'
+cosmos set SESSION_ID effort high
 cosmos run --model Local 'Inspect this checkout and explain the test entry points.'
 cosmos run --detach 'Investigate the failing tests. Do not edit yet.'
 cosmos ls
@@ -37,11 +75,9 @@ cosmos send SESSION_ID --steer 'Focus on the parser first.'
 cosmos export SESSION_ID > transcript.md
 ```
 
-**Trust model:** the agent and extensions can do anything your OS account can do. No application sandbox, command allowlist, or tool confirmations. Use trusted projects, models, skills and extensions. Prompts, tool arguments, outputs and file content may be sent to the configured provider and persisted in plain text on the host. Never expose `cosmos connect` as an unauthenticated network service.
-
 ## SSH
 
-Install only the `cosmos` binary on the remote machine, configure its own models, and verify that `ssh devbox cosmos --version` works non-interactively. Set up the host key and agent/key authentication normally. Add to the **local** config, then reopen the desktop:
+Never expose `cosmos connect` as an unauthenticated network service. Install the matching `cosmos` binary on the remote machine (for example, in `~/.local/bin`), configure its own models, and verify that `ssh devbox cosmos --version` works non-interactively. Set up the host key and agent/key authentication normally. Add to the **local** config, then reopen the desktop:
 
 ```toml
 [[hosts]]
@@ -59,11 +95,17 @@ cosmos -H build ls
 
 Cosmos starts a host on demand, not a login service. For logout survival on hosts with process cleanup policies, run `cosmos serve` under a user service manager. See [deployment notes](docs/architecture.md#deployment). SSH does not copy files, credentials or configuration between machines.
 
-![One task, two independent hosts](docs/dispatch.png)
+[Screenshot: dispatching a task to a local project and a loopback SSH host (v0.1)](docs/dispatch.png)
 
 ## Build
 
-Use a current Rust stable toolchain (edition 2024; development used Rust 1.100.1). The GPUI snapshot is pinned to the same version as GPUI Component. SQLite is bundled. Use the lockfile.
+Use a current Rust stable toolchain (edition 2024; development used Rust 1.100.1). To keep local paths out of published binaries, set `RUSTFLAGS` before building. For example, in PowerShell, when using the default Cargo home:
+
+```powershell
+$env:RUSTFLAGS += " --remap-path-prefix=$HOME\.cargo=/cargo --remap-path-prefix=$PWD=/cosmos --remap-path-prefix=$HOME=/build"
+```
+
+The GPUI snapshot is pinned to the same version as GPUI Component. SQLite is bundled. Use the lockfile.
 
 ```sh
 cargo build --locked --release                      # both binaries
@@ -79,6 +121,6 @@ cargo clippy --locked --all-targets -- -D warnings
 
 ## Repository
 
-`src/engine.rs` owns admission, queues and cancellation. `src/model.rs` translates providers. `src/tools.rs` implements file/process effects. `src/store.rs` owns SQLite projections. `src/transport.rs` is the only local/SSH split. `src/desktop/` is the GPUI client; `src/main.rs` is the CLI. Black-box tests launch real hosts with temporary state and a deterministic local HTTP fixture.
+`src/engine.rs` owns admission, queues and cancellation. `src/model.rs` translates provider formats. `src/providers.rs` manages the model catalog and `src/auth.rs` handles credentials. `src/tools.rs` implements file/process effects. `src/store.rs` owns SQLite projections. `src/transport.rs` is the only local/SSH split. `src/desktop/` is the GPUI client; `src/main.rs` is the CLI. Black-box tests launch real hosts with temporary state and a deterministic local HTTP fixture.
 
-Apache-2.0. See [LICENSE](LICENSE) and the [Lucide/Feather icon notice](docs/LICENSE-LUCIDE). Cosmos is independent of Pi, herdr, DeepSeek Harness and Zed. No release has been published from this checkout.
+Apache-2.0. See [LICENSE](LICENSE) and the [Lucide/Feather icon notice](docs/LICENSE-LUCIDE). Cosmos is independent of Pi, herdr, DeepSeek Harness and Zed.

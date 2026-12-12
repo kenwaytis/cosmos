@@ -1,8 +1,8 @@
 # ~/.cosmos/config.toml — each machine owns its models, keys and tools.
-# `cosmos reload` applies changes between turns. First model is the default.
+# `cosmos reload` applies changes between turns. The desktop default overrides list order.
 [[models]]
 name = "DeepSeek"
-id = "deepseek-chat"
+id = "deepseek-flash"
 url = "https://api.deepseek.com/chat/completions"
 key_env = "DEEPSEEK_API_KEY"
 # extra = { temperature = 0.2 }

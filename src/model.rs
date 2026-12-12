@@ -1,159 +1,96 @@
-//! Canonical chat history is provider independent. Never submit an orphan tool result.
-use crate::*;
+//! Journal projection and provider-specific HTTP transports. No tool executes until
+//! a terminal success event has been decoded for the entire response.
+use crate::{providers::Providers, *};
 use futures_util::StreamExt;
 use serde_json::json;
 use std::{collections::BTreeMap, time::Duration};
-
+mod stream;
+pub use stream::Answer;
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 pub struct Call {
     pub id: String,
     pub name: String,
     pub arguments: String,
 }
-#[derive(Default, Debug)]
-pub struct Answer {
-    pub text: String,
-    pub reasoning: String,
-    pub calls: BTreeMap<u64, Call>,
-    pub tokens: u64,
-    done: bool,
-}
 fn s(v: &Value) -> &str {
     v.as_str().unwrap_or_default()
 }
-impl Answer {
-    fn accept(&mut self, v: Value) -> Result<()> {
-        if !v["error"].is_null() {
-            anyhow::bail!("provider: {}", clip(&v["error"].to_string(), 2000))
-        }
-        if let Some(n) = v["usage"]["total_tokens"].as_u64() {
-            self.tokens = n;
-        }
-        let i = v["index"].as_u64().unwrap_or_default();
-        match s(&v["type"]) {
-            "message_start" => {
-                self.tokens = v["message"]["usage"]["input_tokens"]
-                    .as_u64()
-                    .unwrap_or_default()
-            }
-            "content_block_start" => {
-                let b = &v["content_block"];
-                if b["type"] == "tool_use" {
-                    self.calls.insert(
-                        i,
-                        Call {
-                            id: s(&b["id"]).into(),
-                            name: s(&b["name"]).into(),
-                            arguments: String::new(),
-                        },
-                    );
-                }
-            }
-            "content_block_delta" => {
-                let d = &v["delta"];
-                self.text.push_str(s(&d["text"]));
-                if let Some(call) = self.calls.get_mut(&i) {
-                    call.arguments.push_str(s(&d["partial_json"]));
-                }
-            }
-            "message_delta" => {
-                self.tokens += v["usage"]["output_tokens"].as_u64().unwrap_or(0);
-                ensure!(
-                    v["delta"]["stop_reason"] != "max_tokens",
-                    "provider output limit reached"
-                );
-            }
-            "message_stop" => self.done = true,
-            _ => {
-                let c = &v["choices"][0];
-                let d = if c["message"].is_null() {
-                    &c["delta"]
-                } else {
-                    self.done = true;
-                    &c["message"]
-                };
-                self.text.push_str(s(&d["content"]));
-                self.reasoning.push_str(s(&d["reasoning_content"]));
-                if let Some(calls) = d["tool_calls"].as_array() {
-                    for (j, tc) in calls.iter().enumerate() {
-                        let call = self
-                            .calls
-                            .entry(tc["index"].as_u64().unwrap_or(j as u64))
-                            .or_default();
-                        call.id.push_str(s(&tc["id"]));
-                        call.name.push_str(s(&tc["function"]["name"]));
-                        call.arguments.push_str(s(&tc["function"]["arguments"]));
-                    }
-                }
-                if !c["finish_reason"].is_null() {
-                    ensure!(
-                        !matches!(s(&c["finish_reason"]), "length" | "content_filter"),
-                        "model stopped: {}",
-                        c["finish_reason"]
-                    );
-                    self.done = true;
-                }
-            }
-        }
-        Ok(())
-    }
+fn images(e: &Entry) -> Vec<String> {
+    e.data["images"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect()
 }
-pub fn history(entries: &[Entry], limit: usize) -> Vec<Value> {
+fn message(e: &Entry, role: &str, vision: bool) -> Value {
+    let mut m = json!({"role":role,"content":e.text});
+    let imgs = images(e);
+    if !imgs.is_empty() {
+        if vision {
+            let mut parts = vec![json!({"type":"text","text":e.text})];
+            parts.extend(
+                imgs.into_iter()
+                    .map(|url| json!({"type":"image_url","image_url":{"url":url}})),
+            );
+            m["content"] = parts.into();
+        } else {
+            m["content"] = format!(
+                "{}\n[Image omitted: selected model does not support images]",
+                e.text
+            )
+            .into();
+        }
+    }
+    m
+}
+pub fn vision(m: &Model) -> bool {
+    m.capabilities.vision
+        || matches!(m.api.as_str(), "anthropic" | "responses")
+        || (m.api != "deepseek" && m.api != "chatgpt" && m.vision)
+}
+pub fn history(entries: &[Entry], model: &Model) -> Vec<Value> {
     let mut result = vec![];
+    let vision = vision(model);
     let start = entries
         .iter()
         .rposition(|e| e.kind == "summary")
         .unwrap_or(0);
-    let mut cost = 0;
-    let mut first = start;
-    let mut truncated = false;
-    for (i, e) in entries.iter().enumerate().skip(start).rev() {
-        cost += e.text.len() + e.data.to_string().len();
-        if cost > limit && first > start {
-            truncated = true;
-            break;
-        }
-        if e.kind == "user" || e.kind == "summary" {
-            first = i;
-        }
-    }
-    if !truncated {
-        first = start;
-    }
-    if first > start {
-        let anchor = if entries[start].kind == "summary" {
-            &entries[start].text
-        } else {
-            ""
-        };
-        result.push(
-            json!({"role":"user","content":format!("Earlier turns omitted for space. {anchor}")}),
-        );
-    }
-    for (i, e) in entries.iter().enumerate().skip(first) {
+    for (i, e) in entries.iter().enumerate().skip(start) {
         match e.kind.as_str() {
-            "user" | "summary" => result.push(json!({"role":"user","content":e.text})),
+            "user" | "summary" => result.push(message(e, "user", vision)),
             "assistant" => {
-                let mut msg = json!({"role":"assistant","content":e.text});
-                if let Ok(calls) = serde_json::from_value::<Vec<Call>>(e.data["calls"].clone())
-                    && !calls.is_empty()
+                let mut msg = message(e, "assistant", false);
+                let same = e.data["model"] == model.name
+                    && s(&e.data["account"]) == model.account
+                    && (e.data["provider"].is_null() || e.data["provider"] == model.api)
+                    && (e.data["model_id"].is_null() || e.data["model_id"] == model.id);
+                if same
+                    && matches!(model.api.as_str(), "chatgpt" | "responses")
+                    && e.data["output"].as_array().is_some_and(|a| !a.is_empty())
                 {
+                    msg["_output"] = e.data["output"].clone();
+                }
+                if model.api == "deepseek" && model.effort != "none" {
+                    msg["reasoning_content"] =
+                        if same { s(&e.data["reasoning"]) } else { "" }.into();
+                }
+                let calls = serde_json::from_value::<Vec<Call>>(e.data["calls"].clone())
+                    .unwrap_or_default();
+                if !calls.is_empty() {
                     msg["tool_calls"]=Value::Array(calls.iter().map(|c|json!({"type":"function","id":c.id,"function":{"name":c.name,"arguments":c.arguments}})).collect());
-                    if !s(&e.data["reasoning"]).is_empty() {
-                        msg["reasoning_content"] = e.data["reasoning"].clone();
+                    if same
+                        && matches!(model.api.as_str(), "" | "openai")
+                        && !s(&e.data["reasoning"]).is_empty()
+                    {
+                        msg["reasoning_content"] = e.data["reasoning"].clone()
                     }
-                    result.push(msg);
-                    for c in calls {
-                        let text = entries[i + 1..]
-                            .iter()
-                            .take_while(|r| r.kind == "tool")
-                            .find(|r| r.data["id"] == c.id)
-                            .map(|r| r.text.as_str())
-                            .unwrap_or("Interrupted. Result unknown; inspect before retrying.");
-                        result.push(json!({"role":"tool","tool_call_id":c.id,"content":text}));
-                    }
-                } else {
-                    result.push(msg);
+                }
+                result.push(msg);
+                for c in calls {
+                    let mut tool=entries[i+1..].iter().take_while(|r|r.kind=="tool").find(|r|r.data["id"]==c.id).map(|r|message(r,"tool",vision)).unwrap_or_else(||json!({"role":"tool","content":"Interrupted. Result unknown; inspect before retrying."}));
+                    tool["tool_call_id"] = c.id.into();
+                    result.push(tool);
                 }
             }
             _ => {}
@@ -161,16 +98,46 @@ pub fn history(entries: &[Entry], limit: usize) -> Vec<Value> {
     }
     result
 }
+fn parts(content: &Value, claude: bool) -> Value {
+    let Some(parts) = content.as_array() else {
+        return content.clone();
+    };
+    Value::Array(
+        parts
+            .iter()
+            .map(|p| {
+                if p["type"] == "text" {
+                    return json!({"type":if claude{"text"}else{"input_text"},"text":p["text"]});
+                }
+                let url = s(&p["image_url"]["url"]);
+                if claude {
+                    let (mime, data) = url
+                        .trim_start_matches("data:")
+                        .split_once(";base64,")
+                        .unwrap_or_default();
+                    json!({"type":"image","source":{"type":"base64","media_type":mime,"data":data}})
+                } else {
+                    json!({"type":"input_image","image_url":url})
+                }
+            })
+            .collect(),
+    )
+}
 fn anthropic(messages: Vec<Value>) -> Vec<Value> {
     let mut out: Vec<Value> = vec![];
     for m in messages {
         let mut blocks = vec![];
+        let content = parts(&m["content"], true);
         let role = if m["role"] == "tool" {
-            blocks.push(json!({"type":"tool_result","tool_use_id":m["tool_call_id"],"content":m["content"]}));
+            blocks.push(
+                json!({"type":"tool_result","tool_use_id":m["tool_call_id"],"content":content}),
+            );
             "user"
         } else {
-            if !s(&m["content"]).is_empty() {
-                blocks.push(json!({"type":"text","text":m["content"]}));
+            if let Some(parts) = content.as_array() {
+                blocks.extend(parts.iter().cloned());
+            } else if !s(&content).is_empty() {
+                blocks.push(json!({"type":"text","text":content}));
             }
             if let Some(calls) = m["tool_calls"].as_array() {
                 for c in calls {
@@ -194,101 +161,295 @@ fn anthropic(messages: Vec<Value>) -> Vec<Value> {
     }
     out
 }
-pub async fn complete(
-    http: &reqwest::Client,
+fn responses(messages: Vec<Value>) -> Vec<Value> {
+    let mut out = vec![];
+    for m in messages {
+        if let Some(items) = m["_output"].as_array() {
+            out.extend(items.iter().cloned());
+            continue;
+        }
+        let content = parts(&m["content"], false);
+        if m["role"] == "tool" {
+            out.push(
+                json!({"type":"function_call_output","call_id":m["tool_call_id"],"output":content}),
+            );
+            continue;
+        }
+        if content != "" {
+            out.push(json!({"role":m["role"],"content":content}));
+        }
+        for c in m["tool_calls"].as_array().into_iter().flatten() {
+            out.push(json!({"type":"function_call","call_id":c["id"],"name":c["function"]["name"],"arguments":c["function"]["arguments"]}));
+        }
+    }
+    out
+}
+pub(crate) fn body(
     m: &Model,
+    id: &str,
     system: &str,
     mut messages: Vec<Value>,
     defs: Vec<Value>,
-    mut changed: impl FnMut(&Answer),
-) -> Result<Answer> {
+) -> Value {
     let claude = m.api == "anthropic";
-    let mut req = http.post(&m.url);
-    if let Some(var) = &m.key_env {
-        let key = std::env::var(var).with_context(|| {
-            format!("Set {var} in the host environment, then restart the Cosmos host")
-        })?;
-        req = if claude {
-            req.header("x-api-key", key)
-        } else {
-            req.bearer_auth(key)
-        };
-    }
-    let mut body = if claude {
-        req = req.header("anthropic-version", "2023-06-01");
+    let resp = matches!(m.api.as_str(), "responses" | "chatgpt");
+    let mut b = if claude {
         json!({"model":m.id,"stream":true,"max_tokens":8192,"system":system,"messages":anthropic(messages)})
+    } else if resp {
+        json!({"model":m.id,"stream":true,"store":false,"instructions":system,"input":responses(messages),"include":["reasoning.encrypted_content"],"prompt_cache_key":format!("cosmos-{id}")})
     } else {
         messages.insert(0, json!({"role":"system","content":system}));
-        json!({"model":m.id,"messages":messages,"stream":true,"stream_options":{"include_usage":true}})
+        let mut b = json!({"model":m.id,"messages":messages,"stream":true});
+        if m.stream_usage {
+            b["stream_options"] = json!({"include_usage":true});
+        }
+        b
     };
-    if !m.stream_usage {
-        body.as_object_mut().unwrap().remove("stream_options");
-    }
-    for (k, v) in &m.headers {
-        req = req.header(k, v);
-    }
     if !defs.is_empty() {
-        body["tools"] = if claude {
-            Value::Array(defs.iter().map(|t|{let f=&t["function"];json!({"name":f["name"],"description":f["description"],"input_schema":f["parameters"]})}).collect())
-        } else {
-            Value::Array(defs)
+        b["tools"]=Value::Array(defs.into_iter().map(|t|{let f=&t["function"];if claude{json!({"name":f["name"],"description":f["description"],"input_schema":f["parameters"]})}else if resp{json!({"type":"function","name":f["name"],"description":f["description"],"parameters":f["parameters"],"strict":false})}else{t}}).collect());
+        if m.api == "chatgpt" {
+            let tools = b["tools"].take();
+            b["tools"] = json!([{"type":"namespace","name":"cosmos","description":"Tools on the user's workspace host","tools":tools}]);
+            if let Some(input) = b["input"].as_array_mut() {
+                for item in input {
+                    if item["type"] == "function_call" && item["namespace"].is_null() {
+                        item["namespace"] = "cosmos".into();
+                    }
+                }
+            }
+        }
+        if resp && let Some(parallel) = m.capabilities.parallel {
+            b["parallel_tool_calls"] = parallel.into();
         }
     }
     if let Some(extra) = m.extra.as_object() {
-        for (key, value) in extra {
-            if value.is_null() {
-                body.as_object_mut().unwrap().remove(key);
+        for (k, v) in extra {
+            if v.is_null() {
+                b.as_object_mut().unwrap().remove(k);
             } else {
-                body[key] = value.clone();
+                b[k] = v.clone();
             }
         }
     }
-    let response = req.json(&body).send().await?;
-    let status = response.status();
-    if !status.is_success() {
-        anyhow::bail!("HTTP {status}: {}", clip(&response.text().await?, 2000));
+    if m.api == "deepseek" && !m.effort.is_empty() {
+        if m.effort == "none" {
+            b["thinking"] = json!({"type":"disabled"});
+            b.as_object_mut().unwrap().remove("reasoning_effort");
+        } else {
+            b["thinking"] = json!({"type":"enabled"});
+            b["reasoning_effort"] = m.effort.clone().into();
+        }
+    }
+    if resp {
+        let effort = if m.effort.is_empty() {
+            &m.capabilities.default_level
+        } else {
+            &m.effort
+        };
+        if !effort.is_empty() {
+            b["reasoning"] = json!({"effort":effort});
+            if effort != "none" {
+                b["reasoning"]["summary"] = "auto".into();
+            }
+        }
+        if m.fast && m.capabilities.priority {
+            b["service_tier"] = "priority".into()
+        }
+    }
+    b
+}
+fn retryable(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<reqwest::Error>()
+        .is_some_and(|e| e.is_connect() || e.is_timeout() || e.is_body() || e.is_request())
+        || e.is::<tokio::time::error::Elapsed>()
+        || [
+            "stream interrupted",
+            "subscription_sharing_usage_unavailable",
+            "subscription_sharing_user_unavailable",
+            "insufficient_system_resource",
+            "server_error",
+            "Our servers are currently overloaded",
+        ]
+        .iter()
+        .any(|x| e.to_string().contains(x))
+}
+pub(crate) async fn complete(
+    p: &Providers,
+    m: &Model,
+    b: Value,
+    answer: &mut Answer,
+    mut changed: impl FnMut(&Answer),
+) -> Result<()> {
+    let mut rejected = None;
+    for attempt in 0..4 {
+        let mut req = p.http.post(&m.url);
+        let key = match m.api.as_str() {
+            "chatgpt" => {
+                p.check_plan(&m.account)?;
+                Some(p.access(&m.account, rejected.as_deref()).await?)
+            }
+            "deepseek" => Some(p.key()?),
+            _ => m
+                .key_env
+                .as_ref()
+                .map(|var| {
+                    std::env::var(var).with_context(|| {
+                        format!("Set {var} in the host environment, then restart the Cosmos host")
+                    })
+                })
+                .transpose()?,
+        };
+        if let Some(k) = &key {
+            req = if m.api == "anthropic" {
+                req.header("x-api-key", k)
+            } else {
+                req.bearer_auth(k)
+            };
+        }
+        if m.api == "anthropic" {
+            req = req.header("anthropic-version", "2023-06-01");
+        }
+        for (k, v) in &m.headers {
+            req = req.header(k, v);
+        }
+        let result = async {
+            let r = req.json(&b).send().await?;
+            let request_id = r
+                .headers()
+                .get("x-request-id")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_owned();
+            if !r.status().is_success() {
+                let status = r.status();
+                let delay = web::retry_delay(&r, attempt);
+                let mut text = r.text().await?;
+                if let Some(k) = &key
+                    && !k.is_empty()
+                {
+                    text = text.replace(k, "***")
+                }
+                if m.api == "chatgpt" {
+                    if text.contains("subscription_sharing_usage_limit_exceeded") {
+                        p.pause_plan(&m.account);
+                    }
+                    if status == 401 {
+                        if rejected.is_none() && attempt < 3 {
+                            rejected = key.clone();
+                            return Ok(None);
+                        }
+                        p.invalidate(&m.account, key.as_deref()).await?;
+                        anyhow::bail!(
+                            "Sign in with ChatGPT again · HTTP {status} {request_id}: {}",
+                            clip(&text, 1800)
+                        );
+                    }
+                }
+                if attempt < 3
+                    && !text.contains("subscription_sharing_usage_limit_exceeded")
+                    && let Some(delay) = delay
+                {
+                    tokio::time::sleep(delay).await;
+                    return Ok(None);
+                }
+                anyhow::bail!("HTTP {status} {request_id}: {}", clip(&text, 1800))
+            }
+            let decoded = decode(r, m, answer, &mut changed).await;
+            if let Err(e) = &decoded
+                && m.api == "chatgpt"
+            {
+                let msg = e.to_string();
+                if msg.contains("subscription_sharing_usage_limit_exceeded") {
+                    p.pause_plan(&m.account);
+                }
+                if !request_id.is_empty() && !retryable(e) {
+                    anyhow::bail!("{msg} · {request_id}")
+                }
+            }
+            decoded.map(Some)
+        }
+        .await;
+        match result {
+            Ok(Some(a)) => return Ok(a),
+            Ok(None) => {}
+            Err(e) if attempt < 3 && retryable(&e) => {
+                tokio::time::sleep(Duration::from_secs(1 << attempt)).await
+            }
+            Err(e) => return Err(e),
+        }
+        *answer = Answer::default();
+        changed(answer);
+    }
+    anyhow::bail!("Request failed")
+}
+async fn decode(
+    response: reqwest::Response,
+    m: &Model,
+    a: &mut Answer,
+    changed: &mut impl FnMut(&Answer),
+) -> Result<()> {
+    let resp = matches!(m.api.as_str(), "chatgpt" | "responses");
+    let mut next_publish = tokio::time::Instant::now();
+    let mut dirty = false;
+    for (k, v) in response.headers() {
+        let name = k.as_str();
+        if (name.starts_with("x-ratelimit-") || name.starts_with("x-codex-"))
+            && let Ok(v) = v.to_str()
+        {
+            a.limits.insert(name.to_owned(), clip(v, 100));
+        }
     }
     let mut stream = response.bytes_stream();
-    let mut a = Answer::default();
     let mut buf = vec![];
-    'stream: while let Some(chunk) =
-        tokio::time::timeout(Duration::from_secs(150), stream.next()).await?
-    {
-        buf.extend(chunk?);
-        while let Some(end) = buf.iter().position(|b| *b == b'\n') {
-            let line = buf.drain(..=end).collect::<Vec<_>>();
-            let line = std::str::from_utf8(&line)?.trim();
-            if let Some(data) = line
+    'stream: loop {
+        // Publish the final coalesced update even if the next network chunk
+        // doesn't arrive for seconds. The reader itself is cancellation-safe.
+        let chunk = tokio::select! {
+            _ = tokio::time::sleep_until(next_publish), if dirty => {
+                changed(a);
+                dirty = false;
+                next_publish = tokio::time::Instant::now() + Duration::from_millis(32);
+                continue;
+            }
+            chunk = tokio::time::timeout(Duration::from_secs(180), stream.next()) => chunk?,
+        };
+        let eof = chunk.is_none();
+        if let Some(chunk) = chunk {
+            buf.extend(chunk?);
+        } else {
+            buf.push(b'\n');
+        }
+        ensure!(buf.len() <= 32 * 1024 * 1024, "Stream frame too large");
+        let mut used = 0;
+        while let Some(n) = buf[used..].iter().position(|b| *b == b'\n') {
+            let line = std::str::from_utf8(&buf[used..used + n])?.trim();
+            used += n + 1;
+            let Some(data) = line
                 .strip_prefix("data:")
                 .map(str::trim)
                 .or_else(|| line.starts_with('{').then_some(line))
-            {
-                if data == "[DONE]" {
-                    a.done = true;
-                    buf.clear();
-                    break 'stream;
+            else {
+                continue;
+            };
+            if data == "[DONE]" {
+                break 'stream;
+            }
+            if !data.is_empty() {
+                let v: Value = serde_json::from_str(data)?;
+                if resp {
+                    a.response(&v)?
+                } else {
+                    a.accept(v)?
                 }
-                if data.is_empty() {
-                    continue;
-                }
-                a.accept(serde_json::from_str(data)?)?;
-                if claude && a.done {
-                    buf.clear();
+                if a.done && (resp || m.api == "anthropic") {
                     break 'stream;
                 }
             }
         }
-        changed(&a);
-    }
-    if !buf.is_empty() {
-        let line = std::str::from_utf8(&buf)?
-            .trim()
-            .trim_start_matches("data:")
-            .trim();
-        if line == "[DONE]" {
-            a.done = true
-        } else if !line.is_empty() {
-            a.accept(serde_json::from_str(line)?)?;
+        buf.drain(..used);
+        dirty |= used > 0;
+        if eof {
+            break;
         }
     }
     ensure!(a.done, "stream interrupted before finish");
@@ -296,13 +457,17 @@ pub async fn complete(
         !a.text.is_empty() || !a.calls.is_empty(),
         "empty provider response"
     );
+    let mut ids = std::collections::HashSet::new();
     for c in a.calls.values_mut() {
         if c.arguments.is_empty() {
             c.arguments = "{}".into()
         }
-        ensure!(!c.id.is_empty() && !c.name.is_empty(), "invalid tool call");
+        ensure!(
+            !c.id.is_empty() && !c.name.is_empty() && ids.insert(&c.id),
+            "invalid tool call"
+        );
     }
-    Ok(a)
+    Ok(())
 }
 #[cfg(test)]
 mod tests {
@@ -338,7 +503,7 @@ mod tests {
             text: text.into(),
             ..Default::default()
         });
-        let ctx = history(&entries, 1000);
+        let ctx = history(&entries, &Config::parse(TEMPLATE).unwrap().models[0]);
         assert_eq!(ctx.len(), 3);
         assert_eq!(ctx[0]["content"], "goal");
         assert_eq!(ctx[2]["content"], "response");
@@ -355,9 +520,121 @@ mod tests {
             data: json!({"calls":[{"name":"write","id":"1","arguments":"{}"}]}),
             ..Default::default()
         };
-        let h = history(&[e], 100);
+        let h = history(&[e], &Config::parse(TEMPLATE)?.models[0]);
         assert_eq!(h[1]["tool_call_id"], "1");
         assert_eq!(anthropic(h)[1]["content"][0]["type"], "tool_result");
+        Ok(())
+    }
+
+    #[test]
+    fn responses_preserve_encrypted_items_usage_and_images() -> Result<()> {
+        let mut a = Answer::default();
+        let thought =
+            json!({"type":"reasoning","id":"rs_a","encrypted_content":"opaque","summary":[]});
+        let call = json!({"type":"function_call","id":"fc_a","name":"read","namespace":"cosmos","call_id":"call_123","arguments":"{\"path\":\"icon.png\"}"});
+        for v in [
+            json!({"type":"response.reasoning_summary_text.delta","delta":"checking"}),
+            json!({"type":"response.output_item.done","output_index":0,"item":thought}),
+            json!({"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","name":"read","call_id":"call_123"}}),
+            json!({"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"path\":"}),
+            json!({"type":"response.function_call_arguments.delta","output_index":1,"delta":"\"icon.png\"}"}),
+        ] {
+            a.response(&v)?;
+        }
+        assert!(!a.done);
+        assert_eq!(a.calls[&1].arguments, call["arguments"]);
+        a.response(&json!({"type":"response.completed","response":{"output":[thought,call],"usage":{"input_tokens":100,"output_tokens":25,"input_tokens_details":{"cached_tokens":60}}}}))?;
+        assert_eq!(a.usage["cached"], 60);
+        assert_eq!(a.tokens, 125);
+        assert!(a.done);
+        let cfg = Config::parse(TEMPLATE)?;
+        let mut m = cfg.models[0].clone();
+        m.api = "chatgpt".into();
+        m.account = "account1".into();
+        m.capabilities.vision = true;
+        m.effort = "max".into();
+        let entries = [
+            Entry {
+                kind: "assistant".into(),
+                data: json!({"model":m.name,"account":"account1","reasoning":a.reasoning,"calls":a.calls.into_values().collect::<Vec<_>>(),"output":a.items.into_values().collect::<Vec<_>>()}),
+                ..Default::default()
+            },
+            Entry {
+                kind: "tool".into(),
+                data: json!({"id":"call_123","images":["data:image/png;base64,AA=="]}),
+                text: "icon".into(),
+                ..Default::default()
+            },
+        ];
+        let req = body(
+            &m,
+            "s",
+            "sys",
+            history(&entries, &m),
+            tools::definitions(&cfg),
+        );
+        assert_eq!(req["input"][0], thought);
+        assert_eq!(req["input"][1], call);
+        assert_eq!(req["input"][2]["output"][1]["type"], "input_image");
+        assert_eq!(req["reasoning"]["effort"], "max");
+        assert_eq!(req["tools"][0]["tools"].as_array().unwrap().len(), 6);
+        assert_eq!(req["store"], false);
+        assert_eq!(req["stream"], true);
+        assert!(req.get("max_output_tokens").is_none());
+        m.account = "account2".into();
+        assert!(
+            !Value::Array(responses(history(&entries, &m)))
+                .to_string()
+                .contains("opaque")
+        );
+        m.api = "deepseek".into();
+        let data = history(&entries, &m);
+        assert!(!data[0].to_string().contains("checking"));
+        assert!(!data[0].to_string().contains("opaque"));
+        Ok(())
+    }
+    #[test]
+    fn responses_fail_after_partial_output() -> Result<()> {
+        for terminal in ["response.failed", "response.incomplete", "error"] {
+            let mut a = Answer::default();
+            a.response(&json!({"type":"response.output_text.delta","delta":"x"}))?;
+            assert!(a.response(&json!({"type":terminal,"response":{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}})).is_err());
+            assert!(!a.done);
+        }
+        Ok(())
+    }
+    #[test]
+    fn deepseek_reasoning_includes_non_tool_assistants() -> Result<()> {
+        let cfg = Config::parse(TEMPLATE)?;
+        let mut m = cfg.models[0].clone();
+        m.api = "deepseek".into();
+        m.effort = "high".into();
+        let entries = [Entry {
+            kind: "assistant".into(),
+            text: "result".into(),
+            data: json!({"model":m.name,"reasoning":"prior"}),
+            ..Default::default()
+        }];
+        let b = body(
+            &m,
+            "s",
+            "system",
+            history(&entries, &m),
+            tools::definitions(&cfg),
+        );
+        assert_eq!(b["messages"][1]["reasoning_content"], "prior");
+        assert_eq!(b["thinking"]["type"], "enabled");
+        assert_eq!(b["reasoning_effort"], "high");
+        m.effort = "none".into();
+        let b = body(
+            &m,
+            "s",
+            "system",
+            history(&entries, &m),
+            tools::definitions(&cfg),
+        );
+        assert_eq!(b["thinking"]["type"], "disabled");
+        assert!(b.get("reasoning_effort").is_none());
         Ok(())
     }
 }

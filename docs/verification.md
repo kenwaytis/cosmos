@@ -1,6 +1,28 @@
 # What has been exercised
 
-## Local development checks
+## 0.2 provider and desktop validation
+
+Windows x86_64, Rust stable GNU, MinGW and Windows SDK fxc 10.0.26100.0. A temporary `COSMOS_HOME` outside the repository was used for provider tests. The test key was removed via the host and a restart confirmed it was absent. No tokens or keys are required by the automated tests.
+
+| Path | What was actually exercised |
+| --- | --- |
+| Live DeepSeek | `/models` returned `deepseek-flash` and `deepseek-v4-pro` on the test account. Flash low ran web search → fetch → write → read. Pro with thinking disabled read the same artifact. Manual handoff, switch to Flash high, shell and read succeeded. A separate session edited and reread a file. A stop request left a live turn stopped. |
+| Images & cache | Flash max saw an attached PNG and a second image from `read`. A sequence of consecutive responses reported 0, 1152, 1664 and 2176 cache hits in tokens. CLI `--image` returned a correct color description. A snapshot contained an image placeholder, not the image data. |
+| Pressure and history | Lowered the budget of a test-only official DeepSeek config (`context_chars = 25000`). Two long turns triggered automatic handoff with the last user request retained. The model followed the request to return only OK and recalled the earlier identifier on the next turn. A single oversized message produced the explicit size diagnostic. This was not a million-token load test. |
+| Mixed provider | Local **simulated** Responses HTTP stream issued function calls. Real standalone DeepSeek Search and Fetch were executed by the host, and the fixture verified encrypted-item replay, call IDs and tool outputs. Switched the same session to real Flash. This is not live OpenAI inference. |
+| ChatGPT | Validated public discovery and JWKS reachability and generated a dynamic registration URL without completing personal authorization. Tests cover state, issued-client binding, denied scope, token rotation parsing, catalog precedence, reasoning, function-argument deltas, encrypted replay, image outputs, account isolation and failed terminal events. That initial check did not exercise a personal plan. See the separate live timeline run below; refresh, revocation, priority service and plan quota were not evaluated. |
+| Desktop & SSH | Native Windows GPUI: opened providers, used the language controls and checked preference writes across all four languages. In the release build, selected high effort, reopened the session, and verified mixed Simplified Chinese, Traditional Chinese, Japanese and Latin input wrapping and caret display via Unicode window messages. This is not an IME candidate-window test. Loopback OpenSSH → AsyncSSH → Cosmos used a separate client profile, queried the live model list, used Flash and read, then disconnected and continued over SSH. No client credential file was produced. This is not a remote Linux login. |
+| Headless builds | `cargo zigbuild --release --locked --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl --no-default-features --bin cosmos` on Windows. Not executed on Linux. |
+
+Automated checks: `cargo test --locked`, `cargo test --locked --no-default-features`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo fmt --all -- --check`. On Windows, 31 tests passed with default features and 28 without the desktop. Both runs covered 21 library tests and 7 host process tests, including legacy session migration, summary-tail forks, crash recovery and a Windows-only cold-start pipe regression. The default build also ran 3 desktop timeline tests.
+
+### Native conversation timeline
+
+- Ran a real ChatGPT `gpt-6.3-astra` high-effort session through a separate Windows desktop profile and loopback SSH. Captured 456 frames while the model implemented and tested a UTF-8/UTF-16 converter. The journal contained one user message, 12 assistant entries and 14 tool results, including a deliberately failing test, two edits, retries and a multiline PowerShell loop with eight progress ticks. Inspected provider-supplied summary text, arguments, diff, failure, streaming Markdown and final reply. No external keys or live requests are required by the regression suite.
+- Verified the moving tint on active text, manual scroll-up while records increased from 18 to 24, returning to the tail, switching themes and resizing between 2406×1663 and 1410×1180 physical pixels at Windows 200% scaling. Reopened the same 27 records in the release build. Across 98 frames including a forced disconnect and reconnect, the cropped conversation viewport had one pixel hash. Expanded a separate running manual multiline shell command; its output and disclosure stayed in place on completion. This is not a physical remote host or a multi-DPI matrix.
+- Three desktop projection tests cover incremental versus full replay, interleaved and reused call IDs, out-of-order results, partial JSON, Unicode and a 20,000-entry prefix. The process fixture uses real file operations around a pair of reads and checks model result order; a second fixture stops an open SSE response after receiving a valid write call and checks that nothing is written. The live model run preceded the parallel-read scheduling change; the concurrent executor was checked with the fixture, not timed against a live provider.
+
+## Historical 0.1 checks (not rerun against a local model for 0.2)
 
 Windows x86_64, Rust stable GNU, MinGW, SDK fxc 10.0.26100.0. Both `cargo test --locked` and `cargo test --locked --no-default-features` passed the same 13 tests. `cargo clippy --locked --all-targets -- -D warnings` passed. The default and host-only dependency graphs differ. The native release GUI was launched on Windows with 200% scaling.
 
@@ -13,7 +35,7 @@ Windows x86_64, Rust stable GNU, MinGW, SDK fxc 10.0.26100.0. Both `cargo test -
 
 ## Not claimed
 
-No native Linux or macOS desktop validation here. The CI workflow has not been run on hosted runners. Anthropic event handling has fixture coverage, not paid API testing. No cloud provider SLA, notarization, code signing, installer, updater, remote bootstrap or high-availability replication. Validate provider model IDs and tool-call compatibility yourself.
+No native Linux or macOS desktop validation here. See [GitHub Actions](https://github.com/kenwaytis/cosmos/actions/workflows/ci.yml) for hosted build results. A successful build does not establish desktop runtime support. Anthropic event handling has fixture coverage, not paid API testing. No cloud provider SLA, notarization, code signing, installer, updater, remote bootstrap or high-availability replication. Validate provider model IDs and tool-call compatibility yourself.
 
 The shell captures non-interactive processes, not a persistent PTY. A process that deliberately detaches may outlive Stop. Sessions sharing a directory do not provide Git isolation. The GUI virtualizes timeline rows but fetches the whole selected transcript on first attach. Large archives, highly latent SSH links, long tool-heavy turns, high concurrent fan-out, IME edge cases and accessibility require more testing. The GUI keeps unsent drafts in memory, not in the durable host queue. Extension panels are text, not arbitrary embedded views.
 

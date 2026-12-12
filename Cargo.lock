@@ -1160,10 +1160,11 @@ dependencies = [
 
 [[package]]
 name = "cosmos-agent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-channel",
+ "base64 0.22.1",
  "chrono",
  "clap",
  "dirs 6.0.0",
@@ -1176,15 +1177,18 @@ dependencies = [
  "interprocess",
  "libc",
  "reqwest",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",
  "similar",
+ "sys-locale",
  "tempfile",
  "tokio",
  "tokio-util",
  "toml 0.9.12+spec-1.1.0",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

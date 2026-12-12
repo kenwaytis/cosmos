@@ -1,0 +1,240 @@
+[
+  {
+    "slug": "gpt-6.3-astra",
+    "context_window": 272000,
+    "max_context_window": 872000,
+    "default_reasoning_level": "low",
+    "input_modalities": [
+      "text",
+      "image",
+      "audio"
+    ],
+    "supports_parallel_tool_calls": true,
+    "supported_reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra",
+      "persistent"
+    ],
+    "max_output_tokens": 128000
+  },
+  {
+    "slug": "gpt-6.2-sol",
+    "context_window": 500000,
+    "max_context_window": 872000,
+    "default_reasoning_level": "low",
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "supports_parallel_tool_calls": true,
+    "supported_reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+    ],
+    "max_output_tokens": 128000
+  },
+  {
+    "slug": "gpt-6.2-astra",
+    "context_window": 272000,
+    "max_context_window": 872000,
+    "default_reasoning_level": "low",
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "supports_parallel_tool_calls": true,
+    "supported_reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+    ],
+    "max_output_tokens": 128000
+  },
+  {
+    "slug": "gpt-6-astra",
+    "context_window": 272000,
+    "max_context_window": 872000,
+    "default_reasoning_level": "low",
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "supports_parallel_tool_calls": true,
+    "supported_reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+    ],
+    "max_output_tokens": 128000
+  },
+  {
+    "slug": "gpt-6.1-sol",
+    "context_window": 500000,
+    "max_context_window": 872000,
+    "default_reasoning_level": "low",
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "supports_parallel_tool_calls": true,
+    "supported_reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+    ],
+    "max_output_tokens": 128000
+  },
+  {
+    "slug": "gpt-6.1-terra",
+    "context_window": 500000,
+    "max_context_window": 872000,
+    "default_reasoning_level": "low",
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "supports_parallel_tool_calls": true,
+    "supported_reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+    ],
+    "max_output_tokens": 128000
+  },
+  {
+    "slug": "gpt-6-sol",
+    "context_window": 272000,
+    "max_context_window": 872000,
+    "default_reasoning_level": "medium",
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "supports_parallel_tool_calls": true,
+    "supported_reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+    ],
+    "max_output_tokens": 128000
+  },
+  {
+    "slug": "gpt-6-luna",
+    "context_window": 272000,
+    "max_context_window": 872000,
+    "default_reasoning_level": "medium",
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "supports_parallel_tool_calls": true,
+    "supported_reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "max_output_tokens": 128000
+  },
+  {
+    "slug": "gpt-5.6-sol",
+    "context_window": 272000,
+    "max_context_window": 872000,
+    "default_reasoning_level": "low",
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "supports_parallel_tool_calls": true,
+    "supported_reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+    ],
+    "max_output_tokens": 128000
+  },
+  {
+    "slug": "gpt-5.6-terra",
+    "context_window": 272000,
+    "max_context_window": 872000,
+    "default_reasoning_level": "medium",
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "supports_parallel_tool_calls": true,
+    "supported_reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+    ],
+    "max_output_tokens": 128000
+  },
+  {
+    "slug": "gpt-5.6-luna",
+    "context_window": 272000,
+    "max_context_window": 872000,
+    "default_reasoning_level": "medium",
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "supports_parallel_tool_calls": true,
+    "supported_reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "max_output_tokens": 128000
+  },
+  {
+    "slug": "gpt-5.5",
+    "context_window": 272000,
+    "max_context_window": 272000,
+    "default_reasoning_level": "medium",
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "supports_parallel_tool_calls": true,
+    "supported_reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ],
+    "max_output_tokens": 128000
+  }
+]
