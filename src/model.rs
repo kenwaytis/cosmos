@@ -615,7 +615,7 @@ mod tests {
         assert_eq!(req["input"][1], call);
         assert_eq!(req["input"][2]["output"][1]["type"], "input_image");
         assert_eq!(req["reasoning"]["effort"], "max");
-        assert_eq!(req["tools"][0]["tools"].as_array().unwrap().len(), 6);
+        assert_eq!(req["tools"][0]["tools"].as_array().unwrap().len(), 7);
         assert_eq!(req["store"], false);
         assert_eq!(req["stream"], true);
         assert!(req.get("max_output_tokens").is_none());

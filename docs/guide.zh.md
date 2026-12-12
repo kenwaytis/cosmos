@@ -2,17 +2,17 @@
 
 Cosmos 把会话留在项目所在的机器上。窗口与 CLI 都只是客户端。关闭窗口不会发送停止命令，SSH 断线后可以重新接入。主机进程自身退出、操作系统清理登录会话或重启机器是另一回事：已经提交的历史仍在，执行中的步骤标成 interrupted，不冒险自动重复写文件或运行命令。
 
-v0.4.1 修复了 OpenAI 订阅渠道的提示缓存复用问题，兼容 v0.4.0。更新时请退出桌面并停止空闲的 Host。
+v0.4.2 新增会话内提问与消息导航，保留 v0.4.1 的订阅缓存修复。协议 v3 和日志 v2 不变。请先结束任务、退出桌面并停止空闲 Host，同时升级本地和 SSH 主机，旧客户端不能回答。若有名为 `ask_user` 的扩展，请先改名。
 
 > **从 v0.4.0 之前的版本升级不兼容**：先关闭旧客户端，等任务结束，用旧版本执行 `cosmos shutdown`，逐台备份完整 `COSMOS_HOME`。请同时升级桌面、CLI 和远端 Host。协议 v3 与日志格式 v2 不兼容旧版本，不读取、迁移或删除旧会话。如需查看旧记录，请用旧版和单独的资料副本。
 
 ## 第一次运行
 
-[下载 Cosmos v0.4.1](https://github.com/kenwaytis/cosmos/releases/tag/v0.4.1) · [SHA256 校验值](https://github.com/kenwaytis/cosmos/releases/download/v0.4.1/SHA256SUMS) · [图片输入截图](https://github.com/kenwaytis/cosmos/blob/v0.4.1/docs/image-session.png)
+[下载 Cosmos v0.4.2](https://github.com/kenwaytis/cosmos/releases/tag/v0.4.2) · [SHA256 校验值](https://github.com/kenwaytis/cosmos/releases/download/v0.4.2/SHA256SUMS) · [图片输入截图](https://github.com/kenwaytis/cosmos/blob/v0.4.2/docs/image-session.png)
 
 Windows x64 包含桌面端、命令行和主机。Linux x86-64 和 ARM64 包只包含命令行与无界面主机，在 Windows 上交叉编译，尚未在 Linux 上实机运行。请只在可信项目中使用，工具执行命令和写入文件前不会请求确认。
 
-1. Windows 推荐运行 `cosmos-windows-x64-setup.exe`，默认装到当前用户的 `%LOCALAPPDATA%\Programs\Cosmos`，可修改目录。默认创建开始菜单快捷方式，桌面图标和用户 PATH 可选，重开终端后生效。覆盖安装前关闭桌面、停止 Host；从 Windows 设置卸载只移除软件，不清理资料或项目。也可使用 ZIP：便携包解压到普通目录，保持 `cosmos.exe` 和 `cosmos-desktop.exe` 在一起。双击后者。源码构建见 [README](https://github.com/kenwaytis/cosmos/tree/v0.4.1#build)。
+1. Windows 推荐运行 `cosmos-windows-x64-setup.exe`，默认装到当前用户的 `%LOCALAPPDATA%\Programs\Cosmos`，可修改目录。默认创建开始菜单快捷方式，桌面图标和用户 PATH 可选，重开终端后生效。覆盖安装前关闭桌面、停止 Host；从 Windows 设置卸载只移除软件，不清理资料或项目。也可使用 ZIP：便携包解压到普通目录，保持 `cosmos.exe` 和 `cosmos-desktop.exe` 在一起。双击后者。源码构建见 [README](https://github.com/kenwaytis/cosmos/tree/v0.4.2#build)。
 2. 在概览右上角或左下角齿轮打开 **模型中心**，先选本机或 SSH 主机，切到 **渠道**。如需尝试实验性的 OpenAI 登录（Windows 下已用真实会话验证推理和工具调用，未实测令牌续期、撤销或套餐限额），点击 **使用 OpenAI 继续**，在系统浏览器中选择正确的账号和工作区，批准 Cosmos。回到桌面，点 **模型 → 默认模型**。从账号实际可用的模型中选择。OpenAI API Key、OpenAI 订阅和 DeepSeek API 分开计费，不会互相替代。
 3. 要使用 DeepSeek 或让其他模型联网，请在同一主机的 DeepSeek 输入框保存密钥。即时生效。**移除密钥** 后若主机仍有 `DEEPSEEK_API_KEY`，会回退到环境变量。选择 **刷新模型** 可重新发现账号能力；目录基于实际账号，不会把随包元数据当作授权。若登录后尚未授予订阅权限，点账号旁的 **授权使用订阅**。收到订阅限额错误后会暂停该账号的新请求，确认限制解除后点 **刷新模型** 再继续。用量与限额会打开 [OpenAI 用量](https://chatgpt.com/settings/usage)，请确认浏览器里的账号。
 4. **打开文件夹**，选择可信的项目目录，确认输入框下的模型，再发送「这个项目的测试在哪里，如何运行？请不要修改文件。」若已有会话，请直接在输入框下改模型，修改默认值不会覆盖已有会话。输入 `!git status --short` 只在主机执行，不自动送入模型。Shift + Enter 换行。
@@ -20,9 +20,19 @@ Windows x64 包含桌面端、命令行和主机。Linux x86-64 和 ARM64 包只
 
 无需 API Key 也可以试用命令行：将解压目录加入 `PATH`，在可信工作目录执行 `cosmos new .`，将返回的会话 ID 替换到 `cosmos shell ID 'echo hello'` 与 `cosmos watch ID` 中，依次执行即可查看输出。
 
-[查看 0.2.0 会话时间线截图](https://github.com/kenwaytis/cosmos/blob/v0.4.1/docs/timeline.png)：智能体复现 UTF-16 索引错误，修改代码并重新运行测试。
+[查看 0.2.0 会话时间线截图](https://github.com/kenwaytis/cosmos/blob/v0.4.2/docs/timeline.png)：智能体复现 UTF-16 索引错误，修改代码并重新运行测试。
+
+### 会话内提问与消息导航
+
+- `ask_user` 在当前执行流里等待。单选时自定义和预设互斥，多选时可以同时填写；不带选项时直接输入。上下箭头切换题目，所有题目都填好后再点**提交**。折叠、切回其他会话或临时掉线不取消等待；点输入框上方的**等待你的回答**可定位并重新展开。底部仍能编辑和排队，普通消息不是回答。
+- 未提交的答题草稿只在本窗口内存里。关闭客户端后 Host 继续等待，可换客户端重新填写。**停止本轮**取消整个 Turn，不发送未提交的文字。Host 意外重启会明确标记中断，不会自动重跑工具。提交会把答案写入日志并发送给模型，请勿填写密钥等敏感内容。
+- 历史提问可展开查看，不能直接更改。要改答案，请从提问前的用户节点编辑、分叉并请求重新提问。等待期间需要先停止再移动 Head。
+- 命令行用 `cosmos show <ID>` 查看题目和调用节点编号，在另一终端按原题顺序回答，例如 `cosmos answer <ID> 3 '[{"selected":["Dark"]},{"selected":["API","UI"],"custom":"Docs"},{"custom":"补充说明"}]'`。SSH 加 `-H 主机名`。`cosmos watch <ID>` 可继续观察该轮。
+- 会话右侧短横线仅对应当前路径的用户消息。悬停显示序号与预览；点击跳转。长会话可在轨道上独立滚动。点击顶栏向下箭头回到最新位置。
 
 ### 新建会话和上下文
+
+- 左上角**新建会话**或 Ctrl/⌘ + N 优先使用当前项目，其次最近选择的项目。没有项目上下文才打开选择器。要换目录请点主机旁的 **+**。
 
 - 项目旁的 **+** 进入虚拟会话；相同主机、相同项目反复点击只回到同一个草稿。切到其他会话后隐藏该行，点 **+** 找回。未发送的文字和图片保存在桌面所在机器的 `drafts.json`，重启可恢复。该文件包含明文内容，需像保护会话一样保护它。正式会话里的普通输入草稿只保存在窗口内存中。
 - 首次有效发送才在 Host 建立日志；空内容、无效路径和不支持的图片不会创建空会话。网络中断时先重连核对，已受理的首发不会重放。模型或工具在受理后失败，错误留在正式会话中。CLI `cosmos new` 是显式建立正式会话的命令。
@@ -70,7 +80,7 @@ extra = { temperature = 0.2, max_tokens = 8192 }
 
 ## 对话树
 
-[查看原生分支时间轴截图](https://github.com/kenwaytis/cosmos/blob/v0.4.1/docs/conversation-tree.png)
+[查看原生分支时间轴截图](https://github.com/kenwaytis/cosmos/blob/v0.4.2/docs/conversation-tree.png)
 
 - 在会话中按 **Ctrl/⌘ + T** 或点顶部的分叉图标。按写入顺序查看分支，橙色路径指向 Head，浅色底表示正在预览。点击顶部 Head 可定位，Esc 返回聊天。
 - 点击「展开过程」查看工具调用与结果；收起时仍保留失败、分叉点、已命名节点和路径终点。点「全部节点」依次筛选分叉点、失败和已命名节点。搜索框可输入预览文本、名称或 `#编号`。长消息全文请用全局搜索。

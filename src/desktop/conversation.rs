@@ -1,6 +1,8 @@
 use super::*;
 use crate::timeline::{Part, Phase, Tool, single_line};
 use serde_json::Value;
+#[path = "question_view.rs"]
+mod question_view;
 
 pub(super) fn column() -> Div {
     col().w_full().min_w_0().max_w(px(858.)).px_7()
@@ -9,6 +11,7 @@ pub(super) fn column() -> Div {
 pub(super) fn tool_name(name: &str) -> (I, &str) {
     match name {
         "shell" | "Shell" => (I::Terminal, tr("Run command")),
+        "ask_user" => (I::MessageSquare, tr("Question")),
         "read" => (I::FileText, tr("Read")),
         "edit" => (I::FilePen, tr("Edit")),
         "write" => (I::Pencil, tr("Write")),
@@ -139,6 +142,11 @@ impl Desk {
     }
 
     fn tool_details(&self, ix: usize, tool: Tool<'_>, cx: &Context<Self>) -> Div {
+        if tool.name == "ask_user"
+            && let Some(details) = self.question_details(ix, &tool, cx)
+        {
+            return details;
+        }
         let mut details = self.details();
         let args = tool
             .raw
@@ -200,7 +208,9 @@ impl Desk {
     ) -> Stateful<Div> {
         let p = self.ink();
         let open = self.expanded(ix);
-        let running = phase == Phase::Active && self.machines[self.host].online;
+        let running = phase == Phase::Active
+            && self.machines[self.host].online
+            && self.data().live.question.is_none();
         let pending = matches!(self.timeline.rows[ix].part, Part::Pending);
         let live = &self.data().live;
         let expandable = !pending
@@ -231,6 +241,10 @@ impl Desk {
         })
         .when(phase == Phase::Unknown, |d| {
             d.child(label(tr("Result unknown"), p.soft).flex_shrink_0())
+        })
+        .when(phase == Phase::Asking, |d| {
+            d.child(dot(p.accent))
+                .child(label(tr("Waiting for your answer"), p.accent).flex_shrink_0())
         })
         .when(phase == Phase::Waiting, |d| {
             d.child(label(tr("Waiting"), p.soft).flex_shrink_0())

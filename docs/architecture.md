@@ -67,6 +67,19 @@ For an existing session, sync with its ID, `Session.last` (not the last message 
 
 The desktop projects an immutable prefix plus a revisable tail. It keys rows by their position within the selected session, not by log cursor or a provider ID alone. Results attach to their original slot within the immediately preceding call group, including after a full reconnect. Manual command and output entries also share a row. Only changed heights are invalidated; GPUI retains the reader’s anchor. Visible active labels use one paint clock per window and honor reduced motion. Tool-row summaries are derived locally; node previews are read-only Host requests; no summarization request is made.
 
+## Human-completed tools and navigation (v0.4.2)
+
+`ask_user` accepts `questions: [{question, options?: [{label, description?}], multi_select?: boolean}]`. Question order is the key, so even repeated question text is unambiguous. No client-only “Other” is sent as an option. The result is `{"answers":[{"selected":["A","B"],"custom":"C"},{"custom":"free text"}]}`. Empty fields are omitted. Each answer must be nonempty. Labels must be distinct and match offered choices; only multi-select permits combining choices or adding text to a choice.
+
+The worker stays running. `snapshot.live.question` is set **only** while waiting, and contains the session-local call node ID, not a provider ID or a log cursor. Match it against `assistant.data.calls[].nodeId` and parse `arguments` (or request `preview` for that node). The original call is durable before the wait begins. Two additive protocol v3 operations:
+
+```json
+[3,{"op":"answer","id":"SESSION","node":3,"answers":[{"custom":"go"}]}]
+[3,{"op":"cancel_question","id":"SESSION","node":3}]
+```
+
+The first valid answer wins under the Host lock. It commits a regular `tool` entry before waking the worker. The next request reuses the same history projection, tool definitions and cache identifiers. A scoped cancellation stops the turn, not a later question; Stop records a cancelled result for the current wait and leaves the queue paused. A disconnected client owns no worker or timeout. A restarted Host follows the interrupted-run rule above; moving Head to a call never reopens it. Unsent answer drafts are window-local only. The navigation rail indexes visible user row offsets during the normal incremental projection. It uses a separate virtual list and logical transcript offsets, not measured pixel totals or a second journal.
+
 ## Deployment
 
 `cosmos serve` runs in the foreground. On-demand launches detach on Windows or start a new Unix session. That is not a guarantee against SSH server job objects, logind cleanup, reboot or power loss. For a long-lived Linux host, install the binary under `~/.local/bin` and consider this user service:

@@ -66,6 +66,22 @@ impl Desk {
         if !queue.is_empty() {
             area = area.child(queued);
         }
+        if let Some(e) = self.question() {
+            area = area.child(
+                row()
+                    .child(
+                        self.button(
+                            "reveal-question",
+                            I::MessageSquare,
+                            "Waiting for your answer",
+                            Do::Question(e.node, questions::Action::Reveal),
+                            cx,
+                        )
+                        .text_color(rgb(p.accent)),
+                    )
+                    .child(grow()),
+            );
+        }
         let meta = self.data().catalog.metadata.get(&s.model);
         let count = self
             .blank()
@@ -84,7 +100,13 @@ impl Desk {
             .w_full()
             .rounded_xl()
             .border_1()
-            .border_color(rgb(if busy { p.green } else { p.line }))
+            .border_color(rgb(if self.question().is_some() {
+                p.accent
+            } else if busy {
+                p.green
+            } else {
+                p.line
+            }))
             .bg(rgb(p.card))
             .shadow_sm()
             .p_2()
@@ -135,8 +157,20 @@ impl Desk {
                 .pb_3()
                 .px_1()
                 .gap_2()
-                .child(dot(p.status(&s.state)))
-                .child(label(tr(&s.state).to_owned(), p.dim))
+                .child(dot(if self.question().is_some() {
+                    p.accent
+                } else {
+                    p.status(&s.state)
+                }))
+                .child(label(
+                    if self.question().is_some() {
+                        tr("Awaiting input")
+                    } else {
+                        tr(&s.state)
+                    }
+                    .to_owned(),
+                    p.dim,
+                ))
                 .child(label(format!("·  {} {}", s.tokens, tr("tokens")), p.soft))
                 .when(s.usage.is_object(), |d| {
                     d.child(
@@ -526,7 +560,7 @@ impl Render for Desk {
                     Do::Open(Menu::Settings(Page::General)),
                     cx,
                 ))
-                .child(self.button("new-mini", I::Plus, "", Do::Open(Menu::New), cx))
+                .child(self.button("new-mini", I::Plus, "", Do::NewHere, cx))
                 .child(self.button("home-mini", I::LayoutGrid, "", Do::Home, cx));
         }
         if self.menu == Menu::Tree {
@@ -567,13 +601,22 @@ impl Render for Desk {
             main = main.child(header);
             if self.blank().is_some() || self.data().id == self.id {
                 main = main.child(
-                    list(
-                        self.list.clone(),
-                        cx.processor(|desk, i, _, cx| desk.timeline_item(i, cx)),
-                    )
-                    .flex_1()
-                    .w_full()
-                    .min_h_0(),
+                    col()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .child(
+                            list(
+                                self.list.clone(),
+                                cx.processor(|desk, i, _, cx| desk.timeline_item(i, cx)),
+                            )
+                            .flex_1()
+                            .w_full()
+                            .min_h_0()
+                            .px(px(10.)),
+                        )
+                        .child(self.navigation(cx)),
                 );
             } else {
                 main = main.child(grow());
@@ -614,7 +657,9 @@ impl Render for Desk {
             .line_height(px(22.))
             .font_family(cx.global::<Theme>().font_family.clone())
             .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
-                if s.editor.read(cx).is_composing()
+                if s.question()
+                    .is_some_and(|e| e.drafts[e.index].text.read(cx).is_composing())
+                    || s.editor.read(cx).is_composing()
                     || s.field.read(cx).is_composing()
                     || s.key.read(cx).is_composing()
                     || s.task.read(cx).is_composing()
@@ -655,7 +700,7 @@ impl Render for Desk {
                 } else if k.modifiers.control || k.modifiers.platform {
                     match k.key.as_str() {
                         "," => Some(Do::Open(Menu::Settings(Page::General))),
-                        "n" => Some(Do::Open(Menu::New)),
+                        "n" => Some(Do::NewHere),
                         "b" => Some(Do::ToggleBar),
                         "k" => Some(Do::Open(Menu::Find)),
                         "t" if s.blank().is_none() && s.current().is_some() => {

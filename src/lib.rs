@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{fs, path::PathBuf};
 
+pub mod ask;
 mod auth;
 mod context;
 pub mod i18n;
@@ -156,7 +157,15 @@ impl Config {
                 m.api
             );
         }
-        let mut seen = vec!["read", "write", "edit", "shell", "web_search", "web_fetch"];
+        let mut seen = vec![
+            "read",
+            "write",
+            "edit",
+            "shell",
+            "web_search",
+            "web_fetch",
+            "ask_user",
+        ];
         for e in &c.extensions {
             ensure!(
                 matches!(e.slot.as_str(), "tool" | "panel" | "context" | "prompt")
@@ -262,6 +271,8 @@ pub enum Block {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Live {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question: Option<i64>,
     // Short status for CLI. Never contains tool arguments.
     pub text: String,
     pub action: String,
@@ -310,6 +321,15 @@ pub struct Snapshot {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
+    CancelQuestion {
+        id: String,
+        node: i64,
+    },
+    Answer {
+        id: String,
+        node: i64,
+        answers: Vec<ask::Answer>,
+    },
     Provider {
         action: String,
         value: String,

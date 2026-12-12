@@ -25,7 +25,14 @@ fn redact(entry: &mut Entry) {
         }
     }
 }
+struct Waiting {
+    questions: ask::Questions,
+    metadata: Value,
+    start: i64,
+    resume: tokio::sync::oneshot::Sender<()>,
+}
 struct Run {
+    waiting: Option<Waiting>,
     cancel: CancellationToken,
     live: Live,
 }
@@ -34,6 +41,40 @@ struct State {
     config: Config,
     runs: HashMap<String, Run>,
     rev: u64,
+}
+impl State {
+    // Serialize admission, durable result and wake-up with Stop, Sync and
+    // competing clients. Never acknowledge before the result is in the log.
+    fn finish_question(
+        &mut self,
+        id: &str,
+        node: i64,
+        answers: Option<Vec<ask::Answer>>,
+    ) -> Result<()> {
+        let run = self
+            .runs
+            .get_mut(id)
+            .filter(|r| {
+                r.live.question == Some(node) && r.cancel.is_cancelled() == answers.is_none()
+            })
+            .context("Question expired")?;
+        let wait = run.waiting.as_ref().context("Question expired")?;
+        let cancelled = answers.is_none();
+        let text = if let Some(answers) = answers {
+            wait.questions.validate(&answers)?;
+            json!({"answers": answers}).to_string()
+        } else {
+            "Cancelled by user".to_owned()
+        };
+        let mut data = wait.metadata.clone();
+        data["ms"] = (now() - wait.start).into();
+        data["failed"] = cancelled.into();
+        data["cancelled"] = cancelled.into();
+        self.store.push(id, "tool", &text, data)?;
+        run.live = Live::default();
+        let _ = run.waiting.take().unwrap().resume.send(());
+        Ok(())
+    }
 }
 #[derive(Clone)]
 pub struct Engine {
@@ -91,6 +132,7 @@ impl Engine {
         st.runs.insert(
             id.into(),
             Run {
+                waiting: None,
                 cancel: cancel.clone(),
                 live: Live::default(),
             },
@@ -429,6 +471,17 @@ impl Engine {
                 );
                 st.store.state(&id, "running")?;
                 self.spawn_worker(&mut st, &id);
+            }
+            Request::Answer { id, node, answers } => {
+                st.finish_question(&id, node, Some(answers))?;
+            }
+            Request::CancelQuestion { id, node } => {
+                st.runs
+                    .get(&id)
+                    .filter(|r| r.live.question == Some(node) && !r.cancel.is_cancelled())
+                    .context("Question expired")?
+                    .cancel
+                    .cancel();
             }
             Request::Stop { id } => {
                 st.runs.get(&id).context("not running")?.cancel.cancel();
@@ -828,6 +881,7 @@ impl Engine {
                 entry.data.as_object_mut().unwrap().extend(meta);
             }
             entry.data["output"] = Value::Array(answer.items.values().cloned().collect());
+            let last_call;
             {
                 let mut st = self.lock();
                 st.rev += 1;
@@ -835,6 +889,12 @@ impl Engine {
                     entry.data["firstKept"] = entries[entries.len() - plan.retain].id.into();
                 }
                 st.store.append(id, entry)?;
+                // The call nodes are contiguous in the just-committed group.
+                last_call = if calls.is_empty() {
+                    0
+                } else {
+                    st.store.get(id)?.head
+                };
                 if let Some(r) = st.runs.get_mut(id) {
                     r.live = Live::default();
                 }
@@ -859,9 +919,10 @@ impl Engine {
                     .count()
                     .max(1);
                 let (batch, rest) = remaining.split_at(count);
-                let jobs = batch
-                    .iter()
-                    .map(|call| self.run_tool(&s, &cfg, m, call, cancel));
+                let jobs = batch.iter().enumerate().map(|(i, call)| {
+                    let node = last_call + 1 - (remaining.len() - i) as i64;
+                    self.run_tool(&s, &cfg, m, call, node, cancel)
+                });
                 for result in futures_util::future::join_all(jobs).await {
                     result?;
                 }
@@ -874,38 +935,87 @@ impl Engine {
         Ok(())
     }
 
+    async fn wait_for_answer(
+        &self,
+        id: &str,
+        node: i64,
+        call: &model::Call,
+        questions: ask::Questions,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
+        let (resume, done) = tokio::sync::oneshot::channel();
+        {
+            let mut st = self.lock();
+            ensure!(!cancel.is_cancelled(), "cancelled");
+            let run = st.runs.get_mut(id).context("not running")?;
+            run.live.action = ask::WAITING.into();
+            run.live.question = Some(node);
+            run.live.tools.insert(call.id.clone(), String::new());
+            run.waiting = Some(Waiting {
+                questions,
+                metadata: json!({"id":call.id, "name":call.name, "args":call.arguments, "images":[]}),
+                start: now(),
+                resume,
+            });
+            st.rev += 1;
+        }
+        tokio::select! {
+            result = done => result?,
+            _ = cancel.cancelled() => {
+                let mut st = self.lock();
+                // An answer may already have committed before Stop won the select.
+                if st.runs.get(id).is_some_and(|r| r.live.question == Some(node)) {
+                    st.finish_question(id,node,None)?;
+                    st.rev += 1;
+                }
+            }
+        }
+        Ok(())
+    }
+
     async fn run_tool(
         &self,
         s: &Session,
         cfg: &Config,
         m: &Model,
         call: &model::Call,
+        node: i64,
         cancel: &CancellationToken,
     ) -> Result<()> {
         let id = s.id.as_str();
         ensure!(!cancel.is_cancelled(), "cancelled");
         let start = now();
-        let args = serde_json::from_str::<Value>(&call.arguments);
-        let progress = self.progress(id, &call.name, Some(&call.id));
         let mut images = vec![];
-        let result = match args {
-            Ok(args) if matches!(call.name.as_str(), "web_search" | "web_fetch") => {
-                web::run(&self.providers, call.name == "web_search", &args, cancel).await
-            }
-            Ok(ref args)
-                if call.name == "read"
-                    && let Some(file) = args["path"].as_str()
-                    && let Ok(Some(url)) = image_url(&PathBuf::from(&s.path).join(file)) =>
-            {
-                if model::vision(m) {
-                    images.push(url);
-                    Ok(format!("Image: {file}"))
-                } else {
-                    Err(anyhow::anyhow!("Select a model with image input"))
+        let result = if call.name == "ask_user" {
+            match ask::Questions::parse(&call.arguments) {
+                Ok(questions) => {
+                    return self
+                        .wait_for_answer(id, node, call, questions, cancel)
+                        .await;
                 }
+                Err(err) => Err(err),
             }
-            Ok(args) => tools::execute(cfg, &s.path, &call.name, args, cancel, progress).await,
-            Err(e) => Err(e.into()),
+        } else {
+            let progress = self.progress(id, &call.name, Some(&call.id));
+            match serde_json::from_str::<Value>(&call.arguments) {
+                Ok(args) if matches!(call.name.as_str(), "web_search" | "web_fetch") => {
+                    web::run(&self.providers, call.name == "web_search", &args, cancel).await
+                }
+                Ok(ref args)
+                    if call.name == "read"
+                        && let Some(file) = args["path"].as_str()
+                        && let Ok(Some(url)) = image_url(&PathBuf::from(&s.path).join(file)) =>
+                {
+                    if model::vision(m) {
+                        images.push(url);
+                        Ok(format!("Image: {file}"))
+                    } else {
+                        Err(anyhow::anyhow!("Select a model with image input"))
+                    }
+                }
+                Ok(args) => tools::execute(cfg, &s.path, &call.name, args, cancel, progress).await,
+                Err(e) => Err(e.into()),
+            }
         };
         let failed = result.is_err();
         let text = result.unwrap_or_else(|e| format!("Error: {e:#}"));

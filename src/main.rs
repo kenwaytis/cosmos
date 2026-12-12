@@ -90,6 +90,12 @@ enum Cmd {
         id: String,
         key: i64,
     },
+    /// Answer a pending ask_user call with a JSON array in question order.
+    Answer {
+        id: String,
+        node: i64,
+        answers: String,
+    },
     Stop {
         id: String,
     },
@@ -172,9 +178,27 @@ fn print_entry(e: &Entry) {
         }
     );
 }
+async fn show_question(client: &mut Client, s: &Snapshot) -> Result<()> {
+    if let Some(node) = s.live.question {
+        // A delta need not contain the assistant (e.g. the second wait in a batch).
+        if let Some(call) = client
+            .call(Request::Preview {
+                id: s.id.clone(),
+                node,
+            })
+            .await?
+            .preview
+        {
+            println!("{}", call.text);
+        }
+        println!("cosmos answer {} {node} '<JSON>'", s.id);
+    }
+    Ok(())
+}
 async fn watch(client: &mut Client, id: String, json: bool) -> Result<()> {
     let mut after = 0;
     let mut revision = 0;
+    let mut shown = None;
     loop {
         let r = client
             .call(Request::Sync {
@@ -195,6 +219,10 @@ async fn watch(client: &mut Client, id: String, json: bool) -> Result<()> {
                 if !json {
                     print_entry(e);
                 }
+            }
+            if !json && shown != s.live.question {
+                shown = s.live.question;
+                show_question(client, &s).await?;
             }
             let session = s
                 .sessions
@@ -391,6 +419,11 @@ async fn execute(args: Args) -> Result<()> {
             mode: "compact".into(),
         },
         Cmd::Watch { id } => return watch(&mut client, id, args.json).await,
+        Cmd::Answer { id, node, answers } => Request::Answer {
+            id,
+            node,
+            answers: serde_json::from_str(&answers)?,
+        },
         Cmd::Stop { id } => Request::Stop { id },
         Cmd::Resume { id } => Request::Resume { id },
         Cmd::Browse { path: p } => Request::Browse {
@@ -544,9 +577,10 @@ async fn execute(args: Args) -> Result<()> {
                 }
             }
             _ => {
-                for e in s.entries {
-                    print_entry(&e);
+                for e in &s.entries {
+                    print_entry(e);
                 }
+                show_question(&mut client, &s).await?;
                 if !s.live.action.is_empty() {
                     println!("{}", tr(&s.live.action));
                     if let Some(draft) = &s.live.draft {

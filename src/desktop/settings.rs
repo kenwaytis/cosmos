@@ -185,15 +185,10 @@ impl Desk {
             self.error = format!("{}: {e}", tr("Could not save preferences"));
         }
     }
-    pub fn tool_default(&self, i: usize) -> bool {
-        self.prefs.expand_tools
-            && matches!(
-                self.timeline.rows.get(i).map(|r| &r.part),
-                Some(timeline::Part::Tool { .. })
-            )
-    }
     pub fn expanded(&self, i: usize) -> bool {
-        self.tool_default(i) ^ self.toggled.contains(&i)
+        self.timeline
+            .default_open(i, self.data(), self.prefs.expand_tools)
+            ^ self.toggled.contains(&i)
     }
     pub fn setting(&mut self, action: Setting, w: &mut Window, cx: &mut Context<Self>) {
         match action {

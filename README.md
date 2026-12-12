@@ -4,19 +4,27 @@
 
 **Run coding agents from a native desktop app or the command line, locally or over SSH.** Start a task in the desktop app, close the window, and follow the same session from a terminal. The host runs alongside your checkout and keeps the conversation, tool results and queued work in one append-only JSONL file per session. No cloud coordinator is required.
 
-[Download v0.4.1](https://github.com/kenwaytis/cosmos/releases/tag/v0.4.1) · [中文使用指南](docs/guide.zh.md) · [Architecture](docs/architecture.md) · [Extensions](docs/extensions.md) · [Verification & limits](docs/verification.md)
+[Download v0.4.2](https://github.com/kenwaytis/cosmos/releases/tag/v0.4.2) · [中文使用指南](docs/guide.zh.md) · [Architecture](docs/architecture.md) · [Extensions](docs/extensions.md) · [Verification & limits](docs/verification.md)
 
 | Platform | Download | Contents |
 | --- | --- | --- |
-| Windows x64 | [Setup](https://github.com/kenwaytis/cosmos/releases/download/v0.4.1/cosmos-windows-x64-setup.exe) · [ZIP](https://github.com/kenwaytis/cosmos/releases/download/v0.4.1/cosmos-windows-x64.zip) | Desktop, CLI and host |
-| Linux x86-64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.4.1/cosmos-linux-x86_64-musl.tar.gz) | CLI and headless host (musl) |
-| Linux ARM64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.4.1/cosmos-linux-aarch64-musl.tar.gz) | CLI and headless host (musl) |
+| Windows x64 | [Setup](https://github.com/kenwaytis/cosmos/releases/download/v0.4.2/cosmos-windows-x64-setup.exe) · [ZIP](https://github.com/kenwaytis/cosmos/releases/download/v0.4.2/cosmos-windows-x64.zip) | Desktop, CLI and host |
+| Linux x86-64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.4.2/cosmos-linux-x86_64-musl.tar.gz) | CLI and headless host (musl) |
+| Linux ARM64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.4.2/cosmos-linux-aarch64-musl.tar.gz) | CLI and headless host (musl) |
 
-Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/download/v0.4.1/SHA256SUMS) using PowerShell `Get-FileHash` or Linux `sha256sum`. The packages are unsigned. Windows x64 was tested locally. Both Linux builds were cross-compiled on Windows and have not been run on Linux.
+Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/download/v0.4.2/SHA256SUMS) using PowerShell `Get-FileHash` or Linux `sha256sum`. The packages are unsigned. Windows x64 was tested locally. Both Linux builds were cross-compiled on Windows and have not been run on Linux.
 
 ![Native Conversation Tree showing a different branch without moving Head](docs/conversation-tree.png)
 
 *Windows, sample session. The orange line ends at Head #15. Node #20 is only being previewed.* [Chat timeline](docs/timeline.png) · [Image input](docs/image-session.png) · [Earlier English UI](docs/session.png) · [Diff view](docs/night.png)
+
+## v0.4.2 · Ask User and conversation navigation
+
+- `ask_user` pauses a turn for one or more questions. Pick an option, add a custom answer, or type free text. **Submit** sends one tool result, not a new chat message. Collapse the card without losing your work, or return via the prompt above the composer. Completed cards are read-only. Stop cancels the turn.
+- The right-edge marks in chat jump to user messages on the current branch. Hover for previews; scroll the rail independently for longer histories.
+- **New session** (Ctrl/⌘ + N) opens the current or last project’s existing draft; no Host session until the first send. Use the **+** next to a Host to choose another directory.
+
+Update Desktop, CLI and Hosts together. The protocol and logs are still v3/v2; older clients cannot answer questions. Rename extensions called `ask_user` before upgrading. [Release notes](RELEASE.md)
 
 ## v0.4.1 · OpenAI subscription prompt caching
 
@@ -60,7 +68,7 @@ You should see `hello` in the session history. For a remote Linux host, see [SSH
 
 - **Monitor projects.** Projects are grouped by host. Active sessions float to the top of Overview. Dispatch a prompt to several projects, inspect their progress, or switch without losing your draft.
 - **Control a running session.** Enter queues a follow-up; Ctrl/Cmd + Enter steers at a tool boundary. Stop leaves pending work intact. Fork at a message, change models, summarize context, or search the original transcript.
-- **Six built-in tools.** `read`, `write`, `edit`, `shell`, `web_search`, `web_fetch`. The last two use DeepSeek standalone APIs, regardless of the selected model. Add capabilities with executable extensions, Markdown skills, host and project instructions. GUI actions can fill the composer or open a native output panel.
+- **Seven built-in tools.** `ask_user`, `read`, `write`, `edit`, `shell`, `web_search`, `web_fetch`. The last two use DeepSeek standalone APIs, regardless of the selected model. Add capabilities with executable extensions, Markdown skills, host and project instructions. GUI actions can fill the composer or open a native output panel.
 - **Choose a provider.** Experimental OpenAI sign-in, DeepSeek API, OpenAI Responses or Chat Completions-compatible streaming servers, Anthropic Messages and local servers. Configure full URLs, environment keys, additional headers and provider-specific JSON.
 
 **Conversation Tree** — press Ctrl/⌘ + T or click the fork icon in the session header. Follow the orange path to Head, click a node to preview it, or use Show process to reveal calls and results. Filter forks, failures or named nodes. Search the visible index by preview text, label or `#ID`. Use `cosmos search` for full message text. `Set as Head` changes the shared path without contacting a model. `Branch from here` sends a new message from the selected node. Neither operation rolls back the working directory. Stop the worker and resolve any paused queue first.

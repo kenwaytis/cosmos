@@ -24,6 +24,7 @@ pub struct Row {
 pub enum Phase {
     Active,
     Waiting,
+    Asking,
     Done,
     Failed,
     Cancelled,
@@ -141,6 +142,7 @@ fn parts(e: &Entry) -> Vec<Block> {
 #[derive(Default)]
 pub struct Timeline {
     pub rows: Vec<Row>,
+    pub users: Vec<usize>,
     committed: usize,
     tail: Option<usize>,
 }
@@ -159,6 +161,8 @@ impl Timeline {
         }
         let first = self.rows.partition_point(|r| r.source < start);
         self.rows.truncate(first);
+        self.users
+            .truncate(self.users.partition_point(|&ix| ix < first));
         self.committed = s.entries.len();
         let mut pending = std::collections::HashMap::new();
         for (offset, e) in s.entries[start..]
@@ -212,6 +216,9 @@ impl Timeline {
                 continue;
             }
             let before = self.rows.len();
+            if e.kind == "user" {
+                self.users.push(before);
+            }
             if matches!(e.kind.as_str(), "assistant" | "summary" | "partial") {
                 for block in parts(e) {
                     let part = match block {
@@ -232,7 +239,17 @@ impl Timeline {
                             Part::Tool {
                                 slot,
                                 result: None,
-                                preview: preview(call["arguments"].as_str().unwrap_or_default()),
+                                preview: if call["name"] == "ask_user" && source < self.committed {
+                                    call["arguments"]
+                                        .as_str()
+                                        .and_then(|raw| {
+                                            cosmos_agent::ask::Questions::parse(raw).ok()
+                                        })
+                                        .map(|input| single_line(&input.questions[0].question))
+                                        .unwrap_or_default()
+                                } else {
+                                    preview(call["arguments"].as_str().unwrap_or_default())
+                                },
                             }
                         }
                         _ => continue,
@@ -266,6 +283,26 @@ impl Timeline {
             return first.min(self.rows.partition_point(|r| r.source < tail));
         }
         first
+    }
+
+    pub fn default_open(&self, i: usize, s: &Snapshot, expand_tools: bool) -> bool {
+        let Some(row) = self.rows.get(i) else {
+            return false;
+        };
+        let Part::Tool { slot, .. } = row.part else {
+            return false;
+        };
+        if let Some(e) = row.entry(s)
+            && e.data["calls"][slot]["name"] == "ask_user"
+        {
+            return s.live.question.is_some()
+                && e.data["calls"][slot]["nodeId"].as_i64() == s.live.question;
+        }
+        expand_tools
+    }
+
+    pub fn question_row(&self, s: &Snapshot, node: i64) -> Option<usize> {
+        self.rows.iter().rposition(|r| matches!(r.part, Part::Tool {slot,..} if r.entry(s).is_some_and(|e|e.data["calls"][slot]["nodeId"] == node)))
     }
 
     /// A provider may reuse the same ID in the next answer. Never let a
@@ -304,6 +341,8 @@ impl Timeline {
             settled(o)
         } else if preparing || e.kind == "partial" {
             row.phase(s)
+        } else if s.live.question.is_some() && call["nodeId"].as_i64() == s.live.question {
+            Phase::Asking
         } else if active.is_some() {
             Phase::Active
         } else if tail && running {
@@ -416,6 +455,45 @@ mod tests {
         let mut replay = Timeline::default();
         replay.update(&s);
         assert_eq!(t.rows, replay.rows);
+    }
+
+    #[test]
+    fn rail_tracks_active_users_not_calls_answers_or_streaming_rows() {
+        let mut s = Snapshot::default();
+        let mut t = Timeline::default();
+        for i in 0..1500 {
+            let id = i * 7 + 1;
+            s.entries.push(Entry {
+                id,
+                kind: "user".into(),
+                data: json!({"context":["update"]}),
+                ..Default::default()
+            });
+            s.entries.push(Entry { id:id+1,kind:"assistant".into(),data:json!({"blocks":[Block::Call(0)],"calls":[{"name":"ask_user","nodeId":id+2,"id":"reused"}]}),..Default::default() });
+            s.live.question = Some(id + 2);
+            t.update(&s);
+            assert_eq!(t.tool(t.rows.len() - 1, &s, true).phase, Phase::Asking);
+            assert!(t.default_open(t.rows.len() - 1, &s, false));
+            s.live.question = None;
+            assert!(!t.default_open(t.rows.len() - 1, &s, true));
+            s.entries.push(Entry {
+                id: id + 3,
+                kind: "tool".into(),
+                data: json!({"id":"reused"}),
+                ..Default::default()
+            });
+            s.live.draft = Some(Entry::default());
+            t.update(&s);
+            s.live.draft = None;
+        }
+        assert_eq!(t.users, (0..3000).step_by(2).collect::<Vec<_>>());
+        let mut replay = Timeline::default();
+        replay.update(&s);
+        assert_eq!(t.users, replay.users);
+        s.entries.truncate(3);
+        let mut branch = Timeline::default();
+        branch.update(&s);
+        assert_eq!(branch.users, vec![0]);
     }
 
     #[test]

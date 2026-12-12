@@ -1,10 +1,11 @@
-# Cosmos v0.4.1 — OpenAI subscription prompt caching
+# Cosmos v0.4.2 — Ask User 与会话导航
 
-Cosmos now sends the existing per-session `prompt_cache_key` as the `session_id` HTTP header on ChatGPT subscription requests. This improves prompt reuse across tool calls, follow-up messages and Host restarts. No change to initialization, tool definitions, history replay, cache accounting or other providers.
+- **会话内提问**：Agent 可以用 `ask_user` 等待单选、多选、自定义或开放文本回答，一次可问多题。选择和提交分离，折叠不丢填写内容。点输入区上方的等待提示返回题卡。提交后以 Tool Result 继续本轮，历史可展开查看，不可直接改写。
+- **跨客户端接力**：本地与 SSH Host 持有等待状态。断开不取消，重连可答；未提交的内容只保留在原窗口。停止取消本轮，Host 重启明确中断。CLI 增加 `cosmos answer`，用 `cosmos show` 查看节点号。
+- **消息导航**：会话右侧短线对应活跃分支的用户消息，支持预览、跳转和长列表滚动。
+- **新建会话**：左上角按钮与 Ctrl/⌘ + N 复用当前或最近项目的草稿。首次发送才创建正式会话。换目录仍可点主机旁的 **+**。
 
-**兼容 v0.4.0**：继续使用协议 v3 和会话日志格式 v2，无需迁移。更新前退出 Desktop，等任务完成，使用 `cosmos shutdown` 停止旧 Host。本地或 SSH 工作区请更新实际执行请求的 Host。若从 v0.3.x 或更早版本升级，请先阅读[升级说明](https://github.com/kenwaytis/cosmos/releases/tag/v0.4.0)。
-
-在一次 Windows 实机对照中，使用 `gpt-6.3-astra`、相同长度的长前缀和六次连续 `read`，v0.4.0 七次请求的缓存读取均为零。修复后，首条请求冷启动，后六条命中率为 97.27%–98.55%。缓存由服务端管理，短输入、新增内容和路由变化都可能影响命中率；不保证固定比例或额度节省。
+继续使用协议 v3 和日志 v2，无需迁移 v0.4.x 会话。保留 v0.4.1 的 OpenAI 订阅缓存修复。新增工具会改变工具定义前缀，更新后首次请求可能冷启动。请先结束任务、退出桌面、执行 `cosmos shutdown`，同步升级 Desktop、CLI 和本地/远端 Host。旧客户端不能回答；同名 `ask_user` 扩展需先改名。从 v0.3.x 或更早版本升级请先阅读 [v0.4.0 说明](https://github.com/kenwaytis/cosmos/releases/tag/v0.4.0)。
 
 ## 下载与安装
 
@@ -12,4 +13,4 @@ Cosmos now sends the existing per-session `prompt_cache_key` as the `session_id`
 - Linux：`cosmos-linux-x86_64-musl.tar.gz` 和 `cosmos-linux-aarch64-musl.tar.gz` 仅含 CLI 与无界面 Host，均为交叉编译，未在对应硬件上实机运行。
 - 发布文件未签名。下载后使用 `Get-FileHash` 或 `sha256sum` 对照 `SHA256SUMS`。只在可信目录运行，文件和命令工具可直接产生副作用。
 
-[中文指南](https://github.com/kenwaytis/cosmos/blob/v0.4.1/docs/guide.zh.md) · [Architecture](https://github.com/kenwaytis/cosmos/blob/v0.4.1/docs/architecture.md) · [Verification](https://github.com/kenwaytis/cosmos/blob/v0.4.1/docs/verification.md)
+[中文指南](https://github.com/kenwaytis/cosmos/blob/v0.4.2/docs/guide.zh.md) · [Architecture](https://github.com/kenwaytis/cosmos/blob/v0.4.2/docs/architecture.md) · [Verification](https://github.com/kenwaytis/cosmos/blob/v0.4.2/docs/verification.md)

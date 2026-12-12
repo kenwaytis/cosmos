@@ -2,6 +2,7 @@
 mod drafts;
 mod link;
 mod login;
+mod questions;
 use cosmos_agent::i18n::{self, diagnostic, tr};
 mod settings;
 use settings::{Page, Picker, Setting, Settings, Sheet};
@@ -35,6 +36,9 @@ enum Menu {
 enum Do {
     Select(usize, String),
     HostNew(usize),
+    NewHere,
+    Question(i64, questions::Action),
+    Navigate(usize),
     Mark(usize, String),
     Dispatch,
     InspectHit(String, i64),
@@ -90,6 +94,7 @@ struct Prefs {
     dark: bool,
     host: String,
     session: String,
+    recent_project: Option<(String, String)>,
     seen: HashMap<String, i64>,
 }
 impl Prefs {
@@ -148,6 +153,10 @@ struct Desk {
     timeline: timeline::Timeline,
     sweep: view::Sweep,
     list: ListState,
+    questions: HashMap<(usize, String), questions::Editor>,
+    rail: UniformListScrollHandle,
+    rail_active: std::cell::Cell<Option<usize>>,
+    rail_jump: Option<usize>,
     error: String,
     panel: String,
     hits: Vec<(String, Entry)>,
@@ -255,6 +264,8 @@ impl Desk {
         let host = hosts.iter().position(|h| h.name == prefs.host).unwrap_or(0);
         let list = ListState::new(0, ListAlignment::Top, px(720.));
         list.set_follow_mode(prefs.follow_mode());
+        list.set_scroll_handler(cx.listener(|desk, _, _, _| desk.rail_jump = None));
+
         let machines = (0..hosts.len()).map(|_| Machine::default()).collect();
         let focus = cx.focus_handle();
         focus.focus(win, cx);
@@ -297,6 +308,10 @@ impl Desk {
             timeline: Default::default(),
             sweep: Default::default(),
             list,
+            questions: Default::default(),
+            rail: Default::default(),
+            rail_active: Default::default(),
+            rail_jump: None,
             error,
             panel: String::new(),
             hits: vec![],
@@ -332,6 +347,8 @@ impl Desk {
                 let reset = link::merge(&mut prev.data, &mut d);
                 if active {
                     if reset {
+                        self.rail_active.set(None);
+                        self.rail_jump = None;
                         self.timeline = Default::default();
                         self.toggled.clear();
                     }
@@ -363,13 +380,14 @@ impl Desk {
                         && let Some(i) = self.timeline.rows.iter().position(|r| r.matches(&d, seq))
                     {
                         if matches!(self.timeline.rows[i].part, timeline::Part::Tool { .. }) {
-                            if self.prefs.expand_tools {
+                            if self.timeline.default_open(i, &d, self.prefs.expand_tools) {
                                 self.toggled.remove(&i);
                             } else {
                                 self.toggled.insert(i);
                             }
                             self.list.remeasure_items(i..i + 1);
                         }
+                        self.rail_jump = None;
                         self.list.scroll_to(ListOffset {
                             item_ix: i,
                             offset_in_item: px(0.),
@@ -386,6 +404,9 @@ impl Desk {
                         .find(|s| s.id == d.id)
                         .is_some_and(|s| Some(s.last) != self.tree.cursor);
                 prev.data = d;
+                if active {
+                    self.sync_question(win, cx);
+                }
                 self.reconcile(n, win, cx);
                 if refresh_tree {
                     self.request(Request::Tree {
@@ -510,6 +531,13 @@ impl Desk {
                 self.machines[n].error = e;
             }
             Update::Error(e, req) => {
+                if let Some(Request::Answer { id, node, .. } | Request::CancelQuestion { id, node }) =
+                    &req
+                    && let Some(q) = self.questions.get_mut(&(n, id.clone()))
+                    && q.node == *node
+                {
+                    q.sending = false;
+                }
                 if let Some(Request::Start { id, .. }) = &req
                     && let Some(d) = self.blanks.get_mut(id)
                 {
@@ -831,6 +859,8 @@ impl Desk {
                 });
                 self.machines[n].data.entries.clear();
                 self.machines[n].data.id.clear();
+                self.rail_active.set(None);
+                self.rail_jump = None;
                 self.timeline = Default::default();
                 let blank = self.blank().is_some();
                 if blank {
@@ -842,11 +872,58 @@ impl Desk {
                 } else {
                     self.id.clone()
                 }));
+                if let Some(s) = self.current() {
+                    self.prefs.recent_project = Some((self.hosts[n].name.clone(), s.path.clone()));
+                }
                 self.prefs.host = self.hosts[n].name.clone();
                 self.prefs.session = self.id.clone();
                 self.save_prefs();
                 if self.id.is_empty() {
                     self.focus.focus(win, cx);
+                }
+            }
+            Do::Question(node, action) => self.question_action(node, action, win, cx),
+            Do::Navigate(ix) => {
+                if let Ok(turn) = self.timeline.users.binary_search(&ix) {
+                    // A near-end target can be clamped above the top of the viewport.
+                    self.rail_jump = Some(turn);
+                    self.list.scroll_to(ListOffset {
+                        item_ix: ix,
+                        offset_in_item: px(0.),
+                    });
+                }
+            }
+            Do::NewHere => {
+                let project = self
+                    .current()
+                    .map(|s| (self.host, s.path.clone()))
+                    .or_else(|| {
+                        let (host, path) = self.prefs.recent_project.as_ref()?;
+                        Some((
+                            self.hosts.iter().position(|h| &h.name == host)?,
+                            path.clone(),
+                        ))
+                    });
+                // Profiles predating recent_project may still have a selected
+                // session (start on overview) or an existing local draft.
+                let project = project.or_else(|| {
+                    let sessions = &self.data().sessions;
+                    sessions
+                        .iter()
+                        .find(|s| s.id == self.prefs.session)
+                        .or_else(|| self.blank_projects(self.host).last())
+                        .or_else(|| {
+                            sessions
+                                .iter()
+                                .filter(|s| !s.archived)
+                                .max_by_key(|s| s.updated)
+                        })
+                        .map(|s| (self.host, s.path.clone()))
+                });
+                if let Some((n, path)) = project {
+                    self.open_blank(n, path, win, cx)
+                } else {
+                    self.act(Do::Open(Menu::New), win, cx);
                 }
             }
             Do::HostNew(n) => {
@@ -1088,6 +1165,7 @@ impl Desk {
                 apply_locale(&self.prefs.language, cx);
             }
             Do::Bottom => {
+                self.rail_jump = None;
                 if self.prefs.manual_scroll {
                     self.list.scroll_to_end()
                 } else {

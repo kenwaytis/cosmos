@@ -1,5 +1,12 @@
 # What has been exercised
 
+## Ask User and conversation navigation · v0.4.2
+
+- Windows Desktop + `OpenAI/gpt-6.3-astra`, real subscription: one call with a described single choice, two checked choices plus custom text, and a free-text note. Collapsed and reopened from the composer, switched to a project draft and back, submitted and expanded read-only history. The tree was user → assistant → call → tool → assistant. A second question returned only `JA` after changing a preset to custom. A third was stopped; a late answer was rejected.
+- Windows OpenSSH client through an isolated AsyncSSH loopback server, separate local and remote Hosts, real model: severed Desktop transport at the wait, observed automatic resync to the same call, closed Desktop, answered using CLI over SSH. The remote model echoed the supplied value. One remote journal, none local. The continuation read 2,816 cached input tokens out of 3,022 with a synthetic long prefix. This is not a guaranteed hit rate or a physical Linux remote test.
+- 120-turn local HTTP fixture: jumped from the tail to off-screen user #83, changed Head from another client to a three-message path, checked preview and jump to #1. Project new-session and overview reuse returned to the same draft without a new journal.
+- `cargo test --locked` includes 1,500-turn incremental vs replay indexing, competing submissions over separate relays, invalid responses, ordered consecutive waits, immutable branch replay, cancellation and process death. `tests/ssh_desktop.py` separately checks reconnect after a Head change and background completion without credentials.
+
 ## OpenAI subscription cache · v0.4.1
 
 Windows, one ChatGPT subscription, `gpt-6.3-astra`, native `/v1/responses`. Measurements use `response.completed.usage.input_tokens_details.cached_tokens`, not local estimates or cache writes.

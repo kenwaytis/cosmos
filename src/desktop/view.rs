@@ -366,7 +366,9 @@ impl Desk {
                         .get(&item.id)
                         .is_some_and(|k| *k < item.last);
                     let color = if selected { p.accent } else { p.fg };
-                    let indicator = if item.state == "running" || item.state == "failed" || unseen {
+                    let indicator = if item.activity == cosmos_agent::ask::WAITING {
+                        dot(p.accent).into_any_element()
+                    } else if item.state == "running" || item.state == "failed" || unseen {
                         dot(if unseen && item.state == "idle" {
                             p.accent
                         } else {
@@ -455,7 +457,7 @@ impl Desk {
                     .px_3()
                     .gap_2()
                     .child(
-                        self.primary("new", I::Plus, "New session", Do::Open(Menu::New), cx)
+                        self.primary("new", I::Plus, "New session", Do::NewHere, cx)
                             .flex_1()
                             .justify_center(),
                     )
@@ -631,6 +633,8 @@ impl Desk {
 }
 #[path = "conversation.rs"]
 mod conversation;
+#[path = "navigation.rs"]
+mod navigation;
 #[path = "sweep.rs"]
 mod sweep;
 pub(super) use sweep::Sweep;

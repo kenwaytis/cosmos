@@ -242,7 +242,7 @@ fn provider_stream_tool_result_and_usage() {
         for i in 0..5 {
             let (mut stream, _) = listener.accept().unwrap();
             let body = provider_request(&stream);
-            assert_eq!(body["tools"].as_array().unwrap().len(), 6);
+            assert_eq!(body["tools"].as_array().unwrap().len(), 7);
             let msg = if i == 0 {
                 let calls = [
                     ("write",json!({"path":"check.txt","content":"你好"})),
@@ -725,4 +725,166 @@ fn initialization_and_changes_are_branch_local_and_replayable() {
     assert_eq!(rows(4)[1]["content"], "answer");
     assert_eq!(rows(5)[1]["content"], "new path");
     assert!(!bodies[5].to_string().contains("private-body"));
+}
+
+fn ask_lab() -> (Lab, TcpListener) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let lab = Lab::new(&format!(
+        "[[models]]\nname='fixture'\nid='fixture'\nurl='http://{}/chat'\n",
+        listener.local_addr().unwrap()
+    ));
+    (lab, listener)
+}
+fn respond(listener: &TcpListener, delta: Value) -> Value {
+    let (mut stream, _) = listener.accept().unwrap();
+    let body = provider_request(&stream);
+    let reason = if delta.get("tool_calls").is_some() {
+        "tool_calls"
+    } else {
+        "stop"
+    };
+    let message = json!({"choices":[{"delta":delta,"finish_reason":reason}]});
+    let response = format!("data: {message}\n\ndata: [DONE]\n\n");
+    write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",response.len()).unwrap();
+    body
+}
+fn question_call(index: usize, questions: Value) -> Value {
+    json!({"index":index,"id":format!("ask{index}"),"function":{"name":"ask_user","arguments":json!({"questions":questions}).to_string()}})
+}
+fn wait_question(lab: &Lab, id: &str, node: i64) {
+    let start = Instant::now();
+    loop {
+        let s = lab.snapshot(id);
+        assert_eq!(s.sessions[0].state, "running");
+        if s.live.question == Some(node) {
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "{s:?}");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+#[test]
+fn ask_user_serializes_competing_clients_and_preserves_the_turn() {
+    let (mut lab, listener) = ask_lab();
+    let id = lab.run(&["run", "ask", "--detach"]);
+    let questions = json!([
+        {"question":"theme?","options":[{"label":"Night","description":"dark"},{"label":"Light"}]},
+        {"question":"features?","options":[{"label":"X"},{"label":"Y"}],"multi_select":true},
+        {"question":"note?"}
+    ]);
+    let body = respond(
+        &listener,
+        json!({"tool_calls":[question_call(0,questions),question_call(1,json!([{"question":"again?"}]))]}),
+    );
+    assert!(
+        body["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["function"]["name"] == "ask_user")
+    );
+    wait_question(&lab, &id, 3);
+    assert!(
+        !lab.relay(json!({"op":"jump","id":id,"node":1}))
+            .error
+            .is_empty()
+    );
+    let request = |answers: Value| json!({"op":"answer","id":id,"node":3,"answers":answers});
+    for wrong in [
+        json!([]),
+        json!([{"selected":["Night"],"custom":"x"},{"custom":"ok"},{"custom":"ok"}]),
+        json!([{"selected":["other"]},{"custom":"x"},{}]),
+        json!([{"custom":"one"},{"selected":["X","X"]},{"custom":" "}]),
+    ] {
+        assert!(!lab.relay(request(wrong)).error.is_empty());
+    }
+    wait_question(&lab, &id, 3);
+    let answers = json!([{"selected":["Night"]},{"selected":["Y","X"],"custom":"Z"},{"custom":"你好\nworld"}]);
+    let submit = request(answers.clone());
+    thread::scope(|scope| {
+        let clients: Vec<_> = (0..2)
+            .map(|_| scope.spawn(|| lab.relay(submit.clone())))
+            .collect();
+        assert_eq!(
+            clients
+                .into_iter()
+                .map(|c| c.join().unwrap())
+                .filter(|r| r.error.is_empty())
+                .count(),
+            1
+        );
+    });
+    wait_question(&lab, &id, 4);
+    assert!(!lab.relay(submit.clone()).error.is_empty());
+    assert!(
+        !lab.relay(json!({"op":"cancel_question","id":id,"node":3}))
+            .error
+            .is_empty()
+    );
+    lab.run(&["answer", &id, "4", r#"[{"custom":"done"}]"#]);
+    let next = respond(&listener, json!({"content":"confirmed"}));
+    lab.run(&["watch", &id]);
+    assert_eq!(body["tools"], next["tools"]);
+    assert!(
+        next["messages"]
+            .as_array()
+            .unwrap()
+            .starts_with(body["messages"].as_array().unwrap())
+    );
+    let messages = next["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 5);
+    assert_eq!(messages[3]["role"], "tool");
+    assert_eq!(messages[3]["tool_call_id"], "ask0");
+    assert_eq!(
+        serde_json::from_str::<Value>(messages[3]["content"].as_str().unwrap()).unwrap()["answers"],
+        answers
+    );
+    assert_eq!(messages[4]["tool_call_id"], "ask1");
+    let before = lab.snapshot(&id);
+    assert_eq!(
+        before.entries.iter().filter(|e| e.kind == "user").count(),
+        1
+    );
+    lab.server.kill().unwrap();
+    lab.server.wait().unwrap();
+    lab.server = Lab::serve(&lab.dir);
+    lab.run(&["jump", &id, "3"]);
+    assert!(lab.snapshot(&id).live.question.is_none());
+    assert!(!lab.relay(submit).error.is_empty());
+    lab.run(&["jump", &id, "7"]);
+    assert_eq!(json!(lab.snapshot(&id).entries), json!(before.entries));
+}
+#[test]
+fn ask_user_cancel_and_host_restart_do_not_accept_late_answers() {
+    let (mut lab, listener) = ask_lab();
+    let id = lab.run(&["run", "ask", "--detach"]);
+    let delta = json!({"tool_calls":[question_call(0,json!([{"question":"when?"}]))]});
+    respond(&listener, delta.clone());
+    wait_question(&lab, &id, 3);
+    assert!(
+        lab.relay(json!({"op":"cancel_question","id":id,"node":3}))
+            .error
+            .is_empty()
+    );
+    let start = Instant::now();
+    while lab.snapshot(&id).sessions[0].state == "running" {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        thread::sleep(Duration::from_millis(25));
+    }
+    let stopped = lab.snapshot(&id);
+    assert_eq!(stopped.sessions[0].state, "stopped");
+    assert_eq!(stopped.entries[2].data["cancelled"], true);
+    lab.run(&["send", &id, "again"]);
+    respond(&listener, delta);
+    wait_question(&lab, &id, 8);
+    let late = |node| json!({"op":"answer","id":id,"node":node,"answers":[{"custom":"late"}]});
+    assert!(!lab.relay(late(3)).error.is_empty());
+    lab.server.kill().unwrap();
+    lab.server.wait().unwrap();
+    lab.server = Lab::serve(&lab.dir);
+    let snap = lab.snapshot(&id);
+    assert_eq!(snap.sessions[0].state, "interrupted");
+    assert_eq!(snap.entries.last().unwrap().kind, "error");
+    assert!(snap.live.question.is_none());
+    assert!(!lab.relay(late(8)).error.is_empty());
 }
