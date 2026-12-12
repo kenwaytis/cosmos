@@ -212,12 +212,9 @@ impl Desk {
             Menu::Rename => "Rename session",
             Menu::Find => "Find a session",
             Menu::Actions => "Session actions",
-            Menu::Settings => "Workspace settings",
-            Menu::EditConfig => "Local configuration · TOML",
+            Menu::Settings(page) => return self.settings_window(*page, cx),
             Menu::Model => "Choose a model",
             Menu::Effort => "Reasoning",
-            Menu::Providers => "Providers & models",
-            Menu::DefaultModel => "Default model",
             Menu::Panel(name) => name.as_str(),
             Menu::Closed => "",
         };
@@ -371,130 +368,6 @@ impl Desk {
                     cx,
                 )));
             }
-            Menu::EditConfig => {
-                content=content.child(label(tr("Models and extensions reload on save. Reopen Cosmos to apply SSH host changes."),p.dim))
-                    .child(div().font_family(mono()).child(Textarea::new(&self.settings)))
-                    .when(!self.error.is_empty(),|d|d.child(label(clip(&self.error,350),p.red)))
-                    .child(row().child(grow()).child(self.primary("save",I::Check,"Validate & save",Do::SaveConfig,cx)));
-            }
-            Menu::Providers => {
-                let state = &self.machines[self.host];
-                let cat = &state.data.catalog;
-                let mut hosts = row().gap_1().flex_wrap();
-                for (n, h) in self.hosts.iter().enumerate() {
-                    hosts = hosts.child(
-                        self.button(
-                            ("provider-host", n),
-                            if n == 0 { I::Monitor } else { I::Server },
-                            if n == 0 { tr("This computer") } else { &h.name },
-                            Do::ProviderHost(n),
-                            cx,
-                        )
-                        .when(n == self.host, |d| {
-                            d.bg(rgb(p.selected)).text_color(rgb(p.accent))
-                        }),
-                    )
-                }
-                content = content.child(hosts).child(label(
-                    tr("Credentials and requests stay on this host."),
-                    p.dim,
-                ));
-                if state.online {
-                    let mut auth =
-                        col().rounded_lg().bg(rgb(p.sidebar)).p_3().gap_2().child(
-                            row().child(label("ChatGPT", p.accent)).child(grow()).child(
-                                self.button("usage", I::ArrowUp, "Usage & limits", Do::Usage, cx),
-                            ),
-                        );
-                    for (i, g) in cat.accounts.iter().enumerate() {
-                        auth = auth.child(
-                            row()
-                                .gap_1()
-                                .child(dot(if g.active { p.green } else { p.soft }))
-                                .child(grow().truncate().child(g.label.clone()))
-                                .when(!g.active, |d| {
-                                    d.child(self.button(
-                                        ("switch", i),
-                                        I::UserRound,
-                                        if g.needs_consent {
-                                            "Enable plan usage"
-                                        } else if g.connected {
-                                            "Switch"
-                                        } else {
-                                            "Continue with ChatGPT"
-                                        },
-                                        if g.connected && !g.needs_consent {
-                                            Do::Manage("switch".into(), g.client.clone())
-                                        } else {
-                                            Do::Login(g.client.clone())
-                                        },
-                                        cx,
-                                    ))
-                                })
-                                .when(g.connected, |d| {
-                                    d.child(self.button(
-                                        ("logout", i),
-                                        I::X,
-                                        "Sign out",
-                                        Do::Manage("logout".into(), g.client.clone()),
-                                        cx,
-                                    ))
-                                }),
-                        );
-                    }
-                    auth = auth.child(row().child(self.primary(
-                        "login",
-                        I::UserRound,
-                        if state.logging_in {
-                            "Waiting for browser…"
-                        } else {
-                            "Continue with ChatGPT"
-                        },
-                        Do::Login(String::new()),
-                        cx,
-                    )));
-                    content=content.child(auth).child(col().rounded_lg().bg(rgb(p.sidebar)).p_3().gap_2()
-                        .child(row().child(label("DeepSeek",p.accent)).child(grow()).child(label(tr(if cat.from_env{"Environment"}else if cat.deepseek{"Saved on host"}else{"Not configured"}),p.dim)))
-                        .child(label(tr("DeepSeek key for models and Web Search & Fetch. Web calls are billed separately."),p.dim))
-                        .child(Input::new(&self.key))
-                        .child(row().gap_1().child(self.primary("save-key",I::Check,"Save key",Do::Manage("save".into(),String::new()),cx)).when(cat.deepseek&&!cat.from_env,|d|d.child(self.button("remove-key",I::X,"Remove key",Do::Manage("key".into(),String::new()),cx)))))
-                        .child(row().gap_1().flex_wrap().child(self.button("refresh-model",I::RefreshCw,if state.pending{"Refreshing…"}else{"Refresh models"},Do::Manage("refresh".into(),String::new()),cx)).child(self.button("defaults",I::Boxes,"Default model",Do::Open(Menu::DefaultModel),cx)))
-                        .child(label(format!("{} · {}",tr("Default model"),self.data().models.first().cloned().unwrap_or_default()),p.dim));
-                    if let Some(s) = self.current().filter(|s| s.usage.is_object()) {
-                        let u = &s.usage;
-                        content = content.child(label(
-                            format!(
-                                "{}   ·   {} {}   /   {} {}   /   {} {}",
-                                tr("Last request"),
-                                tr("Input"),
-                                u["input"],
-                                tr("Output"),
-                                u["output"],
-                                tr("Cached"),
-                                u["cached"].as_u64().map_or("—".into(), |v| v.to_string())
-                            ),
-                            p.dim,
-                        ));
-                        for (k, v) in u["limits"].as_object().into_iter().flatten() {
-                            content = content.child(label(
-                                format!("{k}: {}", v.as_str().unwrap_or_default()),
-                                p.dim,
-                            ));
-                        }
-                    }
-                    if !cat.status.is_empty() {
-                        content = content.child(label(diagnostic(&cat.status), p.red));
-                    }
-                } else {
-                    content = content.child(label(
-                        tr("Connection lost · reconnecting automatically"),
-                        p.red,
-                    ));
-                }
-                if !self.error.is_empty() {
-                    content = content.child(label(clip(&self.error, 400), p.red));
-                }
-            }
             Menu::Effort => {
                 if let Some(s) = self.current()
                     && let Some(meta) = self.data().catalog.metadata.get(&s.model)
@@ -524,56 +397,18 @@ impl Desk {
                     }
                 }
             }
-            Menu::Model | Menu::DefaultModel => {
-                let default = self.menu == Menu::DefaultModel;
+            Menu::Model => {
                 content = content.child(self.button(
                     "providers",
                     I::Settings,
-                    "Providers & models",
-                    Do::Open(Menu::Providers),
+                    "Model center",
+                    Do::Open(Menu::Settings(Page::Models)),
                     cx,
                 ));
                 for (i, name) in self.data().models.iter().enumerate() {
-                    let active = if default {
-                        i == 0
-                    } else {
-                        self.current().is_some_and(|s| s.model == *name)
-                    };
-                    let action = if default {
-                        Do::Manage("default".into(), name.clone())
-                    } else {
-                        Do::Change("model".into(), name.clone())
-                    };
-                    let mut lines = col().min_w_0().flex_1();
-                    if let Some(c) = self.data().catalog.metadata.get(name) {
-                        let n = |v: Option<u64>| v.map_or("—".into(), |n| n.to_string());
-                        lines = lines
-                            .child(
-                                div()
-                                    .truncate()
-                                    .child(format!("{}  ·  {}", name, c.display)),
-                            )
-                            .child(
-                                label(
-                                    format!(
-                                        "{} {}{}   ·   {} {}   {}",
-                                        tr("Context"),
-                                        n(c.context),
-                                        c.maximum.map_or(String::new(), |v| format!(
-                                            " ({} {v})",
-                                            tr("max")
-                                        )),
-                                        tr("Output"),
-                                        n(c.output),
-                                        if c.vision { tr("Image") } else { "" }
-                                    ),
-                                    p.dim,
-                                )
-                                .truncate(),
-                            );
-                    } else {
-                        lines = lines.child(name.clone());
-                    }
+                    let active = self.current().is_some_and(|s| s.model == *name);
+                    let action = Do::Change("model".into(), name.clone());
+                    let lines = model_lines(self.data(), name, p);
                     content = content.child(
                         click(("model-row", i), action, cx)
                             .py_2()
@@ -637,31 +472,6 @@ impl Desk {
                     }
                 }
             }
-            Menu::Settings => {
-                let mut langs = row().gap_1().flex_wrap();
-                for (i, (code, name)) in i18n::LANGUAGES.iter().enumerate() {
-                    langs = langs.child(self.button(
-                        ("lang", i),
-                        if self.prefs.language == *code
-                            || (i == 0 && self.prefs.language.is_empty())
-                        {
-                            I::Check
-                        } else {
-                            I::MessageSquare
-                        },
-                        name,
-                        Do::Language(code.to_string()),
-                        cx,
-                    ));
-                }
-                content=content.child(self.primary("provider-config",I::Boxes,"Providers & models",Do::Open(Menu::Providers),cx))
-                    .child(label(tr("Language"),p.accent).mt_2()).child(langs)
-                    .child(self.button("edit-config",I::Pencil,"Edit local configuration",Do::Open(Menu::EditConfig),cx))
-                    .child(label(home().join("config.toml").display().to_string(),p.dim)).child(row().gap_2().child(self.button("file",I::FolderOpen,"Reveal local config",Do::Config,cx)).child(self.button("reload",I::RefreshCw,"Reload host",Do::Reload,cx)))
-                    .child(label(tr("SSH HOSTS"),p.accent).mt_4()).child(div().child(tr("Install cosmos on the remote PATH and verify key-based SSH. Add a host to the local configuration, then reopen Cosmos.")))
-                    .child(div().bg(rgb(p.sidebar)).rounded_md().p_3().font_family(mono()).child("[[hosts]]\nname = \"build\"\nssh = \"my-server\""))
-                    .child(label(tr("KEYBOARD"),p.accent).mt_4()).child(div().child(format!("Ctrl / ⌘   N · K · B   {}\n{}    {}",tr("New session · Search · Sidebar"),tr("Shift + Enter for a new line"),tr("Ctrl + Enter to steer"))));
-            }
             Menu::Panel(_) => {
                 content = content
                     .child(div().font_family(mono()).child(self.panel.clone()))
@@ -673,7 +483,7 @@ impl Desk {
                         cx,
                     ))
             }
-            Menu::Closed => {}
+            Menu::Closed | Menu::Settings(_) => {}
         }
         if self.menu == Menu::New
             && let Some(dir) = &self.directory
@@ -716,16 +526,7 @@ impl Desk {
             .occlude()
             .child(
                 col()
-                    .w(px(
-                        if matches!(
-                            self.menu,
-                            Menu::EditConfig | Menu::Providers | Menu::Settings
-                        ) {
-                            640.
-                        } else {
-                            500.
-                        },
-                    ))
+                    .w(px(500.))
                     .max_w(relative(0.95))
                     .max_h(relative(0.84))
                     .rounded_xl()
@@ -765,8 +566,15 @@ impl Render for Desk {
             .border_color(rgb(p.line))
             .child(self.button("bar", I::PanelLeft, "", Do::ToggleBar, cx));
         let mut main = col().flex_1().h_full().min_w_0();
-        if !self.bar {
+        if self.prefs.hide_sidebar {
             header = header
+                .child(self.button(
+                    "settings-mini",
+                    I::Settings,
+                    "",
+                    Do::Open(Menu::Settings(Page::General)),
+                    cx,
+                ))
                 .child(self.button("new-mini", I::Plus, "", Do::Open(Menu::New), cx))
                 .child(self.button("home-mini", I::LayoutGrid, "", Do::Home, cx));
         }
@@ -814,7 +622,8 @@ impl Render for Desk {
             } else {
                 main = main.child(grow());
             }
-            let width = win.viewport_size().width - px(if self.bar { 254. } else { 0. });
+            let width =
+                win.viewport_size().width - px(if !self.prefs.hide_sidebar { 254. } else { 0. });
             main = main.child(self.composer(s, width < px(690.), cx));
         } else {
             header = header
@@ -822,14 +631,14 @@ impl Render for Desk {
                 .child(self.button(
                     "header-providers",
                     I::Boxes,
-                    "Providers & models",
-                    Do::Open(Menu::Providers),
+                    "Model center",
+                    Do::Open(Menu::Settings(Page::Models)),
                     cx,
                 ))
                 .child(self.button("refresh", I::RefreshCw, "", Do::Reload, cx));
             main = main.child(header).child(self.overview(cx));
         }
-        if !self.error.is_empty() {
+        if !self.error.is_empty() && !matches!(self.menu, Menu::Settings(_)) {
             main = main.child(
                 row()
                     .px_4()
@@ -853,15 +662,35 @@ impl Render for Desk {
                     || s.field.read(cx).is_composing()
                     || s.key.read(cx).is_composing()
                     || s.task.read(cx).is_composing()
-                    || s.settings.read(cx).is_composing()
+                    || s.settings.composing(cx)
                 {
                     return;
                 }
                 let k = &e.keystroke;
-                let action = if k.key == "escape" && s.menu != Menu::Closed {
+                let action = if matches!(s.menu, Menu::Settings(_)) {
+                    if k.key == "escape" {
+                        Some(
+                            if s.settings.picker.is_some() || s.settings.sheet.is_some() {
+                                Do::Setting(Setting::Back)
+                            } else if !s.settings.query.read(cx).value().is_empty() {
+                                Do::Setting(Setting::Clear)
+                            } else {
+                                Do::Open(Menu::Closed)
+                            },
+                        )
+                    } else if (k.modifiers.control || k.modifiers.platform)
+                        && k.key == "f"
+                        && s.settings.sheet.is_none()
+                    {
+                        Some(Do::Setting(Setting::Search))
+                    } else {
+                        None
+                    }
+                } else if k.key == "escape" && s.menu != Menu::Closed {
                     Some(Do::Open(Menu::Closed))
                 } else if k.modifiers.control || k.modifiers.platform {
                     match k.key.as_str() {
+                        "," => Some(Do::Open(Menu::Settings(Page::General))),
                         "n" => Some(Do::Open(Menu::New)),
                         "b" => Some(Do::ToggleBar),
                         "k" => Some(Do::Open(Menu::Find)),
@@ -876,7 +705,7 @@ impl Render for Desk {
                     s.act(a, w, cx);
                 }
             }));
-        if self.bar {
+        if !self.prefs.hide_sidebar {
             root = root.child(self.sidebar(cx));
         }
         root = root.child(main);

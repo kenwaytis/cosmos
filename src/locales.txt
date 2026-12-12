@@ -22,7 +22,6 @@ Open folder|打开文件夹|開啟資料夾|フォルダーを開く
 Connect over SSH|连接 SSH 主机|連線至 SSH 主機|SSH で接続
 Run across projects|跨项目执行|跨專案執行|複数のプロジェクトで実行
 Settings|设置|設定|設定
-Workspace settings|工作区设置|工作區設定|ワークスペース設定
 Toggle sidebar|切换侧栏|顯示或隱藏側邊欄|サイドバーを切り替え
 Find session|查找会话|尋找對話|セッションを検索
 Find a session|查找会话|尋找對話|セッションを検索
@@ -47,7 +46,6 @@ Send|发送|傳送|送信
 Ctrl + Enter to steer|Ctrl + Enter 插入指令|Ctrl + Enter 插入指示|Ctrl + Enter で途中指示
 Shift + Enter for a new line|Shift + Enter 换行|Shift + Enter 換行|Shift + Enter で改行
 Rename session|重命名会话|重新命名對話|セッション名を変更
-Local configuration · TOML|本地配置 · TOML|本機設定 · TOML|ローカル設定 · TOML
 HOST|主机|主機|ホスト
 PROJECT DIRECTORY|项目目录|專案目錄|プロジェクトの場所
 Filter titles and paths, or press Enter to search messages on this host.|筛选标题和路径，或按 Enter 搜索本机消息。|篩選標題和路徑，或按 Enter 搜尋此主機的訊息。|タイトルとパスで絞り込みます。Enter でこのホストのメッセージを検索します。
@@ -57,8 +55,6 @@ Save|保存|儲存|保存
 Create|创建|建立|作成
 Start|开始|開始|開始
 A separate session per project. Each uses the model shown below.|每个项目独立创建会话，使用下方所示的模型。|各專案會建立獨立對話，使用下方顯示的模型。|各プロジェクトに個別のセッションを作成し、下記のモデルを使用します。
-Models and extensions reload on save. Reopen Cosmos to apply SSH host changes.|保存后立即重载模型和扩展。更改 SSH 主机后请重新打开 Cosmos。|儲存後會重新載入模型和擴充功能。變更 SSH 主機後請重新開啟 Cosmos。|モデルと拡張機能は保存時に再読み込みされます。SSH ホストの変更は Cosmos の再起動後に反映されます。
-Validate & save|验证并保存|驗證並儲存|検証して保存
 Rename|重命名|重新命名|名前を変更
 Unpin|取消置顶|取消釘選|ピン留めを解除
 Pin|置顶|釘選|ピン留め
@@ -67,13 +63,7 @@ Summarize context|压缩上下文|壓縮上下文|コンテキストを要約
 Copy project path|复制项目路径|複製專案路徑|プロジェクトのパスをコピー
 Working tree changes|工作区变更|工作區變更|作業ツリーの変更
 Draft a review request|起草审查请求|草擬審查要求|レビュー依頼を作成
-Edit local configuration|编辑本地配置|編輯本機設定|ローカル設定を編集
-Reveal local config|定位本地配置|顯示本機設定檔|設定ファイルを表示
 Reload host|重载主机配置|重新載入主機設定|ホスト設定を再読み込み
-SSH HOSTS|SSH 主机|SSH 主機|SSH ホスト
-Install cosmos on the remote PATH and verify key-based SSH. Add a host to the local configuration, then reopen Cosmos.|将 cosmos 安装到远端 PATH，确认可用密钥登录 SSH。在本地配置中添加主机后重新打开 Cosmos。|將 cosmos 安裝至遠端 PATH，確認可透過 SSH 金鑰登入。在本機設定中新增主機後重新開啟 Cosmos。|リモートの PATH に cosmos を配置し、SSH 鍵で接続できることを確認します。ローカル設定にホストを追加し、Cosmos を開き直してください。
-KEYBOARD|快捷键|快速鍵|ショートカット
-New session · Search · Sidebar|新建会话 · 搜索 · 侧栏|新增對話 · 搜尋 · 側邊欄|新規セッション · 検索 · サイドバー
 Parent directory|上级目录|上層目錄|親フォルダー
 Connection lost · reconnecting automatically|连接中断，正在自动重连|連線中斷，正在自動重新連線|接続が切れました。再接続中です
 Offline · request not sent|主机离线，请求未发送|主機離線，未送出要求|オフラインのため送信できませんでした
@@ -293,3 +283,38 @@ concurrent change; read again|文件已被修改，请重新读取|檔案已變�
 unknown tool|未知工具|未知工具|不明なツール
 missing session|找不到会话|找不到對話|セッションが見つかりません
 build both executables with cargo build|请用 cargo build 编译两个程序|請用 cargo build 編譯兩個程式|cargo build で両方の実行ファイルをビルドしてください
+General|常规|一般|一般
+Appearance|外观|外觀|外観
+Hosts & connections|主机与连接|主機與連線|ホストと接続
+Keyboard shortcuts|快捷键|快速鍵|キーボードショートカット
+Workspace|工作区|工作區|ワークスペース
+Conversations|会话|對話|セッション
+Local data|本地数据|本機資料|ローカルデータ
+On launch|启动时打开|啟動時開啟|起動時に開く
+Last session|上次的会话|上次的對話|前回のセッション
+Show sidebar|显示侧栏|顯示側邊欄|サイドバーを表示
+Show archived sessions|显示已归档的会话|顯示已封存的對話|アーカイブ済みを表示
+Expand tool details|展开工具详情|展開工具詳情|ツールの詳細を展開
+Follow new messages|自动跟随新消息|自動跟隨新訊息|新しいメッセージを追跡
+Configuration file|配置文件|設定檔|設定ファイル
+Open folder location|打开所在目录|開啟所在資料夾|フォルダーを開く
+New line|换行|換行|改行
+Add host|添加主机|新增主機|ホストを追加
+Edit host|编辑主机|編輯主機|ホストを編集
+Remove host|移除主机|移除主機|ホストを削除
+Name|主机名称|主機名稱|ホスト名
+SSH alias or address|SSH 别名或地址|SSH 別名或位址|SSH エイリアスまたはアドレス
+Remote files will not be deleted.|仅从主机列表移除，不会删除远程文件。|僅從主機清單移除，不會刪除遠端檔案。|リストからのみ削除します。リモートファイルは削除されません。
+Cancel|取消|取消|キャンセル
+Model center|模型中心|模型中心|モデルセンター
+Models|模型|模型|モデル
+Search all settings…|搜索所有设置…|搜尋所有設定…|すべての設定を検索…
+No matching settings|未找到相关设置|找不到相關設定|該当する設定はありません
+Theme|主题|主題|テーマ
+Interface|界面|介面|インターフェース
+Could not save preferences|无法保存偏好设置|無法儲存偏好設定|環境設定を保存できませんでした
+Check host name and address|名称须唯一且仅含英文字母、数字、短横线或下划线，不能使用 local。请填写不含空格的地址。|名稱須唯一且僅含英文字母、數字、短橫線或底線，不可使用 local。請填寫不含空格的位址。|名前は local 以外の一意の英数字、ハイフン、下線で指定してください。アドレスに空白は使えません。
+Could not update hosts|无法读取或更新主机配置。请检查本地配置文件。|無法讀取或更新主機設定。請檢查本機設定檔。|ホスト設定を読み取るか更新できません。設定ファイルを確認してください。
+Reopen Cosmos to apply connection changes.|重新打开 Cosmos 后，连接更改才会生效。|重新開啟 Cosmos 後，連線變更才會生效。|接続の変更は Cosmos を開き直すと反映されます。
+Pending restart|待重启|待重新啟動|再起動待ち
+Account|账号|帳號|アカウント

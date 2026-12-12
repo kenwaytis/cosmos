@@ -101,6 +101,37 @@ fn label(s: impl Into<SharedString>, color: u32) -> Div {
         .text_color(rgb(color))
         .child(s.into())
 }
+fn model_lines(data: &Snapshot, name: &str, p: Ink) -> Div {
+    let mut lines = col().min_w_0().flex_1();
+    if let Some(c) = data.catalog.metadata.get(name) {
+        let n = |v: Option<u64>| v.map_or("—".into(), |n| n.to_string());
+        lines = lines
+            .child(
+                div()
+                    .truncate()
+                    .child(format!("{}  ·  {}", name, c.display)),
+            )
+            .child(
+                label(
+                    format!(
+                        "{} {}{}   ·   {} {}   {}",
+                        tr("Context"),
+                        n(c.context),
+                        c.maximum
+                            .map_or(String::new(), |v| format!(" ({} {v})", tr("max"))),
+                        tr("Output"),
+                        n(c.output),
+                        if c.vision { tr("Image") } else { "" }
+                    ),
+                    p.dim,
+                )
+                .truncate(),
+            );
+    } else {
+        lines = lines.child(name.to_owned());
+    }
+    lines
+}
 fn leaf(path: &str) -> String {
     path.trim_end_matches(['\\', '/'])
         .rsplit(['\\', '/'])
@@ -216,6 +247,9 @@ impl Desk {
             .child(glyph(icon, 16.))
             .when(!text.is_empty(), |d| d.child(tr(text).to_owned()))
     }
+    fn show_session(&self, s: &Session) -> bool {
+        s.archived == self.archive || (!self.archive && self.prefs.include_archived)
+    }
     fn sidebar(&self, cx: &Context<Self>) -> AnyElement {
         let p = self.ink();
         let mut tree = col()
@@ -272,12 +306,7 @@ impl Desk {
                 );
             }
             let mut paths = HashSet::new();
-            for s in m
-                .data
-                .sessions
-                .iter()
-                .filter(|s| s.archived == self.archive)
-            {
+            for s in m.data.sessions.iter().filter(|s| self.show_session(s)) {
                 if !paths.insert(&s.path) {
                     continue;
                 }
@@ -316,7 +345,7 @@ impl Desk {
                     .data
                     .sessions
                     .iter()
-                    .filter(|v| v.path == s.path && v.archived == self.archive)
+                    .filter(|v| v.path == s.path && self.show_session(v))
                 {
                     let selected = self.host == n && self.id == item.id;
                     let unseen = self
@@ -334,7 +363,9 @@ impl Desk {
                         .into_any_element()
                     } else {
                         glyph(
-                            if item.pinned {
+                            if item.archived && !self.archive {
+                                I::Archive
+                            } else if item.pinned {
                                 I::Pin
                             } else if item.parent.is_some() {
                                 I::GitBranch
@@ -444,7 +475,13 @@ impl Desk {
                         Do::ToggleTheme,
                         cx,
                     ))
-                    .child(self.button("settings", I::Settings, "", Do::Open(Menu::Settings), cx)),
+                    .child(self.button(
+                        "settings",
+                        I::Settings,
+                        "",
+                        Do::Open(Menu::Settings(Page::General)),
+                        cx,
+                    )),
             )
             .into_any_element()
     }
@@ -468,7 +505,7 @@ impl Desk {
             .child(row().gap_2().child(mark(26.)).child(label(tr("COSMOS   /   OVERVIEW"),p.accent).font_weight(FontWeight::SEMIBOLD)))
             .child(div().mt_3().text_size(px(31.)).font_weight(FontWeight::MEDIUM).child(if all.is_empty(){tr("Where shall we work?")}else{tr("Across your workspaces")}))
             .child(div().text_size(px(15.)).text_color(rgb(p.dim)).child(if all.is_empty(){tr("Choose a project to start. Your sessions stay on the machine that runs them.").into()}else{{let online=self.machines.iter().filter(|m|m.online).count();format!("{online} {}   /   {live} {}   /   {} {}",tr("online"),tr("running"),all.len(),tr("sessions"))}}))
-            .child(row().mt_4().mb_8().gap_2().flex_wrap().when(!all.is_empty(),|d|d.child(self.primary("batch",I::Layers,"Run across projects",Do::Open(Menu::Dispatch),cx))).child(self.button("open",I::FolderOpen,"Open folder",Do::Pick,cx)).child(self.button("ssh",I::Server,"Connect over SSH",Do::Open(Menu::Settings),cx)));
+            .child(row().mt_4().mb_8().gap_2().flex_wrap().when(!all.is_empty(),|d|d.child(self.primary("batch",I::Layers,"Run across projects",Do::Open(Menu::Dispatch),cx))).child(self.button("open",I::FolderOpen,"Open folder",Do::Pick,cx)).child(self.button("ssh",I::Server,"Connect over SSH",Do::Open(Menu::Settings(Page::Hosts)),cx)));
         if all.is_empty() {
             for (i, (icon, title, body)) in [
                 (
@@ -494,9 +531,9 @@ impl Desk {
                     click(
                         ("tip", i),
                         Do::Open(if i == 0 {
-                            Menu::Providers
+                            Menu::Settings(Page::Models)
                         } else {
-                            Menu::Settings
+                            Menu::Settings(Page::General)
                         }),
                         cx,
                     )
@@ -585,6 +622,8 @@ mod conversation;
 #[path = "sweep.rs"]
 mod sweep;
 pub(super) use sweep::Sweep;
+#[path = "settings_view.rs"]
+mod settings_view;
 #[path = "workspace.rs"]
 mod workspace;
 fn mono() -> &'static str {

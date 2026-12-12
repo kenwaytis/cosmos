@@ -45,7 +45,7 @@ impl Desk {
         let snap = self.data();
         let item = column().overflow_hidden();
         let content = if let Some(r) = self.timeline.rows.get(ix) {
-            let open = self.expanded.contains(&ix);
+            let open = self.expanded(ix);
             let entry = r.entry(snap);
             match &r.part {
                 Part::Body(range) => {
@@ -191,7 +191,7 @@ impl Desk {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let p = self.ink();
-        let open = self.expanded.contains(&ix);
+        let open = self.expanded(ix);
         let running = phase == Phase::Active && self.machines[self.host].online;
         let pending = matches!(self.timeline.rows[ix].part, Part::Pending);
         let live = &self.data().live;

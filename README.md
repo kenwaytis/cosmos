@@ -25,7 +25,7 @@ Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/r
 **Windows desktop**
 
 1. Extract the ZIP. Keep both executables together and open `cosmos-desktop.exe`.
-2. In **Providers & models**, select the host, configure a provider and choose a default model. For a local server, set the `Local` URL and model ID in `~/.cosmos/config.toml` and run `cosmos reload`. See [example configuration](config.example.toml).
+2. In **Settings → Model center**, select the host, configure a provider and choose a default model. For a local server, set the `Local` URL and model ID in `~/.cosmos/config.toml` and run `cosmos reload`. See [example configuration](config.example.toml).
 3. Choose **Open folder**, select a trusted repository and ask: *Where are the tests, and how do I run them? Do not edit files.* To try the terminal without a model, enter `!git status --short` instead.
 4. Add the extracted directory to `PATH`. Run `cosmos ls` to find the session ID, then `cosmos watch SESSION_ID` to follow it after closing the window.
 
@@ -51,15 +51,15 @@ You should see `hello` in the session history. For a remote Linux host, see [SSH
 
 ## Provider setup
 
-Each host authenticates independently. Use **Providers & models** for the selected machine, or run `cosmos init` on the host to print its configuration path without overwriting an existing file.
+Each host authenticates independently. Use **Model center** for the selected machine, or run `cosmos init` on the host to print its configuration path without overwriting an existing file.
 
 1. **ChatGPT (experimental):** choose **Continue with ChatGPT** in the desktop app and approve access in your browser. Only models returned for your account are offered under `ChatGPT/`. This is separate from OpenAI API billing. A [live Windows session](docs/verification.md#native-conversation-timeline) exercised inference and tool calls. Token renewal, revocation and plan limits were not tested against a live account.
 2. For DeepSeek models or web tools, enter a DeepSeek API key and choose **Save key**. This takes precedence over `DEEPSEEK_API_KEY` on the host. Web requests are separately billed, including when a different model invokes them. Search sends the query and Fetch sends the URL to DeepSeek. Web content is untrusted.
-3. Open a folder. Use the composer to select a model, supported reasoning level and images. Model changes take effect on the next turn. Switching providers can send the conversation and previous tool results to the new provider; start a new session if that history must stay private. A fork copies earlier messages. **Settings → Language** overrides system detection (English, 简体中文, 繁體中文, 日本語); `COSMOS_LANG` overrides CLI display. Identifiers, JSON and conversation language are independent of UI language.
+3. Open a folder. Use the composer to select a model, supported reasoning level and images. Model changes take effect on the next turn. Switching providers can send the conversation and previous tool results to the new provider; start a new session if that history must stay private. A fork copies earlier messages. **Settings → General → Language** overrides system detection (English, 简体中文, 繁體中文, 日本語); `COSMOS_LANG` overrides CLI display. Identifiers, JSON and conversation language are independent of UI language.
 
 ### Configuration and CLI
 
-Settings → **Edit local configuration** manages additional models, SSH and extensions. Use `api = "responses"` for an API-key Responses endpoint or `vision = true` for image-capable Chat Completions. The first configured model normally supplies the initial default; the host preference takes precedence. Set `key_env` to an environment variable **name**, never its value. `cosmos reload` rereads TOML; use `cosmos refresh` to rediscover providers. Changing the daemon environment requires an idle `cosmos shutdown` and relaunch. A model is not needed for `!` commands. When upgrading, close old clients and shut down the old host before replacing binaries. Keep your existing profile; the host migrates history in place.
+Open **Settings** with the gear or Ctrl/⌘ + comma. Search across all five pages with Ctrl/⌘ + F while settings are open. Desktop preferences are saved immediately. **Hosts & connections** manages SSH destinations; reopen Cosmos to apply connection changes. **General → Configuration file → Open folder location** opens the local configuration directory in the system file manager. Use an external editor for additional models and extensions. Use `api = "responses"` for an API-key Responses endpoint or `vision = true` for image-capable Chat Completions. The first configured model normally supplies the initial default; the host preference takes precedence. Set `key_env` to an environment variable **name**, never its value. `cosmos reload` rereads TOML; use `cosmos refresh` to rediscover providers. Changing the daemon environment requires an idle `cosmos shutdown` and relaunch. A model is not needed for `!` commands. When upgrading, close old clients and shut down the old host before replacing binaries. Keep your existing profile; the host migrates history in place.
 
 Use the model names returned by your own host. The examples below assume the corresponding providers are configured.
 

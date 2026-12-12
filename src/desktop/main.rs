@@ -2,6 +2,8 @@
 mod link;
 mod login;
 use cosmos_agent::i18n::{self, diagnostic, tr};
+mod settings;
+use settings::{Page, Picker, Setting, Settings, Sheet};
 mod timeline;
 mod view;
 use cosmos_agent::{Config, Entry, Host, Request, Session, Snapshot, clip, home};
@@ -21,12 +23,9 @@ enum Menu {
     Rename,
     Model,
     Effort,
-    Providers,
-    DefaultModel,
     Actions,
-    Settings,
+    Settings(Page),
     Panel(String),
-    EditConfig,
     Dispatch,
 }
 #[derive(Clone)]
@@ -60,7 +59,7 @@ enum Do {
     Copy(String),
     Bottom,
     Config,
-    SaveConfig,
+    Setting(Setting),
     Browse(String),
     Reload,
     CloseError,
@@ -76,6 +75,11 @@ struct Machine {
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Prefs {
+    start_overview: bool,
+    hide_sidebar: bool,
+    include_archived: bool,
+    expand_tools: bool,
+    manual_scroll: bool,
     language: String,
     dark: bool,
     host: String,
@@ -83,10 +87,18 @@ struct Prefs {
     seen: HashMap<String, i64>,
 }
 impl Prefs {
-    fn save(&self) {
-        if let Ok(bytes) = serde_json::to_vec(self) {
-            let _ = std::fs::write(home().join("desktop.json"), bytes);
+    fn follow_mode(&self) -> FollowMode {
+        if self.manual_scroll {
+            FollowMode::Normal
+        } else {
+            FollowMode::Tail
         }
+    }
+    fn save(&self) -> anyhow::Result<()> {
+        let mut tmp = tempfile::NamedTempFile::new_in(home())?;
+        serde_json::to_writer(&mut tmp, self)?;
+        tmp.persist(home().join("desktop.json"))?;
+        Ok(())
     }
 }
 struct Desk {
@@ -96,14 +108,12 @@ struct Desk {
     host: usize,
     id: String,
     prefs: Prefs,
-    bar: bool,
     archive: bool,
     menu: Menu,
     field: Entity<InputState>,
-    settings: Entity<TextareaState>,
+    settings: Settings,
     key: Entity<InputState>,
     images: HashMap<(usize, String), Vec<String>>,
-    original_config: String,
     directory: Option<cosmos_agent::Directory>,
     marked: HashSet<(usize, String)>,
     task: Entity<TextareaState>,
@@ -112,7 +122,8 @@ struct Desk {
     editor: Entity<TextareaState>,
     drafts: HashMap<(usize, String), String>,
     collapsed: HashSet<(usize, String)>,
-    expanded: HashSet<usize>,
+    // Row overrides relative to the tool expansion preference.
+    toggled: HashSet<usize>,
     timeline: timeline::Timeline,
     sweep: view::Sweep,
     list: ListState,
@@ -169,7 +180,7 @@ impl Desk {
         .detach();
         let host = hosts.iter().position(|h| h.name == prefs.host).unwrap_or(0);
         let list = ListState::new(0, ListAlignment::Top, px(720.));
-        list.set_follow_mode(FollowMode::Tail);
+        list.set_follow_mode(prefs.follow_mode());
         let machines = (0..hosts.len()).map(|_| Machine::default()).collect();
         let focus = cx.focus_handle();
         focus.focus(win, cx);
@@ -179,19 +190,18 @@ impl Desk {
             links,
             host,
             id: String::new(),
+            resume: !prefs.start_overview,
             prefs,
-            bar: true,
             archive: false,
             menu: Menu::Closed,
             field,
-            settings: cx.new(|cx| TextareaState::new(win, cx).rows(14)),
+            settings: Settings::new(win, cx),
             key: cx.new(|cx| {
                 InputState::new(win, cx)
                     .masked(true)
                     .placeholder(tr("DeepSeek API Key"))
             }),
             images: HashMap::new(),
-            original_config: String::new(),
             directory: None,
             marked: HashSet::new(),
             task: cx.new(|cx| {
@@ -204,14 +214,13 @@ impl Desk {
             editor,
             drafts: HashMap::new(),
             collapsed: HashSet::new(),
-            expanded: HashSet::new(),
+            toggled: HashSet::new(),
             timeline: Default::default(),
             sweep: Default::default(),
             list,
             error,
             panel: String::new(),
             hits: vec![],
-            resume: true,
         }
     }
     fn reset_key(&mut self, win: &mut Window, cx: &mut Context<Self>) {
@@ -260,14 +269,17 @@ impl Desk {
                 if active {
                     if reset {
                         self.timeline = Default::default();
-                        self.expanded.clear();
+                        self.toggled.clear();
                     }
                     let old = self.list.item_count();
                     let first = self.timeline.update(&d);
                     let len = self.timeline.rows.len().max(1);
                     if reset || old == 0 {
                         self.list.reset(len);
-                        self.list.set_follow_mode(FollowMode::Tail);
+                        self.list.set_follow_mode(self.prefs.follow_mode());
+                        if self.prefs.manual_scroll {
+                            self.list.scroll_to_end();
+                        }
                     } else {
                         let common = len.min(old);
                         if old != len {
@@ -276,7 +288,7 @@ impl Desk {
                         if first < common {
                             self.list.remeasure_items(first..common);
                         }
-                        self.expanded.retain(|i| {
+                        self.toggled.retain(|i| {
                             matches!(
                                 self.timeline.rows.get(*i).map(|row| &row.part),
                                 Some(timeline::Part::Tool { .. } | timeline::Part::Thought(_))
@@ -287,7 +299,11 @@ impl Desk {
                         && let Some(i) = self.timeline.rows.iter().position(|r| r.matches(&d, seq))
                     {
                         if matches!(self.timeline.rows[i].part, timeline::Part::Tool { .. }) {
-                            self.expanded.insert(i);
+                            if self.prefs.expand_tools {
+                                self.toggled.remove(&i);
+                            } else {
+                                self.toggled.insert(i);
+                            }
                             self.list.remeasure_items(i..i + 1);
                         }
                         self.list.scroll_to(ListOffset {
@@ -302,7 +318,8 @@ impl Desk {
                 prev.data = d;
                 if self.resume && n == self.host {
                     self.resume = false;
-                    if self.current().is_none()
+                    if self.menu == Menu::Closed
+                        && self.current().is_none()
                         && self
                             .data()
                             .sessions
@@ -425,6 +442,7 @@ impl Desk {
         cx.notify();
     }
     fn act(&mut self, action: Do, win: &mut Window, cx: &mut Context<Self>) {
+        self.settings.picker = None;
         match action {
             Do::Jump(id, seq) => {
                 self.act(Do::Select(self.host, id), win, cx);
@@ -468,8 +486,11 @@ impl Desk {
             }
             Do::Language(language) => {
                 self.prefs.language = language;
-                self.prefs.save();
+                self.save_prefs();
                 apply_locale(&self.prefs.language, cx);
+                self.settings.query.update(cx, |i, cx| {
+                    i.set_placeholder(tr("Search all settings…"), win, cx)
+                });
                 self.reset_key(win, cx);
                 self.editor.update(cx, |f, cx| {
                     f.set_placeholder(tr("Ask for a change, or type ! to run a command…"), win, cx)
@@ -484,14 +505,14 @@ impl Desk {
                 self.list.remeasure();
             }
             Do::ProviderHost(n) => {
-                if self.host != n {
-                    self.act(Do::Select(n, String::new()), win, cx);
-                }
-                self.act(Do::Open(Menu::Providers), win, cx);
+                self.reset_key(win, cx);
+                self.settings.scope = n;
+                self.settings.top();
+                self.error.clear();
             }
             Do::Usage => cx.open_url("https://chatgpt.com/settings/usage"),
             Do::Login(account) => {
-                let n = self.host;
+                let n = self.settings.scope;
                 if self.machines[n].logging_in {
                     return;
                 }
@@ -524,7 +545,9 @@ impl Desk {
                 .detach();
             }
             Do::Manage(mut action, mut value) => {
-                if self.machines[self.host].pending {
+                let n = self.settings.scope;
+                self.settings.sheet = None;
+                if self.machines[n].pending || !self.machines[n].online {
                     return;
                 }
                 self.error.clear();
@@ -536,11 +559,9 @@ impl Desk {
                     action = "key".into();
                     self.reset_key(win, cx);
                 }
-                if action == "default" {
-                    self.menu = Menu::Providers;
-                }
-                self.machines[self.host].pending = true;
-                self.request(Request::Provider { action, value });
+                self.machines[n].pending = self.links[n]
+                    .try_send(Intent::Call(Request::Provider { action, value }))
+                    .is_ok();
             }
             Do::Attach => {
                 let key = (self.host, self.id.clone());
@@ -612,7 +633,7 @@ impl Desk {
                 self.host = n;
                 self.id = id;
                 self.menu = Menu::Closed;
-                self.expanded.clear();
+                self.toggled.clear();
                 let draft = self
                     .drafts
                     .remove(&(n, self.id.clone()))
@@ -628,7 +649,7 @@ impl Desk {
                 let _ = self.links[n].try_send(Intent::Focus(self.id.clone()));
                 self.prefs.host = self.hosts[n].name.clone();
                 self.prefs.session = self.id.clone();
-                self.prefs.save();
+                self.save_prefs();
                 if self.id.is_empty() {
                     self.focus.focus(win, cx);
                 }
@@ -639,32 +660,23 @@ impl Desk {
             }
             Do::Home => self.act(Do::Select(self.host, String::new()), win, cx),
             Do::Open(menu) => {
-                if self.menu == Menu::Providers {
+                let was_settings = matches!(self.menu, Menu::Settings(_));
+                if was_settings {
                     self.reset_key(win, cx);
                 }
-                if menu == Menu::Providers {
-                    self.error.clear();
+                if matches!(menu, Menu::Settings(_)) {
+                    if !was_settings {
+                        self.settings.scope = self.host;
+                        self.settings.refresh_hosts();
+                    }
+                    self.settings.clear(win, cx);
+                    self.focus.focus(win, cx);
                 }
                 self.menu = menu.clone();
                 self.hits.clear();
                 self.directory = None;
                 if menu == Menu::Dispatch {
                     self.task.update(cx, |f, cx| f.focus(win, cx));
-                }
-                if menu == Menu::EditConfig {
-                    match std::fs::read_to_string(home().join("config.toml")) {
-                        Ok(text) => {
-                            self.original_config = text.clone();
-                            self.settings.update(cx, |f, cx| {
-                                f.set_value(text, win, cx);
-                                f.focus(win, cx);
-                            });
-                        }
-                        Err(e) => {
-                            self.error = e.to_string();
-                            self.menu = Menu::Closed;
-                        }
-                    }
                 }
                 let default = match menu {
                     Menu::New => self.current().map(|s| s.path.clone()).unwrap_or_else(|| {
@@ -772,7 +784,9 @@ impl Desk {
                     text,
                     mode: mode.into(),
                 });
-                self.list.set_follow_mode(FollowMode::Tail);
+                if !self.prefs.manual_scroll {
+                    self.list.set_follow_mode(FollowMode::Tail);
+                }
                 self.editor.update(cx, |i, cx| {
                     i.set_value("", win, cx);
                     i.focus(win, cx);
@@ -809,7 +823,7 @@ impl Desk {
                 self.menu = Menu::Closed;
             }
             Do::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
-            Do::ToggleBar => self.bar = !self.bar,
+            Do::ToggleBar => self.setting(Setting::Sidebar, win, cx),
             Do::ToggleArchive => self.archive = !self.archive,
             Do::ToggleGroup(n, p) => {
                 let k = (n, p);
@@ -819,8 +833,10 @@ impl Desk {
             }
             Do::ToggleTool(i) => {
                 if i < self.list.item_count() {
-                    if !self.expanded.remove(&i) {
-                        self.expanded.insert(i);
+                    if !self.toggled.remove(&i) {
+                        self.toggled.insert(i);
+                    }
+                    if self.expanded(i) {
                         self.list.pause_following_tail();
                     }
                     self.list.remeasure_items(i..i + 1);
@@ -828,43 +844,23 @@ impl Desk {
             }
             Do::ToggleTheme => {
                 self.prefs.dark = !self.prefs.dark;
-                self.prefs.save();
+                self.save_prefs();
                 set_theme(self.prefs.dark, cx);
                 apply_locale(&self.prefs.language, cx);
             }
-            Do::Bottom => self.list.set_follow_mode(FollowMode::Tail),
+            Do::Bottom => {
+                if self.prefs.manual_scroll {
+                    self.list.scroll_to_end()
+                } else {
+                    self.list.set_follow_mode(FollowMode::Tail)
+                }
+            }
             Do::CloseError => self.error.clear(),
             Do::Browse(path) => {
                 self.request(Request::Browse { path });
             }
-            Do::SaveConfig => {
-                let text = self.settings.read(cx).value().to_string();
-                let saved = (|| -> anyhow::Result<()> {
-                    use std::io::Write;
-                    Config::parse(&text)?;
-                    let path = home().join("config.toml");
-                    anyhow::ensure!(
-                        std::fs::read_to_string(&path)? == self.original_config,
-                        "Configuration changed on disk; reopen to avoid overwriting changes"
-                    );
-                    let mut tmp = tempfile::NamedTempFile::new_in(home())?;
-                    tmp.write_all(text.as_bytes())?;
-                    tmp.as_file().sync_all()?;
-                    tmp.persist(path)?;
-                    Ok(())
-                })();
-                match saved {
-                    Ok(()) => {
-                        self.error.clear();
-                        self.menu = Menu::Closed;
-                        let _ = self.links[0].try_send(Intent::Call(Request::Reload));
-                    }
-                    Err(e) => self.error = diagnostic(&format!("{e:#}")),
-                }
-            }
-            Do::Config => {
-                cx.reveal_path(&home().join("config.toml"));
-            }
+            Do::Setting(action) => self.setting(action, win, cx),
+            Do::Config => cx.open_with_system(&home()),
             Do::Reload => {
                 self.error.clear();
                 self.request(Request::Reload);
