@@ -1,5 +1,11 @@
 # What has been exercised
 
+## Windows maintenance · v0.4.4
+
+- `cargo test --locked --no-default-features --test maintenance` on Windows uses isolated executable images and profiles. It checks no profile bootstrap, a mismatched pipe owner plus an unrelated file lock, idle shutdown, busy refusal, graceful cancellation recorded as `stopped`, and the ten-second fallback against a deliberately stalled test pipe server.
+- Local upgrade fixture: v0.4.2 Windows binaries, separate `COSMOS_HOME`, an installation path with spaces and Chinese characters, and a test AppId, shortcuts and PATH ownership key. Silent upgrade and uninstall refused a running shell task without replacing or deleting the CLI. Retrying each with an idle Host succeeded; uninstall preserved the session journal. Silent setup left the old Desktop open. Interactive setup closed it after consent and installed v0.4.4. The upgrade and uninstall dialogs both exercised Retry, going back from the force warning, and confirmed forced cancellation of a disposable task. Both journals ended in `stopped`.
+- For interactive acceptance, keep a question open, cancel or retry without closing the window, then test forced cancellation on disposable work only. Verify the separate force confirmation, normal Desktop close, untouched portable and SSH instances, and that unknown locks block file changes. Never run installer fixtures over a production installation.
+
 ## Ask User and conversation navigation · v0.4.2
 
 - Windows Desktop + `OpenAI/gpt-6.3-astra`, real subscription: one call with a described single choice, two checked choices plus custom text, and a free-text note. Collapsed and reopened from the composer, switched to a project draft and back, submitted and expanded read-only history. The tree was user → assistant → call → tool → assistant. A second question returned only `JA` after changing a preset to custom. A third was stopped; a late answer was rejected.

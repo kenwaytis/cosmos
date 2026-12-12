@@ -186,14 +186,27 @@ pub struct Client {
     _ssh: Option<Child>,
 }
 impl Client {
+    fn from_local(stream: Stream) -> Self {
+        let (r, w) = tokio::io::split(stream);
+        Self {
+            input: BufReader::new(Box::new(r)),
+            output: Box::new(w),
+            _ssh: None,
+        }
+    }
+    /// Installer probes must never initialize a profile, spawn a daemon or use SSH.
+    #[cfg(windows)]
+    pub async fn existing_local() -> Result<(Self, u32)> {
+        let stream = Stream::connect(endpoint()?).await?;
+        let pid = stream
+            .peer_creds()?
+            .pid()
+            .context("missing local Host PID")?;
+        Ok((Self::from_local(stream), pid))
+    }
     pub async fn connect(h: &Host) -> Result<Self> {
         if h.ssh.is_empty() {
-            let (r, w) = tokio::io::split(local().await?);
-            return Ok(Self {
-                input: BufReader::new(Box::new(r)),
-                output: Box::new(w),
-                _ssh: None,
-            });
+            return Ok(Self::from_local(local().await?));
         }
         let binary = if h.binary.is_empty() {
             "cosmos"

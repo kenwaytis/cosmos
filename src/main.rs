@@ -3,6 +3,9 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use cosmos_agent::i18n::{self, diagnostic, tr};
 use cosmos_agent::{transport::*, *};
 
+#[cfg(windows)]
+mod maintenance;
+
 #[derive(Parser)]
 #[command(
     name = "cosmos",
@@ -19,6 +22,12 @@ struct Args {
 }
 #[derive(Clone, Subcommand)]
 enum Cmd {
+    #[cfg(windows)]
+    #[command(name = "__maintenance", hide = true)]
+    Maintenance {
+        action: maintenance::Action,
+        directory: std::path::PathBuf,
+    },
     /// Run the host in the foreground. Normally started on demand.
     Serve,
     /// Relay NDJSON on standard I/O (used by SSH).
@@ -305,6 +314,11 @@ async fn main() -> Result<()> {
 async fn execute(args: Args) -> Result<()> {
     let cmd = args.command.unwrap_or(Cmd::Desktop);
     match cmd {
+        #[cfg(windows)]
+        Cmd::Maintenance { action, directory } => {
+            let status = maintenance::prepare(action, &directory).await?;
+            std::process::exit(status as i32);
+        }
         Cmd::Serve => return daemon().await,
         Cmd::Connect => return bridge().await,
         Cmd::Desktop => {

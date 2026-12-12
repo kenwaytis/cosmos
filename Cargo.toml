@@ -1,6 +1,6 @@
 [package]
 name = "cosmos-agent"
-version = "0.4.2"
+version = "0.4.4"
 edition = "2024"
 license = "Apache-2.0"
 description = "A native, reconnectable workbench for coding agents"
@@ -20,7 +20,10 @@ default = ["desktop"]
 desktop = ["dep:gpui", "dep:gpui_platform", "dep:gpui-component", "dep:gpui-kit-assets", "dep:async-channel", "dep:toml_edit"]
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features=["Win32_Security_Cryptography", "Win32_Foundation"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Security_Cryptography", "Win32_Foundation",
+    "Win32_System_Threading", "Win32_UI_WindowsAndMessaging",
+] }
 
 [dependencies]
 ring = "0.17"

@@ -4,19 +4,25 @@
 
 **Run coding agents from a native desktop app or the command line, locally or over SSH.** Start a task in the desktop app, close the window, and follow the same session from a terminal. The host runs alongside your checkout and keeps the conversation, tool results and queued work in one append-only JSONL file per session. No cloud coordinator is required.
 
-[Download v0.4.2](https://github.com/kenwaytis/cosmos/releases/tag/v0.4.2) · [中文使用指南](docs/guide.zh.md) · [Architecture](docs/architecture.md) · [Extensions](docs/extensions.md) · [Verification & limits](docs/verification.md)
+[Download v0.4.4](https://github.com/kenwaytis/cosmos/releases/tag/v0.4.4) · [中文使用指南](docs/guide.zh.md) · [Architecture](docs/architecture.md) · [Extensions](docs/extensions.md) · [Verification & limits](docs/verification.md)
 
 | Platform | Download | Contents |
 | --- | --- | --- |
-| Windows x64 | [Setup](https://github.com/kenwaytis/cosmos/releases/download/v0.4.2/cosmos-windows-x64-setup.exe) · [ZIP](https://github.com/kenwaytis/cosmos/releases/download/v0.4.2/cosmos-windows-x64.zip) | Desktop, CLI and host |
-| Linux x86-64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.4.2/cosmos-linux-x86_64-musl.tar.gz) | CLI and headless host (musl) |
-| Linux ARM64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.4.2/cosmos-linux-aarch64-musl.tar.gz) | CLI and headless host (musl) |
+| Windows x64 | [Setup](https://github.com/kenwaytis/cosmos/releases/download/v0.4.4/cosmos-windows-x64-setup.exe) · [ZIP](https://github.com/kenwaytis/cosmos/releases/download/v0.4.4/cosmos-windows-x64.zip) | Desktop, CLI and host |
+| Linux x86-64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.4.4/cosmos-linux-x86_64-musl.tar.gz) | CLI and headless host (musl) |
+| Linux ARM64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.4.4/cosmos-linux-aarch64-musl.tar.gz) | CLI and headless host (musl) |
 
-Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/download/v0.4.2/SHA256SUMS) using PowerShell `Get-FileHash` or Linux `sha256sum`. The packages are unsigned. Windows x64 was tested locally. Both Linux builds were cross-compiled on Windows and have not been run on Linux.
+Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/download/v0.4.4/SHA256SUMS) using PowerShell `Get-FileHash` or Linux `sha256sum`. The packages are unsigned. Windows x64 was tested locally. Both Linux builds were cross-compiled on Windows and have not been run on Linux.
 
 ![Native Conversation Tree showing a different branch without moving Head](docs/conversation-tree.png)
 
 *Windows, sample session. The orange line ends at Head #15. Node #20 is only being previewed.* [Chat timeline](docs/timeline.png) · [Image input](docs/image-session.png) · [Earlier English UI](docs/session.png) · [Diff view](docs/night.png)
+
+## v0.4.4 · Windows upgrades and uninstall
+
+Run Setup over an existing v0.4.x installation. It checks the local Host before closing Desktop, so you can still answer pending questions. Save unsent text before accepting **Close and continue**. An idle Host exits automatically. Closing Desktop outside Setup still leaves the Host running.
+
+If tasks are running, retry when ready or cancel. **Force upgrade** / **Force uninstall** requires confirmation. It closes Desktop, requests cancellation and gives the verified local Host 10 seconds to exit before terminating it. File writes can be incomplete and child processes may survive. Silent maintenance never consents to closing Desktop or interrupting tasks; it fails instead. If another CLI or profile holds a file, close it and retry. Only the current profile's Host in the target folder is managed. Update SSH Hosts and portable copies separately.
 
 ## v0.4.2 · Ask User and conversation navigation
 
@@ -28,7 +34,7 @@ Update Desktop, CLI and Hosts together. The protocol and logs are still v3/v2; o
 
 ## v0.4.1 · OpenAI subscription prompt caching
 
-The ChatGPT subscription Host now uses the same stable session identifier for HTTP affinity and prompt caching. Compatible with v0.4.0. Stop the idle Host before updating. [Release notes](RELEASE.md)
+The ChatGPT subscription Host now uses the same stable session identifier for HTTP affinity and prompt caching. Compatible with v0.4.0. [Release notes](RELEASE.md)
 
 > **Breaking upgrade from versions before v0.4.0:** quit old clients, wait for jobs, stop each idle Host with its old `cosmos shutdown` and back up the entire profile on every machine. Upgrade Desktop, CLI and SSH Hosts together. Protocol v3 and session format v2 are incompatible. Old JSONL and SQLite data are left in place, not opened, converted or deleted. Use separate profiles to consult older versions.
 
@@ -38,7 +44,7 @@ The ChatGPT subscription Host now uses the same stable session identifier for HT
 
 Project **+** opens one local draft per Host and project. Switch away to hide its row; click **+** to restore its text and images, even after restarting Desktop. Only the first valid send publishes a session. Copy and Conversation Tree actions sit beneath the message. [Light](docs/messages-light.png) · [Dark](docs/messages-dark.png) · [Release notes](RELEASE.md)
 
-The per-user Windows installer creates a Start menu shortcut. Choose a folder, desktop icon and user PATH as needed. Reopen terminals to pick up PATH changes. Close Desktop and stop the Host before installing over an existing version. Uninstall removes the software, not your project or profile. The ZIP remains portable.
+The per-user Windows installer creates a Start menu shortcut. Choose a folder, desktop icon and user PATH as needed. Reopen terminals to pick up PATH changes. Uninstall removes the software, not your project or profile. The ZIP remains portable.
 
 ## First session
 
@@ -93,7 +99,7 @@ Each host authenticates independently. Use **Model center** for the selected mac
 
 ### Configuration and CLI
 
-Open **Settings** with the gear or Ctrl/⌘ + comma. Search across all five pages with Ctrl/⌘ + F while settings are open. Desktop preferences are saved immediately. **Hosts & connections** manages SSH destinations; reopen Cosmos to apply connection changes. **General → Configuration file → Open folder location** opens the local configuration directory in the system file manager. Use an external editor for additional models and extensions. Use `api = "responses"` for an API-key Responses endpoint or `vision = true` for image-capable Chat Completions. The first configured model normally supplies the initial default; the host preference takes precedence. Set `key_env` to an environment variable **name**, never its value. `cosmos reload` rereads TOML; use `cosmos refresh` to rediscover providers. Changing the daemon environment requires an idle `cosmos shutdown` and relaunch. A model is not needed for `!` commands. When upgrading, close old clients and shut down the old host before replacing binaries. See [protocol v3](docs/architecture.md#wire-contract-v3).
+Open **Settings** with the gear or Ctrl/⌘ + comma. Search across all five pages with Ctrl/⌘ + F while settings are open. Desktop preferences are saved immediately. **Hosts & connections** manages SSH destinations; reopen Cosmos to apply connection changes. **General → Configuration file → Open folder location** opens the local configuration directory in the system file manager. Use an external editor for additional models and extensions. Use `api = "responses"` for an API-key Responses endpoint or `vision = true` for image-capable Chat Completions. The first configured model normally supplies the initial default; the host preference takes precedence. Set `key_env` to an environment variable **name**, never its value. `cosmos reload` rereads TOML; use `cosmos refresh` to rediscover providers. Changing the daemon environment requires an idle `cosmos shutdown` and relaunch. A model is not needed for `!` commands. For manual upgrades (including ZIP and SSH), close old clients and shut down the idle Host before replacing binaries. See [protocol v3](docs/architecture.md#wire-contract-v3).
 
 Use **Model center → Models** to filter by channel or visibility, star a model, set its defaults, or override the automatic context window. A hidden model can still run in an existing conversation; a disabled one cannot. Click the bottom-right model name to adjust the current conversation, or press Ctrl/⌘ + M to search directly. Per-model choices survive switching; **Session actions → Reset model parameters** restores inheritance. Fast requests priority service only when the subscription advertises it. A custom context window changes compression and the usage percentage, not the provider’s actual capacity.
 
