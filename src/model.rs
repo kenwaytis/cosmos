@@ -275,6 +275,15 @@ fn retryable(e: &anyhow::Error) -> bool {
         .iter()
         .any(|x| e.to_string().contains(x))
 }
+fn payload(mut req: reqwest::RequestBuilder, m: &Model, body: &Value) -> reqwest::RequestBuilder {
+    // ChatGPT subscription routing needs session affinity in addition to the body key.
+    if m.api == "chatgpt"
+        && let Some(id) = body["prompt_cache_key"].as_str()
+    {
+        req = req.header("session_id", id);
+    }
+    req.json(body)
+}
 pub(crate) async fn complete(
     p: &Providers,
     m: &Model,
@@ -316,7 +325,7 @@ pub(crate) async fn complete(
             req = req.header(k, v);
         }
         let result = async {
-            let r = req.json(&b).send().await?;
+            let r = payload(req, m, &b).send().await?;
             let request_id = r
                 .headers()
                 .get("x-request-id")
@@ -526,6 +535,38 @@ mod tests {
         let h = history(&[e], &Config::parse(TEMPLATE)?.models[0]);
         assert_eq!(h[1]["tool_call_id"], "1");
         assert_eq!(anthropic(h)[1]["content"][0]["type"], "tool_result");
+        Ok(())
+    }
+
+    #[test]
+    fn subscription_affinity_follows_the_journal_not_the_request() -> Result<()> {
+        let http = reqwest::Client::new();
+        let mut m = Config::parse(TEMPLATE)?.models.remove(0);
+        m.api = "chatgpt".into();
+        let build = |m: &Model, id: &str, messages| {
+            payload(http.post(&m.url), m, &body(m, id, messages, vec![])).build()
+        };
+        let mut messages = vec![];
+        for next in [
+            json!({"role":"user","content":"first"}),
+            json!({"role":"tool","tool_call_id":"call_1","content":"result"}),
+            json!({"role":"user","content":"follow-up"}),
+        ] {
+            messages.push(next);
+            let req = build(&m, "abc", messages.clone())?;
+            let wire: Value = serde_json::from_slice(req.body().unwrap().as_bytes().unwrap())?;
+            assert_eq!(wire["prompt_cache_key"], "cosmos-abc");
+            assert_eq!(req.headers()["session_id"], "cosmos-abc");
+        }
+        assert_eq!(
+            build(&m, "def", vec![])?.headers()["session_id"],
+            "cosmos-def"
+        );
+        for api in ["responses", "deepseek", "anthropic", "openai", ""] {
+            m.api = api.into();
+            let req = build(&m, "abc", vec![])?;
+            assert!(!req.headers().contains_key("session_id"));
+        }
         Ok(())
     }
 

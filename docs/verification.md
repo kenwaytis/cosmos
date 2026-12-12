@@ -1,5 +1,25 @@
 # What has been exercised
 
+## OpenAI subscription cache · v0.4.1
+
+Windows, one ChatGPT subscription, `gpt-6.3-astra`, native `/v1/responses`. Measurements use `response.completed.usage.input_tokens_details.cached_tokens`, not local estimates or cache writes.
+
+- Fixed 7,959-token input, medium effort, default tier, six Cosmos tools. Each group used its own stable key and distinct early text. In both forward and reverse order, the second request read 0 tokens with just the body key or with `x-client-request-id` added. It read 7,808 with `session_id` added, with or without `x-client-request-id`.
+- At 2,009 tokens the key-only sequence read 0 / 0 / 1,792; adding `session_id` gave 0 / 1,792 / 1,792. One session-affine tool-loop probe also missed on a follow-up. Affinity improves reuse, not a guarantee of a hit.
+- Real Host comparison, high effort and Fast enabled. A fixed-length AGENTS.md fixture varied near the beginning between sessions. Six sequential native `read` calls followed by a short answer gave identical input counts in both runs. Follow-ups used the patched Host only.
+
+| Request | Input | v0.4.0 cached | Patched cached | Patched hit rate |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 7467 | 0 | 0 | 0% |
+| 2 | 7500 | 0 | 7296 | 97.28% |
+| 3 | 7533 | 0 | 7424 | 98.55% |
+| 4 | 7566 | 0 | 7424 | 98.12% |
+| 5 | 7599 | 0 | 7424 | 97.70% |
+| 6 | 7632 | 0 | 7424 | 97.27% |
+| 7 | 7665 | 0 | 7552 | 98.53% |
+| Follow-up | 7686 | — | 7552 | 98.26% |
+| After Host restart | 7711 | — | 7552 | 97.94% |
+
 ## Context and desktop · v0.4.0
 
 - Windows: `cargo test --locked` (29 library, 14 desktop, 10 process tests), `cargo test --locked --no-default-features` (29 + 10), fmt and strict all-target Clippy. Local HTTP fixtures capture the literal first message, branch-local changes, tool history, restart, handoff and first-send idempotency. Adapter tests include Responses, Chat Completions, DeepSeek and Anthropic.
