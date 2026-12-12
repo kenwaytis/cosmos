@@ -63,7 +63,7 @@ impl Answer {
         if !u.is_object() {
             return;
         }
-        let input = u["input_tokens"]
+        let mut input = u["input_tokens"]
             .as_u64()
             .or_else(|| u["prompt_tokens"].as_u64())
             .unwrap_or_default();
@@ -76,7 +76,17 @@ impl Answer {
             .or_else(|| u["prompt_cache_hit_tokens"].as_u64())
             .or_else(|| u["prompt_tokens_details"]["cached_tokens"].as_u64())
             .or_else(|| u["cache_read_input_tokens"].as_u64());
-        self.tokens = u["total_tokens"].as_u64().unwrap_or(input + output);
+        // Messages reports uncached input separately from cache reads and writes.
+        input = input
+            .saturating_add(u["cache_read_input_tokens"].as_u64().unwrap_or_default())
+            .saturating_add(
+                u["cache_creation_input_tokens"]
+                    .as_u64()
+                    .unwrap_or_default(),
+            );
+        self.tokens = u["total_tokens"]
+            .as_u64()
+            .unwrap_or(input.saturating_add(output));
         self.usage = json!({"input":input,"output":output,"total":self.tokens,"cached":cached,"raw":u,"limits":self.limits});
     }
     pub(super) fn accept(&mut self, v: Value) -> Result<()> {
@@ -246,6 +256,32 @@ impl Answer {
 mod tests {
     use super::*;
 
+    #[test]
+    fn cache_counts_describe_only_the_last_request() {
+        let mut a = Answer::default();
+        for (raw, input, hit) in [
+            (
+                json!({"prompt_tokens":100,"prompt_cache_hit_tokens":80}),
+                100,
+                Some(80),
+            ),
+            (
+                json!({"input_tokens":20,"input_tokens_details":{"cached_tokens":0}}),
+                20,
+                Some(0),
+            ),
+            (
+                json!({"input_tokens":10,"cache_creation_input_tokens":20,"cache_read_input_tokens":70}),
+                100,
+                Some(70),
+            ),
+            (json!({"prompt_tokens":50}), 50, None),
+        ] {
+            a.usage(&raw);
+            assert_eq!(a.usage["input"], input);
+            assert_eq!(a.usage["cached"].as_u64(), hit);
+        }
+    }
     #[test]
     fn interleaved_calls_keep_first_seen_positions_and_utf8_ranges() -> Result<()> {
         let mut a = Answer::default();

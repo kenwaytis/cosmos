@@ -1,4 +1,5 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod drafts;
 mod link;
 mod login;
 use cosmos_agent::i18n::{self, diagnostic, tr};
@@ -106,6 +107,16 @@ impl Prefs {
         Ok(())
     }
 }
+fn cache_rate(usage: &serde_json::Value) -> String {
+    usage["input"]
+        .as_u64()
+        .zip(usage["cached"].as_u64())
+        .filter(|&(n, hit)| n > 0 && hit <= n)
+        .map_or_else(
+            || "—".into(),
+            |(n, hit)| format!("{:.1}%", hit as f64 * 100. / n as f64),
+        )
+}
 struct Desk {
     hosts: Vec<Host>,
     machines: Vec<Machine>,
@@ -128,6 +139,8 @@ struct Desk {
     jump: Option<i64>,
     focus: FocusHandle,
     editor: Entity<TextareaState>,
+    blanks: drafts::Drafts,
+    save_draft: Option<Task<()>>,
     drafts: HashMap<(usize, String), String>,
     collapsed: HashSet<(usize, String)>,
     // Row overrides relative to the tool expansion preference.
@@ -148,6 +161,19 @@ impl Desk {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let (blanks, error) = match drafts::Drafts::load(&home()) {
+            Ok(d) => (d, error),
+            Err(e) => (
+                drafts::Drafts::unreadable(),
+                format!("{}: {e}", tr("Could not save preferences")),
+            ),
+        };
+        cx.on_release(|desk, _| {
+            if desk.save_draft.is_some() {
+                desk.persist_blanks();
+            }
+        })
+        .detach();
         let (links, rx) = link::connect(hosts.clone());
         let editor = cx.new(|cx| {
             TextareaState::new(win, cx)
@@ -163,6 +189,23 @@ impl Desk {
             } = event
             {
                 desk.act(Do::Send(*secondary), win, cx)
+            } else if matches!(event, InputEvent::Change)
+                && let Some(d) = desk.blanks.get_mut(&desk.id)
+            {
+                let value = desk.editor.read(cx).value();
+                if value.as_ref() != d.text {
+                    d.text = value.to_string();
+                    // Coalesce typing bursts, especially with large image attachments.
+                    desk.save_draft = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(180))
+                            .await;
+                        let _ = this.update(cx, |desk, cx| {
+                            desk.persist_blanks();
+                            cx.notify();
+                        });
+                    }));
+                }
             }
         })
         .detach();
@@ -246,6 +289,8 @@ impl Desk {
             jump: None,
             focus,
             editor,
+            blanks,
+            save_draft: None,
             drafts: HashMap::new(),
             collapsed: HashSet::new(),
             toggled: HashSet::new(),
@@ -268,7 +313,9 @@ impl Desk {
         &self.machines[self.host].data
     }
     fn current(&self) -> Option<&Session> {
-        self.data().sessions.iter().find(|s| s.id == self.id)
+        self.blank()
+            .map(|d| &d.session)
+            .or_else(|| self.data().sessions.iter().find(|s| s.id == self.id))
     }
     fn request(&self, req: Request) {
         let _ = self.links[self.host].try_send(Intent::Call(req));
@@ -339,6 +386,7 @@ impl Desk {
                         .find(|s| s.id == d.id)
                         .is_some_and(|s| Some(s.last) != self.tree.cursor);
                 prev.data = d;
+                self.reconcile(n, win, cx);
                 if refresh_tree {
                     self.request(Request::Tree {
                         id: self.id.clone(),
@@ -348,11 +396,12 @@ impl Desk {
                     self.resume = false;
                     if self.menu == Menu::Closed
                         && self.current().is_none()
-                        && self
-                            .data()
-                            .sessions
-                            .iter()
-                            .any(|s| s.id == self.prefs.session && !s.archived)
+                        && (self.resume_blank(n)
+                            || self
+                                .data()
+                                .sessions
+                                .iter()
+                                .any(|s| s.id == self.prefs.session && !s.archived))
                     {
                         self.act(Do::Select(n, self.prefs.session.clone()), win, cx);
                     }
@@ -434,7 +483,7 @@ impl Desk {
                             }
                         }
                     }
-                    Request::New { .. } => self.act(Do::Select(n, reply.id), win, cx),
+
                     Request::Change { id, field, value }
                         if n == self.host
                             && self.id == id
@@ -461,6 +510,11 @@ impl Desk {
                 self.machines[n].error = e;
             }
             Update::Error(e, req) => {
+                if let Some(Request::Start { id, .. }) = &req
+                    && let Some(d) = self.blanks.get_mut(id)
+                {
+                    d.sending = false;
+                }
                 if n == self.host
                     && matches!(
                         req,
@@ -557,11 +611,16 @@ impl Desk {
                         .filter(|s| self.machines[n].data.models.contains(&s.model))
                         .map(|s| s.model.clone())
                         .unwrap_or_default();
-                    let _ = self.links[n].try_send(Intent::Dispatch {
+                    let _ = self.links[n].try_send(Intent::Call(Request::Start {
+                        id: uuid::Uuid::new_v4().simple().to_string(),
+                        effort: None,
+                        fast: None,
+                        mode: "follow".into(),
+                        images: vec![],
                         path,
                         model,
                         text: text.clone(),
-                    });
+                    }));
                 }
                 self.error.clear();
                 self.task.update(cx, |i, cx| i.set_value("", win, cx));
@@ -665,6 +724,9 @@ impl Desk {
                     .is_ok();
             }
             Do::Attach => {
+                if self.sending() {
+                    return;
+                }
                 let key = (self.host, self.id.clone());
                 let paths = cx.prompt_for_paths(PathPromptOptions {
                     files: true,
@@ -699,14 +761,22 @@ impl Desk {
                         let _ = this.update(cx, |desk, cx| {
                             match urls {
                                 Ok(urls) => {
-                                    let saved = desk.images.entry(key).or_default();
+                                    let blank = desk.blanks.get_mut(&key.1);
+                                    let project = blank.is_some();
+                                    let saved = match blank {
+                                        Some(d) => &mut d.images,
+                                        None => desk.images.entry(key).or_default(),
+                                    };
                                     if saved.len() + urls.len() > 8
                                         || saved.iter().chain(&urls).map(String::len).sum::<usize>()
                                             > 24 * 1024 * 1024
                                     {
                                         desk.error = tr("Invalid or oversized image").into()
                                     } else {
-                                        saved.extend(urls)
+                                        saved.extend(urls);
+                                        if project {
+                                            desk.persist_blanks();
+                                        }
                                     }
                                 }
                                 Err(e) => desk.error = diagnostic(&e.to_string()),
@@ -718,7 +788,14 @@ impl Desk {
                 .detach();
             }
             Do::ClearImages => {
-                self.images.remove(&(self.host, self.id.clone()));
+                if let Some(d) = self.blanks.get_mut(&self.id) {
+                    if !d.sending {
+                        d.images.clear();
+                        self.persist_blanks();
+                    }
+                } else {
+                    self.images.remove(&(self.host, self.id.clone()));
+                }
             }
             Do::Select(n, id) => {
                 self.reset_key(win, cx);
@@ -726,7 +803,12 @@ impl Desk {
                 self.tree = Default::default();
                 self.resume = false;
                 let text = self.editor.read(cx).value().to_string();
-                if !self.id.is_empty() {
+                if let Some(d) = self.blanks.get_mut(&self.id) {
+                    if d.text != text {
+                        d.text = text;
+                        self.persist_blanks();
+                    }
+                } else if !self.id.is_empty() {
                     self.drafts.insert((self.host, self.id.clone()), text);
                 }
                 if n != self.host {
@@ -736,10 +818,13 @@ impl Desk {
                 self.id = id;
                 self.menu = Menu::Closed;
                 self.toggled.clear();
-                let draft = self
-                    .drafts
-                    .remove(&(n, self.id.clone()))
-                    .unwrap_or_default();
+                let draft = if let Some(d) = self.blank() {
+                    d.text.clone()
+                } else {
+                    self.drafts
+                        .remove(&(n, self.id.clone()))
+                        .unwrap_or_default()
+                };
                 self.editor.update(cx, |i, cx| {
                     i.set_value(draft, win, cx);
                     i.focus(win, cx);
@@ -747,8 +832,16 @@ impl Desk {
                 self.machines[n].data.entries.clear();
                 self.machines[n].data.id.clear();
                 self.timeline = Default::default();
-                self.list.reset(0);
-                let _ = self.links[n].try_send(Intent::Focus(self.id.clone()));
+                let blank = self.blank().is_some();
+                if blank {
+                    self.archive = false;
+                }
+                self.list.reset(usize::from(blank));
+                let _ = self.links[n].try_send(Intent::Focus(if blank {
+                    String::new()
+                } else {
+                    self.id.clone()
+                }));
                 self.prefs.host = self.hosts[n].name.clone();
                 self.prefs.session = self.id.clone();
                 self.save_prefs();
@@ -854,15 +947,7 @@ impl Desk {
                     _ => {}
                 }
             }
-            Do::Create(n, path) => {
-                let model = String::new();
-                let _ = self.links[n].try_send(Intent::Call(Request::New {
-                    path,
-                    model,
-                    title: String::new(),
-                }));
-                self.menu = Menu::Closed;
-            }
+            Do::Create(n, path) => self.open_blank(n, path, win, cx),
             Do::Pick => {
                 let paths = cx.prompt_for_paths(PathPromptOptions {
                     files: false,
@@ -899,6 +984,11 @@ impl Desk {
                 if text.is_empty() {
                     return;
                 }
+                if self.blank().is_some() {
+                    self.start_blank(mode, text, cx);
+                    cx.notify();
+                    return;
+                }
                 let images = if mode == "shell" {
                     vec![]
                 } else {
@@ -923,7 +1013,9 @@ impl Desk {
             }
             Do::Cursor => {}
             Do::Parameter(field, value) => {
-                if field != "model" || self.current().is_none_or(|s| s.model != value) {
+                if self.blank().is_some() {
+                    self.set_blank(field, value);
+                } else if field != "model" || self.current().is_none_or(|s| s.model != value) {
                     self.request(Request::Change {
                         id: self.id.clone(),
                         field: field.into(),
@@ -935,11 +1027,15 @@ impl Desk {
                 }
             }
             Do::Change(field, value) => {
-                self.request(Request::Change {
-                    id: self.id.clone(),
-                    field,
-                    value,
-                });
+                if self.blank().is_some() {
+                    self.set_blank(&field, value);
+                } else {
+                    self.request(Request::Change {
+                        id: self.id.clone(),
+                        field,
+                        value,
+                    });
+                }
                 self.menu = Menu::Closed;
             }
             Do::Extension(name) => {
@@ -955,6 +1051,7 @@ impl Desk {
                 };
                 self.panel = tr("Running…").into();
                 self.request(Request::Extension {
+                    project: self.blank().map(|d| d.session.path.clone()),
                     id: self.id.clone(),
                     name,
                     input: self.editor.read(cx).value().to_string(),

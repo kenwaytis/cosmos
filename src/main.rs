@@ -330,25 +330,21 @@ async fn execute(args: Args) -> Result<()> {
         } => {
             let images = attach(image)?;
             let id = client
-                .call(Request::New {
+                .call(Request::Start {
+                    id: uuid::Uuid::new_v4().simple().to_string(),
                     path: path(p, remote)?,
                     model,
-                    title: String::new(),
+                    effort: None,
+                    fast: None,
+                    images,
+                    text: prompt,
+                    mode: "follow".into(),
                 })
                 .await?
                 .id;
             if !args.json {
                 eprintln!("{} / {id}", h.name);
             }
-            client
-                .call(Request::Submit {
-                    branch: None,
-                    images,
-                    id: id.clone(),
-                    text: prompt,
-                    mode: "follow".into(),
-                })
-                .await?;
             if !detach {
                 return watch(&mut client, id, args.json).await;
             }
@@ -436,7 +432,12 @@ async fn execute(args: Args) -> Result<()> {
         },
         Cmd::Reload => Request::Reload,
         Cmd::Shutdown => Request::Shutdown,
-        Cmd::Action { id, name, input } => Request::Extension { id, name, input },
+        Cmd::Action { id, name, input } => Request::Extension {
+            project: None,
+            id,
+            name,
+            input,
+        },
         Cmd::Show { ref id } | Cmd::Queue { ref id } => Request::sync(id),
         Cmd::Models | Cmd::Ls { .. } => Request::sync(""),
         _ => unreachable!(),

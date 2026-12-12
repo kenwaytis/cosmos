@@ -1,5 +1,6 @@
 //! One Host writer (daemon.lock + Engine's admission mutex). Each newline commits
 //! one transition, including all its nodes. No payload cache or second source of truth.
+use crate::context::Initialization;
 use crate::*;
 use serde_json::json;
 use std::{
@@ -8,14 +9,15 @@ use std::{
     io::{BufRead, BufReader, Seek, SeekFrom, Write},
     path::Path,
 };
-mod migrate;
 
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 type Parameters = BTreeMap<String, (Option<String>, Option<bool>)>;
 #[derive(Serialize, Deserialize)]
 struct Header {
     version: u32,
     session: Session,
+    initialization: Initialization,
+    start_hash: Option<String>,
     overrides: Parameters,
 }
 #[derive(Serialize, Deserialize)]
@@ -32,10 +34,9 @@ enum Event {
         take: Option<i64>,
         interrupted: bool,
     },
-    Imported {
-        updated: i64,
-        tokens: u64,
-        usage: Value,
+    Context {
+        node: i64,
+        updates: Vec<Value>,
     },
     Head(i64),
     Label {
@@ -56,8 +57,6 @@ enum Event {
         archived: bool,
         pinned: bool,
         overrides: Parameters,
-        effort: String,
-        fast: bool,
     },
 }
 struct Index {
@@ -69,10 +68,13 @@ struct Index {
     failed: bool,
     offset: u64,
     cursor: i64,
+    context: Option<u64>,
 }
 struct Journal {
     path: PathBuf,
     session: Session,
+    initialization: Initialization,
+    start_hash: Option<String>,
     overrides: Parameters,
     queue: Vec<(Pending, Vec<String>)>,
     queue_high: i64,
@@ -94,7 +96,13 @@ fn publish_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 impl Journal {
-    fn create(dir: &Path, session: Session, overrides: Parameters) -> Result<Self> {
+    fn create(
+        dir: &Path,
+        session: Session,
+        initialization: Initialization,
+        overrides: Parameters,
+        first: Option<(String, Event)>,
+    ) -> Result<Self> {
         ensure!(
             !session.id.is_empty()
                 && session
@@ -108,8 +116,19 @@ impl Journal {
         file.write_all(&encode(&Header {
             version: FORMAT,
             session,
+            initialization,
+            start_hash: first.as_ref().map(|(hash, _)| hash.clone()),
             overrides,
         })?)?;
+        // Publish the initial queue item and header together, never an empty
+        // session followed by a second fallible write.
+        if let Some((_, event)) = first {
+            file.write_all(&encode(&Record {
+                seq: 1,
+                at: now(),
+                event,
+            })?)?;
+        }
         file.as_file().sync_all()?;
         file.persist_noclobber(&path)?;
         publish_dir(dir)?;
@@ -122,11 +141,15 @@ impl Journal {
         let Header {
             version,
             session,
+            initialization,
+            start_hash,
             overrides,
         } = serde_json::from_slice(&line)?;
         ensure!(
             line.ends_with(b"\n")
                 && version == FORMAT
+                && initialization.message["role"] == "user"
+                && initialization.message["content"].is_string()
                 && path.file_stem() == Some(session.id.as_ref())
                 && session.head == 0
                 && session.queued == 0
@@ -137,6 +160,8 @@ impl Journal {
         let mut log = Self {
             path,
             session,
+            initialization,
+            start_hash,
             overrides,
             seq: 0,
             end: line.len() as u64,
@@ -244,14 +269,7 @@ impl Journal {
                         s.tokens = s
                             .tokens
                             .saturating_add(e.data["tokens"].as_u64().unwrap_or(0));
-                        if e.data["model"] == s.model
-                            || (e.data["provider"] == "chatgpt"
-                                && s.model
-                                    == format!(
-                                        "ChatGPT/{}",
-                                        e.data["model_id"].as_str().unwrap_or_default()
-                                    ))
-                        {
+                        if e.data["model"] == s.model {
                             s.usage = e.data["usage"].clone();
                         }
                     }
@@ -264,6 +282,7 @@ impl Journal {
                         preview,
                         offset: self.end,
                         cursor: seq,
+                        context: None,
                     });
                     s.head = e.id;
                 }
@@ -274,14 +293,17 @@ impl Journal {
                 s.last = seq;
                 s.updated = at;
             }
-            Event::Imported {
-                updated,
-                tokens,
-                usage,
-            } => {
-                s.updated = updated;
-                s.tokens = tokens;
-                s.usage = usage;
+            Event::Context { node, updates } => {
+                ensure!(node == self.nodes.len() as i64, "not the latest input");
+                let last = self.nodes.last_mut().context("missing context owner")?;
+                ensure!(
+                    node == s.head
+                        && last.kind == "user"
+                        && last.context.is_none()
+                        && !updates.is_empty(),
+                    "invalid context update"
+                );
+                last.context = Some(self.end);
             }
             Event::Label { node, label } => {
                 ensure!(node > 0, "invalid label target");
@@ -353,8 +375,6 @@ impl Journal {
                 archived,
                 model,
                 overrides,
-                effort,
-                fast,
             } => {
                 if s.model != model {
                     s.usage = Value::Null;
@@ -363,8 +383,6 @@ impl Journal {
                 s.pinned = pinned;
                 s.archived = archived;
                 s.model = model;
-                s.effort = effort;
-                s.fast = fast;
                 self.overrides = overrides;
             }
         }
@@ -461,6 +479,7 @@ impl Journal {
     fn plan(&self, ids: Vec<i64>) -> ReadPlan {
         ReadPlan {
             path: self.path.clone(),
+            context: BTreeMap::new(),
             nodes: ids
                 .into_iter()
                 .map(|id| (id, self.node(id).offset))
@@ -488,23 +507,20 @@ impl Journal {
                     .position(|&id| id == first)
                     .context("summary boundary not on path")?
             } else {
-                // Legacy summaries count projected messages, not tool-call nodes.
-                let retain = summary.data["retain"].as_u64().unwrap_or(0) as usize;
-                before
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .filter(|&(_, &id)| self.node(id).kind != "call")
-                    .take(retain)
-                    .last()
-                    .map_or(before.len(), |(i, _)| i)
+                before.len()
             };
             let mut kept = vec![ids[i]];
             kept.extend(before.drain(start..));
             kept.extend_from_slice(&ids[i + 1..]);
             ids = kept;
         }
-        Ok(self.plan(ids))
+        let updates = ids
+            .iter()
+            .filter_map(|&id| Some((id, self.node(id).context?)))
+            .collect();
+        let mut plan = self.plan(ids);
+        plan.context = updates;
+        Ok(plan)
     }
     fn tree(&self) -> Vec<TreeNode> {
         let mut children = vec![vec![]; self.nodes.len() + 1];
@@ -545,6 +561,7 @@ impl Journal {
 pub struct ReadPlan {
     path: PathBuf,
     nodes: Vec<(i64, u64)>,
+    context: BTreeMap<i64, u64>,
 }
 impl ReadPlan {
     pub fn is_empty(&self) -> bool {
@@ -593,6 +610,18 @@ impl ReadPlan {
                 }
                 e.data["calls"] = Value::Array(calls);
             }
+            if let Some(offset) = self.context.get(&e.id) {
+                reader.seek(SeekFrom::Start(*offset))?;
+                let mut bytes = Vec::new();
+                reader.read_until(b'\n', &mut bytes)?;
+                let Event::Context { node, updates } =
+                    serde_json::from_slice::<Record>(&bytes)?.event
+                else {
+                    anyhow::bail!("missing context")
+                };
+                ensure!(node == e.id, "wrong context owner");
+                e.data["context"] = updates.into();
+            }
             visit(&mut e);
             entries.push(e);
         }
@@ -608,14 +637,10 @@ impl Store {
         Self::at(&home())
     }
     fn at(root: &Path) -> Result<Self> {
-        let dir = root.join("sessions");
+        let dir = root.join("sessions/v2");
         if !dir.try_exists()? {
-            let legacy = root.join("history.sqlite3");
-            if legacy.try_exists()? {
-                migrate::import(&legacy, &dir)?;
-            } else {
-                fs::create_dir(&dir)?;
-            }
+            fs::create_dir_all(&dir)?;
+            publish_dir(&root.join("sessions"))?;
             publish_dir(root)?;
         }
         let mut logs = BTreeMap::new();
@@ -653,7 +678,13 @@ impl Store {
     pub fn get(&self, id: &str) -> Result<Session> {
         Ok(self.log(id)?.session.clone())
     }
-    pub fn create(&mut self, path: &str, title: &str, model: &str) -> Result<String> {
+    pub fn create(
+        &mut self,
+        path: &str,
+        title: &str,
+        model: &str,
+        initialization: Initialization,
+    ) -> Result<String> {
         let id = uuid::Uuid::new_v4().simple().to_string()[..12].to_owned();
         let s = Session {
             id: id.clone(),
@@ -666,9 +697,44 @@ impl Store {
         };
         self.logs.insert(
             id.clone(),
-            Journal::create(&self.dir, s, Parameters::new())?,
+            Journal::create(&self.dir, s, initialization, Parameters::new(), None)?,
         );
         Ok(id)
+    }
+    pub fn published(&self, id: &str, hash: &str) -> Result<bool> {
+        let Some(log) = self.logs.get(id) else {
+            return Ok(false);
+        };
+        ensure!(
+            log.start_hash.as_deref() == Some(hash),
+            "session id already used for a different first message"
+        );
+        Ok(true)
+    }
+    pub fn start(
+        &mut self,
+        session: Session,
+        initialization: Initialization,
+        overrides: Parameters,
+        hash: String,
+        item: Pending,
+        images: Vec<String>,
+    ) -> Result<()> {
+        let event = Event::Enqueue {
+            item,
+            images,
+            edit_parent: None,
+            start: true,
+        };
+        let log = Journal::create(
+            &self.dir,
+            session,
+            initialization,
+            overrides,
+            Some((hash, event)),
+        )?;
+        self.logs.insert(log.session.id.clone(), log);
+        Ok(())
     }
     pub fn configure(
         &mut self,
@@ -685,18 +751,10 @@ impl Store {
             pinned: s.pinned,
             archived: s.archived,
             overrides,
-            effort: s.effort,
-            fast: s.fast,
         })
     }
-    pub fn resolve_sessions(
-        &self,
-        sessions: &mut [Session],
-        cat: &Catalog,
-        cfg: &Config,
-    ) -> Result<()> {
+    pub fn resolve_sessions(&self, sessions: &mut [Session], cat: &Catalog) -> Result<()> {
         for s in sessions {
-            s.model = providers::canonical(&s.model, cfg);
             if let Some(c) = cat.metadata.get(&s.model) {
                 self.parameters(s, c)?;
                 if s.usage["route"]
@@ -716,9 +774,9 @@ impl Store {
             .get(&c.route)
             .cloned()
             .unwrap_or_default();
-        s.custom_parameters = effort.is_some() || fast.is_some() || !s.effort.is_empty() || s.fast;
-        s.effort = c.level(effort.as_deref().unwrap_or(&s.effort)).to_owned();
-        s.fast = c.priority && fast.unwrap_or(s.fast || c.preferences.fast);
+        s.custom_parameters = effort.is_some() || fast.is_some();
+        s.effort = c.level(effort.as_deref().unwrap_or_default()).to_owned();
+        s.fast = c.priority && fast.unwrap_or(c.preferences.fast);
         Ok(())
     }
     pub fn state(&mut self, id: &str, state: &str) -> Result<()> {
@@ -765,6 +823,12 @@ impl Store {
     #[cfg(test)]
     fn context(&self, id: &str) -> Result<Vec<Entry>> {
         self.model_path(id)?.load(|_| {})
+    }
+    pub fn initialization(&self, id: &str) -> Result<Initialization> {
+        Ok(self.log(id)?.initialization.clone())
+    }
+    pub fn append_context(&mut self, id: &str, node: i64, updates: Vec<Value>) -> Result<()> {
+        self.writer(id)?.commit(Event::Context { node, updates })
     }
     pub fn model_path(&self, id: &str) -> Result<ReadPlan> {
         self.log(id)?.context()

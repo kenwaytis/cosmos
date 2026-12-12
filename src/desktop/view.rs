@@ -309,7 +309,17 @@ impl Desk {
                 );
             }
             let mut paths = HashSet::new();
-            for s in m.data.sessions.iter().filter(|s| self.show_session(s)) {
+            let blank = self
+                .blank()
+                .filter(|_| n == self.host && !self.archive)
+                .map(|d| &d.session);
+            for s in m
+                .data
+                .sessions
+                .iter()
+                .filter(|s| self.show_session(s))
+                .chain(self.blank_projects(n))
+            {
                 if !paths.insert(&s.path) {
                     continue;
                 }
@@ -344,11 +354,10 @@ impl Desk {
                 if folded {
                     continue;
                 }
-                for item in m
-                    .data
-                    .sessions
-                    .iter()
-                    .filter(|v| v.path == s.path && self.show_session(v))
+                for item in blank
+                    .into_iter()
+                    .chain(m.data.sessions.iter().filter(|v| self.show_session(v)))
+                    .filter(|v| v.path == s.path)
                 {
                     let selected = self.host == n && self.id == item.id;
                     let unseen = self
@@ -370,8 +379,6 @@ impl Desk {
                                 I::Archive
                             } else if item.pinned {
                                 I::Pin
-                            } else if item.parent.is_some() {
-                                I::GitBranch
                             } else {
                                 I::MessageSquare
                             },
@@ -407,7 +414,9 @@ impl Desk {
                         .child(grow().truncate().child(session_title(&item.title)))
                         .child(
                             label(
-                                if item.queued > 0 {
+                                if blank.is_some_and(|s| s.id == item.id) {
+                                    String::new()
+                                } else if item.queued > 0 {
                                     format!("+{}", item.queued)
                                 } else {
                                     age(item.updated)

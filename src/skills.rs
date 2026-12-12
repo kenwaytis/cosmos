@@ -42,29 +42,33 @@ fn discover(roots: impl IntoIterator<Item = PathBuf>) -> BTreeMap<String, (PathB
     }
     index
 }
-pub fn instructions(project: &Path, input: &str) -> String {
+pub fn catalog(project: &Path, input: &str) -> (String, Option<(String, String)>) {
     let skills = discover([
         home().join("skills"),
         project.join(".agents/skills"),
         project.join(".cosmos/skills"),
     ]);
     if skills.is_empty() {
-        return String::new();
+        return (String::new(), None);
     }
     let explicit = input
         .split_whitespace()
         .next()
         .and_then(|s| s.strip_prefix('/'));
+    let mut selected = None;
     let mut prompt="\nAvailable skills. Read the relevant SKILL.md with read when useful. Resolve relative resources against that file's directory.\n".to_owned();
     for (name, (file, desc)) in skills {
         prompt.push_str(&format!("- /{name} ({}): {desc}\n", file.display()));
         if explicit == Some(&name)
             && let Ok(text) = fs::read_to_string(&file)
         {
-            prompt.push_str(&format!("\nUser selected /{name}:\n{text}\n"));
+            selected = Some((
+                format!("Skill /{name}"),
+                format!("{}:\n{text}", file.display()),
+            ));
         }
     }
-    prompt
+    (prompt, selected)
 }
 #[cfg(test)]
 mod tests {

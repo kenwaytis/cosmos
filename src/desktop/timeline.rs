@@ -135,23 +135,7 @@ fn preview(raw: &str) -> String {
 }
 
 fn parts(e: &Entry) -> Vec<Block> {
-    if let Some(v) = e.data.get("blocks")
-        && let Ok(blocks) = serde_json::from_value::<Vec<Block>>(v.clone())
-    {
-        return blocks;
-    }
-    // Pre-block journals kept just one reasoning string and one answer.
-    let mut blocks = Vec::new();
-    if let Some(reason) = e.data["reasoning"].as_str().filter(|s| !s.is_empty()) {
-        blocks.push(Block::Thought(0..reason.len()));
-    }
-    if !e.text.is_empty() {
-        blocks.push(Block::Text(0..e.text.len()));
-    }
-    if let Some(calls) = e.data["calls"].as_array() {
-        blocks.extend((0..calls.len()).map(Block::Call));
-    }
-    blocks
+    serde_json::from_value(e.data["blocks"].clone()).unwrap_or_default()
 }
 
 #[derive(Default)]
@@ -265,8 +249,7 @@ impl Timeline {
                 self.rows.push(Row { source, part });
             }
         }
-        // Older hosts send a single status. Do not render their concatenated
-        // tool arguments as prose, even during a rolling SSH upgrade.
+        // Context extensions can report progress before streaming starts.
         if s.live.draft.is_none()
             && s.live.tools.is_empty()
             && !s.live.action.is_empty()

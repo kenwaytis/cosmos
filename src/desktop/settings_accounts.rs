@@ -291,7 +291,7 @@ impl Desk {
                     tr("Output"),
                     u["output"],
                     tr("Cached"),
-                    u["cached"].as_u64().map_or("—".into(), |v| v.to_string())
+                    crate::cache_rate(u)
                 ),
                 p.dim,
             ));

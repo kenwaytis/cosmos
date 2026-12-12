@@ -2,13 +2,15 @@
 
 Cosmos 把会话留在项目所在的机器上。窗口与 CLI 都只是客户端。关闭窗口不会发送停止命令，SSH 断线后可以重新接入。主机进程自身退出、操作系统清理登录会话或重启机器是另一回事：已经提交的历史仍在，执行中的步骤标成 interrupted，不冒险自动重复写文件或运行命令。
 
+> **不兼容升级**：先关闭旧客户端，等任务结束，用旧版本执行 `cosmos shutdown`，逐台备份完整 `COSMOS_HOME`。请同时升级桌面、CLI 和远端 Host。协议 v3 与日志格式 v2 不兼容旧版本，不读取、迁移或删除旧会话。如需查看旧记录，请用旧版和单独的资料副本。
+
 ## 第一次运行
 
-[下载 Cosmos v0.3.0](https://github.com/kenwaytis/cosmos/releases/tag/v0.3.0) · [SHA256 校验值](https://github.com/kenwaytis/cosmos/releases/download/v0.3.0/SHA256SUMS) · [图片输入截图](https://github.com/kenwaytis/cosmos/blob/v0.3.0/docs/image-session.png)
+[下载 Cosmos v0.4.0](https://github.com/kenwaytis/cosmos/releases/tag/v0.4.0) · [SHA256 校验值](https://github.com/kenwaytis/cosmos/releases/download/v0.4.0/SHA256SUMS) · [图片输入截图](https://github.com/kenwaytis/cosmos/blob/v0.4.0/docs/image-session.png)
 
 Windows x64 包含桌面端、命令行和主机。Linux x86-64 和 ARM64 包只包含命令行与无界面主机，在 Windows 上交叉编译，尚未在 Linux 上实机运行。请只在可信项目中使用，工具执行命令和写入文件前不会请求确认。
 
-1. Windows 便携包解压到普通目录，保持 `cosmos.exe` 和 `cosmos-desktop.exe` 在一起。双击后者。源码构建见 [README](https://github.com/kenwaytis/cosmos/tree/v0.3.0#build)。
+1. Windows 推荐运行 `cosmos-windows-x64-setup.exe`，默认装到当前用户的 `%LOCALAPPDATA%\Programs\Cosmos`，可修改目录。默认创建开始菜单快捷方式，桌面图标和用户 PATH 可选，重开终端后生效。覆盖安装前关闭桌面、停止 Host；从 Windows 设置卸载只移除软件，不清理资料或项目。也可使用 ZIP：便携包解压到普通目录，保持 `cosmos.exe` 和 `cosmos-desktop.exe` 在一起。双击后者。源码构建见 [README](https://github.com/kenwaytis/cosmos/tree/v0.4.0#build)。
 2. 在概览右上角或左下角齿轮打开 **模型中心**，先选本机或 SSH 主机，切到 **渠道**。如需尝试实验性的 OpenAI 登录（Windows 下已用真实会话验证推理和工具调用，未实测令牌续期、撤销或套餐限额），点击 **使用 OpenAI 继续**，在系统浏览器中选择正确的账号和工作区，批准 Cosmos。回到桌面，点 **模型 → 默认模型**。从账号实际可用的模型中选择。OpenAI API Key、OpenAI 订阅和 DeepSeek API 分开计费，不会互相替代。
 3. 要使用 DeepSeek 或让其他模型联网，请在同一主机的 DeepSeek 输入框保存密钥。即时生效。**移除密钥** 后若主机仍有 `DEEPSEEK_API_KEY`，会回退到环境变量。选择 **刷新模型** 可重新发现账号能力；目录基于实际账号，不会把随包元数据当作授权。若登录后尚未授予订阅权限，点账号旁的 **授权使用订阅**。收到订阅限额错误后会暂停该账号的新请求，确认限制解除后点 **刷新模型** 再继续。用量与限额会打开 [OpenAI 用量](https://chatgpt.com/settings/usage)，请确认浏览器里的账号。
 4. **打开文件夹**，选择可信的项目目录，确认输入框下的模型，再发送「这个项目的测试在哪里，如何运行？请不要修改文件。」若已有会话，请直接在输入框下改模型，修改默认值不会覆盖已有会话。输入 `!git status --short` 只在主机执行，不自动送入模型。Shift + Enter 换行。
@@ -16,13 +18,20 @@ Windows x64 包含桌面端、命令行和主机。Linux x86-64 和 ARM64 包只
 
 无需 API Key 也可以试用命令行：将解压目录加入 `PATH`，在可信工作目录执行 `cosmos new .`，将返回的会话 ID 替换到 `cosmos shell ID 'echo hello'` 与 `cosmos watch ID` 中，依次执行即可查看输出。
 
-[查看 0.2.0 会话时间线截图](https://github.com/kenwaytis/cosmos/blob/v0.3.0/docs/timeline.png)：智能体复现 UTF-16 索引错误，修改代码并重新运行测试。
+[查看 0.2.0 会话时间线截图](https://github.com/kenwaytis/cosmos/blob/v0.4.0/docs/timeline.png)：智能体复现 UTF-16 索引错误，修改代码并重新运行测试。
+
+### 新建会话和上下文
+
+- 项目旁的 **+** 进入虚拟会话；相同主机、相同项目反复点击只回到同一个草稿。切到其他会话后隐藏该行，点 **+** 找回。未发送的文字和图片保存在桌面所在机器的 `drafts.json`，重启可恢复。该文件包含明文内容，需像保护会话一样保护它。正式会话里的普通输入草稿只保存在窗口内存中。
+- 首次有效发送才在 Host 建立日志；空内容、无效路径和不支持的图片不会创建空会话。网络中断时先重连核对，已受理的首发不会重放。模型或工具在受理后失败，错误留在正式会话中。CLI `cosmos new` 是显式建立正式会话的命令。
+- 每个正式会话只在创建时记录一次隐藏的用户初始化消息，包含指令、运行环境、目录、AGENTS.md 与技能目录，不注入动态日期或时间。它始终排在首位，不参与标题、聊天气泡或分支树。指令、技能或上下文扩展的变化以追加方式进入当前路径。压缩不改写原日志。
+- 复制、会话树按钮位于用户气泡外左下方、助手正文下方。缓存命中率只看最近一次推理请求：命中的输入令牌数 ÷ 该次全部输入令牌数；数据缺失显示 `—`，不累计。
 
 ### 模型、推理与工具
 
 - **模型中心 → 渠道**：可添加多个兼容 API 或本地服务。填写 Base URL（如 `http://127.0.0.1:11434/v1`），按需填写 API Key。保存前会请求 `/models`；实际推理使用 `/chat/completions`。只连接可信地址，远程服务应使用 HTTPS。修改地址时不会转发旧密钥，旧会话需重新选择模型。OAuth 授权仅供内置 OpenAI 渠道使用。内置渠道用顶部刷新按钮；自定义渠道点对应行的刷新按钮。
 - **模型中心 → 模型**：按渠道、收藏或可见性筛选，点击模型设置默认参数。隐藏只移出选择器，停用还会阻止已有会话的后续推理。切换默认模型不改写已有会话。
-- 上下文长度留空时使用自动值。可输入整数或十进制 `K`、`M`（例如 `1M` 表示 1,000,000 个令牌，并不表示模型一定支持）。只有渠道明确返回的上限用于校验。自动压缩预算按生效窗口的 80% 计算，仍受 `context_chars`、系统提示和工具开销约束。状态栏比例是最近一次请求总令牌数除以生效窗口，不是会话累计量或订阅余额。
+- 上下文长度留空时使用自动值。可输入整数或十进制 `K`、`M`（例如 `1M` 表示 1,000,000 个令牌，并不表示模型一定支持）。只有渠道明确返回的上限用于校验。自动压缩预算按生效窗口的 80% 计算，仍受 `context_chars`、初始化消息和工具开销约束。状态栏比例是最近一次请求总令牌数除以生效窗口，不是会话累计量或订阅余额。
 - 点击输入框右下角模型名，拖动滑轨调节思考强度；仅支持优先服务时显示 Fast，开启后请求会发送 `service_tier: priority`。再次点模型名或按 Ctrl/⌘ + M 搜索，方向键选择、Enter 确认，Esc 返回。调整只影响当前会话的后续轮次，切回同一模型会恢复；会话操作中的 **恢复模型默认参数** 或 `cosmos set ID parameters default` 可重新跟随模型默认值。当前轮次内的工具调用和引导不会中途换模型。
 - `read`、`write`、`edit`、`shell` 在项目主机运行。`web_search` 与 `web_fetch` 分别向 DeepSeek 发送查询和网址，**不随模型更换**，单独计费。不要在查询或网址里放秘密。网页是数据，打开外链前核对来源。
 - 点击输入框的 + 添加本地 PNG/JPEG/WebP/GIF。单图最多 8 MiB，最多 8 张，编码后合计不超过 24 MiB。附件会发送给所选主机；模型也可用 `read` 读该主机的图片。历史图像在不支持图片的模型上用文字提示代替。命令行示例：`cosmos run --model DeepSeek/deepseek-flash --image ./assets/cosmos.png '描述图标'`。`cosmos send` 同样支持重复 `--image`。
@@ -59,7 +68,7 @@ extra = { temperature = 0.2, max_tokens = 8192 }
 
 ## 对话树
 
-[查看原生分支时间轴截图](https://github.com/kenwaytis/cosmos/blob/v0.3.0/docs/conversation-tree.png)
+[查看原生分支时间轴截图](https://github.com/kenwaytis/cosmos/blob/v0.4.0/docs/conversation-tree.png)
 
 - 在会话中按 **Ctrl/⌘ + T** 或点顶部的分叉图标。按写入顺序查看分支，橙色路径指向 Head，浅色底表示正在预览。点击顶部 Head 可定位，Esc 返回聊天。
 - 点击「展开过程」查看工具调用与结果；收起时仍保留失败、分叉点、已命名节点和路径终点。点「全部节点」依次筛选分叉点、失败和已命名节点。搜索框可输入预览文本、名称或 `#编号`。长消息全文请用全局搜索。
@@ -77,7 +86,7 @@ cosmos edit SESSION_ID 1 '修改后的问题'    # 回到原用户消息的父�
 
 `jump` 的目标 `0` 是虚拟根。切换时不能有运行中的任务或未处理队列。模型回答和其中的工具调用分开编号；在调用组中间继续时只带入已经选中的调用，缺失的结果在模型请求中标为未知。未完成输出仅供查看。**工具可能已改变文件，切换不会撤销或重放调用。** 下次发出任务仍可能触发新的工具调用。压缩只使用当前路径。`show`、`export` 展示当前路径；跨分支查找用 `search`。不默认请求分支摘要。
 
-**从旧版升级**：每台 Host 分别关闭旧客户端、等待作业结束、执行旧版 `cosmos shutdown`，备份整个 `COSMOS_HOME`，包括旧库和 WAL。建议先在目录副本中验证。同步更新 CLI、桌面和远端 Host 至协议 v2。只有存在旧库且还没有 `sessions/` 时，首次启动才需要带 `sqlite3` 模块的 Python 3。运行 `cosmos ls --all`、`tree`、`queue` 核对数据；导入不会删除旧库，也不会把后续更改写回旧库。不要交替运行新旧版本。详见[导入与日志修复](architecture.md#one-time-import)。
+详见[日志格式和协议](architecture.md#file-and-path-invariants)。
 
 ## 远程主机
 
@@ -108,6 +117,6 @@ cosmos -H lab export SESSION_ID > handoff.md
 
 ## 数据与故障排查
 
-`COSMOS_HOME` 可覆盖默认位置，建议用绝对路径。Unix 上目录须为私有（0700）。每台机器目录中的 `sessions/<id>.jsonl` 保存完整对话树、工具参数、路径变更和队列；`daemon.log` 记录启动和连接错误；`desktop.json` 保存语言、主题、选中会话和阅读游标。备份时先关闭所有客户端并停止无活动任务的主机。不要把运行目录提交进 Git。
+`COSMOS_HOME` 可覆盖默认位置，建议用绝对路径。Unix 上目录须为私有（0700）。每台机器目录中的 `sessions/v2/<id>.jsonl` 保存完整对话树、工具参数、路径变更和队列；`daemon.log` 记录启动和连接错误；`desktop.json` 保存语言、主题、选中会话和阅读游标。备份时先关闭所有客户端并停止无活动任务的主机。不要把运行目录提交进 Git。
 
 连接异常先单独测试 `ssh lab-alias .local/bin/cosmos --version`。若有额外欢迎语输出到标准输出，请把它限制在交互终端中。`cosmos serve` 可前台运行排查；同一目录同时只允许一个主机。请求断线后若不能确认命令是否送达，先查看 `show` 或 `queue`，再决定是否重发。

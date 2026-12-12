@@ -4,21 +4,29 @@
 
 **Run coding agents from a native desktop app or the command line, locally or over SSH.** Start a task in the desktop app, close the window, and follow the same session from a terminal. The host runs alongside your checkout and keeps the conversation, tool results and queued work in one append-only JSONL file per session. No cloud coordinator is required.
 
-[Download v0.3.0](https://github.com/kenwaytis/cosmos/releases/tag/v0.3.0) · [中文使用指南](docs/guide.zh.md) · [Architecture](docs/architecture.md) · [Extensions](docs/extensions.md) · [Verification & limits](docs/verification.md)
+[Download v0.4.0](https://github.com/kenwaytis/cosmos/releases/tag/v0.4.0) · [中文使用指南](docs/guide.zh.md) · [Architecture](docs/architecture.md) · [Extensions](docs/extensions.md) · [Verification & limits](docs/verification.md)
 
 | Platform | Download | Contents |
 | --- | --- | --- |
-| Windows x64 | [ZIP](https://github.com/kenwaytis/cosmos/releases/download/v0.3.0/cosmos-windows-x64.zip) | Desktop, CLI and host |
-| Linux x86-64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.3.0/cosmos-linux-x86_64-musl.tar.gz) | CLI and headless host (musl) |
-| Linux ARM64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.3.0/cosmos-linux-aarch64-musl.tar.gz) | CLI and headless host (musl) |
+| Windows x64 | [Setup](https://github.com/kenwaytis/cosmos/releases/download/v0.4.0/cosmos-windows-x64-setup.exe) · [ZIP](https://github.com/kenwaytis/cosmos/releases/download/v0.4.0/cosmos-windows-x64.zip) | Desktop, CLI and host |
+| Linux x86-64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.4.0/cosmos-linux-x86_64-musl.tar.gz) | CLI and headless host (musl) |
+| Linux ARM64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.4.0/cosmos-linux-aarch64-musl.tar.gz) | CLI and headless host (musl) |
 
-Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/download/v0.3.0/SHA256SUMS) using PowerShell `Get-FileHash` or Linux `sha256sum`. The packages are unsigned. Windows x64 was tested locally. Both Linux builds were cross-compiled on Windows and have not been run on Linux.
+Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/download/v0.4.0/SHA256SUMS) using PowerShell `Get-FileHash` or Linux `sha256sum`. The packages are unsigned. Windows x64 was tested locally. Both Linux builds were cross-compiled on Windows and have not been run on Linux.
 
-![Cosmos v0.3.0: native Conversation Tree showing a different branch without moving Head](docs/conversation-tree.png)
+![Native Conversation Tree showing a different branch without moving Head](docs/conversation-tree.png)
 
 *Windows, sample session. The orange line ends at Head #15. Node #20 is only being previewed.* [Chat timeline](docs/timeline.png) · [Image input](docs/image-session.png) · [Earlier English UI](docs/session.png) · [Diff view](docs/night.png)
 
-> **Upgrading from 0.2.x?** Close clients, stop the idle old Host with `cosmos shutdown` and back up the entire profile on each machine. Update all clients and Hosts together (protocol v2). The [one-time import](docs/architecture.md#one-time-import) from an existing SQLite profile requires Python 3 with `sqlite3` on that Host. New and migrated profiles do not require Python.
+> **Breaking upgrade:** quit old clients, wait for jobs, stop each idle Host with its old `cosmos shutdown` and back up the entire profile on every machine. Upgrade Desktop, CLI and SSH Hosts together. Protocol v3 and session format v2 are incompatible. Old JSONL and SQLite data are left in place, not opened, converted or deleted. Use separate profiles to consult older versions.
+
+## v0.4.0 · Context Architecture & Experience Refinement
+
+**Everything is history. Append, don't rewrite.** The hidden first user message captures the agent instructions and project environment once. No clock or Cosmos system/developer prompt. Branches and summaries reuse that message. Changed instructions, skills and extension results append to history. The status bar shows the cache hit rate of the latest request only (cached input / total input; — if unavailable).
+
+Project **+** opens one local draft per Host and project. Switch away to hide its row; click **+** to restore its text and images, even after restarting Desktop. Only the first valid send publishes a session. Copy and Conversation Tree actions sit beneath the message. [Light](docs/messages-light.png) · [Dark](docs/messages-dark.png) · [Release notes](RELEASE.md)
+
+The per-user Windows installer creates a Start menu shortcut. Choose a folder, desktop icon and user PATH as needed. Reopen terminals to pick up PATH changes. Close Desktop and stop the Host before installing over an existing version. Uninstall removes the software, not your project or profile. The ZIP remains portable.
 
 ## First session
 
@@ -73,7 +81,7 @@ Each host authenticates independently. Use **Model center** for the selected mac
 
 ### Configuration and CLI
 
-Open **Settings** with the gear or Ctrl/⌘ + comma. Search across all five pages with Ctrl/⌘ + F while settings are open. Desktop preferences are saved immediately. **Hosts & connections** manages SSH destinations; reopen Cosmos to apply connection changes. **General → Configuration file → Open folder location** opens the local configuration directory in the system file manager. Use an external editor for additional models and extensions. Use `api = "responses"` for an API-key Responses endpoint or `vision = true` for image-capable Chat Completions. The first configured model normally supplies the initial default; the host preference takes precedence. Set `key_env` to an environment variable **name**, never its value. `cosmos reload` rereads TOML; use `cosmos refresh` to rediscover providers. Changing the daemon environment requires an idle `cosmos shutdown` and relaunch. A model is not needed for `!` commands. When upgrading, close old clients and shut down the old host before replacing binaries. See [one-time import](docs/architecture.md#one-time-import) before starting the new Host. Protocol v2 requires matching clients and hosts.
+Open **Settings** with the gear or Ctrl/⌘ + comma. Search across all five pages with Ctrl/⌘ + F while settings are open. Desktop preferences are saved immediately. **Hosts & connections** manages SSH destinations; reopen Cosmos to apply connection changes. **General → Configuration file → Open folder location** opens the local configuration directory in the system file manager. Use an external editor for additional models and extensions. Use `api = "responses"` for an API-key Responses endpoint or `vision = true` for image-capable Chat Completions. The first configured model normally supplies the initial default; the host preference takes precedence. Set `key_env` to an environment variable **name**, never its value. `cosmos reload` rereads TOML; use `cosmos refresh` to rediscover providers. Changing the daemon environment requires an idle `cosmos shutdown` and relaunch. A model is not needed for `!` commands. When upgrading, close old clients and shut down the old host before replacing binaries. See [protocol v3](docs/architecture.md#wire-contract-v3).
 
 Use **Model center → Models** to filter by channel or visibility, star a model, set its defaults, or override the automatic context window. A hidden model can still run in an existing conversation; a disabled one cannot. Click the bottom-right model name to adjust the current conversation, or press Ctrl/⌘ + M to search directly. Per-model choices survive switching; **Session actions → Reset model parameters** restores inheritance. Fast requests priority service only when the subscription advertises it. A custom context window changes compression and the usage percentage, not the provider’s actual capacity.
 
@@ -134,6 +142,10 @@ cargo clippy --locked --all-targets -- -D warnings
 - Windows: C/C++ build tools and a Windows SDK including `fxc.exe`. If SDK autodetection fails set `GPUI_FXC_PATH` to its full path. The tested Windows toolchain was x86_64 GNU/MinGW with SDK 10.0.26100.0. PowerShell 7 is preferred; Windows PowerShell is the fallback.
 - Linux desktop: install the development packages listed in [CI](.github/workflows/ci.yml); provide a Vulkan-capable driver and X11 or Wayland. A headless host needs no graphical stack.
 - macOS: Xcode command line tools and the macOS SDK. CI is provided but not evidence of a passing native build.
+
+### Packaging
+
+With PowerShell 7.4+ and Inno Setup 6, run `./scripts/package.ps1 -Iscc 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'` after the Windows release build. Use `-TargetDir` for an alternate Cargo target. The script includes both Linux musl Hosts when cross-built in the same target tree and writes SHA256SUMS in `dist` under that tree. Tag builds stage a draft GitHub Release after the native matrix passes. Before publishing, test the final packages and upload the complete matching archive set and checksums.
 
 ## Repository
 

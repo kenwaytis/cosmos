@@ -1,5 +1,14 @@
 # What has been exercised
 
+## Context and desktop · v0.4.0
+
+- Windows: `cargo test --locked` (29 library, 14 desktop, 10 process tests), `cargo test --locked --no-default-features` (29 + 10), fmt and strict all-target Clippy. Local HTTP fixtures capture the literal first message, branch-local changes, tool history, restart, handoff and first-send idempotency. Adapter tests include Responses, Chat Completions, DeepSeek and Anthropic.
+- Isolated live OpenAI subscription and DeepSeek sessions used native `read` and recalled the result on a second turn. DeepSeek also exercised summarization, restart, an AGENTS.md change and a new branch. This is not a throughput benchmark or a promise of cache hits.
+- Windows GPUI: [light](messages-light.png) and [dark](messages-dark.png) with short and wrapped turns. A local fixture exercised project drafts, repeated selection, attachment, restart and first send. The optional loopback SSH script below was also rerun.
+- Windows x64 Inno Setup: custom path, Start menu, optional desktop icon and user PATH, upgrade from a fixture built with the published v0.3.0 binaries, same-version overwrite, installed CLI, Host and GPUI launch, uninstall and profile retention. Packages are unsigned. Linux musl artifacts were cross-built, not run on Linux hardware.
+
+The sections below record historical checks, not compatibility guarantees. Old data is left alone; v0.4.0 has no importer.
+
 ## Conversation Tree · v0.3.0
 
 Windows, Rust 1.100.1. Tests use temporary homes and deterministic local fixtures, not live provider credentials.
@@ -50,9 +59,9 @@ Windows x86_64, Rust stable GNU, MinGW, SDK fxc 10.0.26100.0. Both `cargo test -
 
 ## Not claimed
 
-No native Linux or macOS desktop validation here. See [GitHub Actions](https://github.com/kenwaytis/cosmos/actions/workflows/ci.yml) for hosted build results. A successful build does not establish desktop runtime support. Anthropic event handling has fixture coverage, not paid API testing. No cloud provider SLA, notarization, code signing, installer, updater, remote bootstrap or high-availability replication. Validate provider model IDs and tool-call compatibility yourself.
+No native Linux or macOS desktop validation here. See [GitHub Actions](https://github.com/kenwaytis/cosmos/actions/workflows/ci.yml) for hosted build results. A successful build does not establish desktop runtime support. Anthropic event handling has fixture coverage, not paid API testing. No cloud provider SLA, notarization, code signing, updater, remote bootstrap or high-availability replication. Validate provider model IDs and tool-call compatibility yourself.
 
-The shell captures non-interactive processes, not a persistent PTY. A process that deliberately detaches may outlive Stop. Sessions sharing a directory do not provide Git isolation. The GUI virtualizes timeline rows but fetches the whole selected transcript on first attach. Large archives, highly latent SSH links, long tool-heavy turns, high concurrent fan-out, IME edge cases and accessibility require more testing. The GUI keeps unsent drafts in memory, not in the durable host queue. Extension panels are text, not arbitrary embedded views.
+The shell captures non-interactive processes, not a persistent PTY. A process that deliberately detaches may outlive Stop. Sessions sharing a directory do not provide Git isolation. The GUI virtualizes timeline rows but fetches the whole selected transcript on first attach. Large archives, highly latent SSH links, long tool-heavy turns, high concurrent fan-out, IME edge cases and accessibility require more testing. New-project drafts stay on the Desktop machine, not in the Host queue. Extension panels are text, not arbitrary embedded views.
 
 ## Repeat a low-cost smoke test
 

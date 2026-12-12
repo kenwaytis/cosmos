@@ -116,8 +116,8 @@ async def smoke(root):
         assert 'background-ok' in snap['entries'][-1]['text']
         tree = json.loads(await call('tree', sid, '--json'))
         assert tree['head'] == 4 and len(tree['tree']) == 4
-        assert not list((local / 'sessions').glob('*.jsonl'))
-        assert len(list((remote / 'sessions').glob('*.jsonl'))) == 1
+        assert not list((local / 'sessions/v2').glob('*.jsonl'))
+        assert len(list((remote / 'sessions/v2').glob('*.jsonl'))) == 1
         print('CLI takeover: completed #4; local logs 0, remote logs 1')
     finally:
         server.close()

@@ -10,11 +10,6 @@ use tokio::time::sleep;
 pub enum Intent {
     Focus(String),
     Call(Request),
-    Dispatch {
-        path: String,
-        model: String,
-        text: String,
-    },
 }
 pub enum Update {
     Sync(Box<Snapshot>),
@@ -70,16 +65,6 @@ async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize,
                                 continue;
                             }
                             Ok(Intent::Call(req))=>req,
-                            Ok(Intent::Dispatch{path,model,text})=>{
-                                match c.call(Request::New{path:path.clone(),model,title:String::new()}).await{
-                                    Ok(reply)=>Request::Submit{branch:None,images:vec![],id:reply.id,text,mode:"follow".into()},
-                                    Err(e)=>{
-                                        let _=out.send((n,Update::Error(format!("{path}: {e:#}"),None))).await;
-                                        if e.is::<Rejected>() {continue;}
-                                        break e;
-                                    }
-                                }
-                            },
                             Err(_)=>return,
                         },
                         _=sleep(Duration::from_millis(delay))=>Request::Sync{id:focus.clone(),after,revision}
@@ -121,7 +106,7 @@ async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize,
                                     revision = 0;
                                 }
                                 let mut reply = reply;
-                                if !matches!(req, Request::New { .. } | Request::Extension { .. }) {
+                                if !matches!(req, Request::Extension { .. }) {
                                     reply.id.clear();
                                 }
                                 if out
@@ -176,7 +161,6 @@ async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize,
                         Err(_)=>return,
                         Ok(Intent::Focus(id))=>{focus=id;continue;},
                         Ok(Intent::Call(req))=>Some(req),
-                        Ok(Intent::Dispatch{..})=>None,
                     };
                     if out.send((n,Update::Error("Offline · request not sent".into(),req))).await.is_err(){return;}
                 }

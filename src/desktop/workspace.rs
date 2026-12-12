@@ -17,12 +17,17 @@ impl Desk {
                 ))
                 .into_any_element();
         }
+        let queue = if self.data().id == s.id {
+            self.data().queue.as_slice()
+        } else {
+            &[]
+        };
         let mut queued = col()
             .id("pending-queue")
             .max_h(px(112.))
             .overflow_y_scroll()
             .gap_1();
-        if !busy && !self.data().queue.is_empty() {
+        if !busy && !queue.is_empty() {
             queued = queued.child(self.button(
                 "resume",
                 I::Play,
@@ -31,7 +36,7 @@ impl Desk {
                 cx,
             ));
         }
-        for q in &self.data().queue {
+        for q in queue {
             queued = queued.child(
                 row()
                     .flex_shrink_0()
@@ -58,13 +63,14 @@ impl Desk {
                     )),
             );
         }
-        if !self.data().queue.is_empty() {
+        if !queue.is_empty() {
             area = area.child(queued);
         }
         let meta = self.data().catalog.metadata.get(&s.model);
         let count = self
-            .images
-            .get(&(self.host, self.id.clone()))
+            .blank()
+            .map(|d| &d.images)
+            .or_else(|| self.images.get(&(self.host, self.id.clone())))
             .map_or(0, Vec::len);
         if count > 0 {
             area = area.child(
@@ -85,6 +91,7 @@ impl Desk {
             .gap_2()
             .child(
                 Textarea::new(&self.editor)
+                    .disabled(self.sending())
                     .appearance(false)
                     .bordered(false),
             )
@@ -135,7 +142,7 @@ impl Desk {
                     d.child(
                         label(
                             format!(
-                                "{} {}{} · {} {}",
+                                "{} {}{}",
                                 tr("Context"),
                                 s.usage["total"],
                                 meta.and_then(|c| Some(format!(
@@ -143,17 +150,20 @@ impl Desk {
                                     c.window()?,
                                     c.usage_percent(s.usage["total"].as_u64()?)?
                                 )))
-                                .unwrap_or_default(),
-                                tr("Cached"),
-                                s.usage["cached"]
-                                    .as_u64()
-                                    .map_or("—".into(), |n| n.to_string())
+                                .unwrap_or_default()
                             ),
                             p.dim,
                         )
                         .truncate(),
                     )
                 })
+                .child(
+                    label(
+                        format!("·  {} {}", tr("Cached"), cache_rate(&s.usage)),
+                        p.dim,
+                    )
+                    .flex_shrink_0(),
+                )
                 .child(grow())
                 .child(
                     label(
@@ -369,36 +379,38 @@ impl Desk {
                             Do::Change("parameters".into(), "default".into()),
                         ));
                     }
-                    choices.extend([
-                        (I::Pencil, "Rename".into(), Do::Open(Menu::Rename)),
-                        (
-                            I::Pin,
-                            if s.pinned { "Unpin" } else { "Pin" }.into(),
-                            Do::Change("pinned".into(), (!s.pinned).to_string()),
-                        ),
-                        (I::GitFork, "Conversation Tree".into(), Do::Open(Menu::Tree)),
-                        (
-                            I::Layers,
-                            "Summarize context".into(),
-                            Do::Call(Request::Submit {
-                                branch: Some(s.branch),
-                                images: vec![],
-                                id: s.id.clone(),
-                                mode: "compact".into(),
-                                text: "Compact context".into(),
-                            }),
-                        ),
-                        (
-                            I::Copy,
-                            "Copy project path".into(),
-                            Do::Copy(s.path.clone()),
-                        ),
-                        (
-                            I::Archive,
-                            if s.archived { "Restore" } else { "Archive" }.into(),
-                            Do::Change("archived".into(), (!s.archived).to_string()),
-                        ),
-                    ]);
+                    if self.blank().is_none() {
+                        choices.extend([
+                            (I::Pencil, "Rename".into(), Do::Open(Menu::Rename)),
+                            (
+                                I::Pin,
+                                if s.pinned { "Unpin" } else { "Pin" }.into(),
+                                Do::Change("pinned".into(), (!s.pinned).to_string()),
+                            ),
+                            (I::GitFork, "Conversation Tree".into(), Do::Open(Menu::Tree)),
+                            (
+                                I::Layers,
+                                "Summarize context".into(),
+                                Do::Call(Request::Submit {
+                                    branch: Some(s.branch),
+                                    images: vec![],
+                                    id: s.id.clone(),
+                                    mode: "compact".into(),
+                                    text: "Compact context".into(),
+                                }),
+                            ),
+                            (
+                                I::Copy,
+                                "Copy project path".into(),
+                                Do::Copy(s.path.clone()),
+                            ),
+                            (
+                                I::Archive,
+                                if s.archived { "Restore" } else { "Archive" }.into(),
+                                Do::Change("archived".into(), (!s.archived).to_string()),
+                            ),
+                        ]);
+                    }
                     for e in &self.data().extensions {
                         if matches!(e.slot.as_str(), "panel" | "prompt") {
                             choices.push((
@@ -547,11 +559,13 @@ impl Render for Desk {
                             .truncate(),
                     )
                 })
-                .child(self.button("tree-page", I::GitFork, "", Do::Open(Menu::Tree), cx))
-                .child(self.button("tail", I::ArrowDown, "", Do::Bottom, cx))
+                .when(self.blank().is_none(), |d| {
+                    d.child(self.button("tree-page", I::GitFork, "", Do::Open(Menu::Tree), cx))
+                        .child(self.button("tail", I::ArrowDown, "", Do::Bottom, cx))
+                })
                 .child(self.button("more", I::Ellipsis, "", Do::Open(Menu::Actions), cx));
             main = main.child(header);
-            if self.data().id == self.id {
+            if self.blank().is_some() || self.data().id == self.id {
                 main = main.child(
                     list(
                         self.list.clone(),
@@ -644,11 +658,13 @@ impl Render for Desk {
                         "n" => Some(Do::Open(Menu::New)),
                         "b" => Some(Do::ToggleBar),
                         "k" => Some(Do::Open(Menu::Find)),
-                        "t" if s.current().is_some() => Some(Do::Open(if s.menu == Menu::Tree {
-                            Menu::Closed
-                        } else {
-                            Menu::Tree
-                        })),
+                        "t" if s.blank().is_none() && s.current().is_some() => {
+                            Some(Do::Open(if s.menu == Menu::Tree {
+                                Menu::Closed
+                            } else {
+                                Menu::Tree
+                            }))
+                        }
                         "m" if s.current().is_some_and(|s| !s.archived) => {
                             Some(Do::Open(Menu::Model))
                         }

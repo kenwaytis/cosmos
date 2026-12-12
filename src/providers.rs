@@ -13,15 +13,6 @@ use std::{
 mod center;
 pub(crate) use center::Channel;
 pub use center::{ChannelInfo, ModelPreferences};
-pub(crate) fn canonical(name: &str, cfg: &Config) -> String {
-    if let Some(id) = name.strip_prefix("ChatGPT/")
-        && !cfg.models.iter().any(|m| m.name == name)
-    {
-        format!("OpenAI/{id}")
-    } else {
-        name.into()
-    }
-}
 const CHAT: &str = "https://api.openai.com/v1/responses";
 const DEEP: &str = "https://api.deepseek.com/chat/completions";
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
@@ -225,7 +216,7 @@ impl Providers {
         let mut cat = Catalog {
             deepseek: v.key().is_some(),
             from_env: v.key.is_empty() && v.key().is_some(),
-            preferred: canonical(&v.preferred, cfg),
+            preferred: v.preferred.clone(),
             status: state.status.clone(),
             refreshed: state.refreshed,
             ..Default::default()
@@ -564,16 +555,15 @@ mod tests {
     use super::*;
     use serde_json::json;
     #[test]
-    fn subscription_alias_replays_only_for_same_account_and_maps_priority() -> Result<()> {
+    fn subscription_replays_only_for_same_account_and_maps_priority() -> Result<()> {
         let cfg = Config::parse(TEMPLATE)?;
         let mut m = cfg.models[0].clone();
         m.api = "chatgpt".into();
         m.account = "one".into();
         m.id = "example".into();
-        m.name = canonical("ChatGPT/example", &cfg);
-        assert_eq!(m.name, "OpenAI/example");
+        m.name = "OpenAI/example".into();
         let entry = Entry {
-            data: json!({"model":"ChatGPT/example","account":"one","provider":"chatgpt"}),
+            data: json!({"model":"OpenAI/example","model_id":"example","account":"one","provider":"chatgpt"}),
             ..Default::default()
         };
         assert!(m.matches_entry(&entry));
@@ -585,7 +575,7 @@ mod tests {
         assert_eq!(m.capabilities.recommended, Some(27000));
         m.effort = "high".into();
         m.fast = true;
-        let body = |m: &Model| model::body(m, "test", "", vec![], vec![]);
+        let body = |m: &Model| model::body(m, "test", vec![], vec![]);
         assert_eq!(body(&m)["service_tier"], "priority");
         assert_eq!(body(&m)["reasoning"]["effort"], "high");
         m.fast = false;

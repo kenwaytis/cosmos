@@ -18,7 +18,7 @@ mod tools;
 pub mod transport;
 
 pub const TEMPLATE: &str = include_str!("../config.example.toml");
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 pub fn home() -> PathBuf {
     std::env::var_os("COSMOS_HOME")
         .map(PathBuf::from)
@@ -138,6 +138,19 @@ impl Config {
                 "extra must be a table"
             );
             ensure!(
+                [
+                    "system",
+                    "instructions",
+                    "input",
+                    "messages",
+                    "tools",
+                    "developer"
+                ]
+                .iter()
+                .all(|key| m.extra.get(*key).is_none()),
+                "extra cannot replace history or native tools"
+            );
+            ensure!(
                 matches!(m.api.as_str(), "" | "openai" | "anthropic" | "responses"),
                 "unsupported API {}",
                 m.api
@@ -215,7 +228,6 @@ pub struct Session {
     pub queued: u32,
     pub tokens: u64,
     pub last: i64,
-    pub parent: Option<String>,
     #[serde(default)]
     pub activity: String,
     #[serde(default)]
@@ -250,7 +262,7 @@ pub enum Block {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Live {
-    // Short status for CLI and older clients. Never contains tool arguments.
+    // Short status for CLI. Never contains tool arguments.
     pub text: String,
     pub action: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -319,6 +331,18 @@ pub enum Request {
         model: String,
         title: String,
     },
+    /// Idempotency key is also the eventual session id, chosen by Desktop.
+    Start {
+        id: String,
+        path: String,
+        model: String,
+        effort: Option<String>,
+        fast: Option<bool>,
+        text: String,
+        mode: String,
+        #[serde(default)]
+        images: Vec<String>,
+    },
     Submit {
         #[serde(default)]
         branch: Option<i64>,
@@ -373,6 +397,7 @@ pub enum Request {
         expected: Option<i64>,
     },
     Extension {
+        project: Option<String>,
         id: String,
         name: String,
         input: String,

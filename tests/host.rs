@@ -33,7 +33,7 @@ impl Lab {
             .spawn()
             .unwrap();
         let start = Instant::now();
-        while !dir.path().join("sessions").exists() {
+        while !dir.path().join("sessions/v2").exists() {
             assert!(child.try_wait().unwrap().is_none());
             assert!(start.elapsed() < Duration::from_secs(10));
             thread::sleep(Duration::from_millis(25));
@@ -380,7 +380,7 @@ fn provider_stream_tool_result_and_usage() {
     assert_eq!(restored.sessions[0].head, 11);
     assert_eq!(restored.entries.last().unwrap().text, "完成");
     assert_eq!(
-        fs::read_dir(lab.dir.path().join("sessions"))
+        fs::read_dir(lab.dir.path().join("sessions/v2"))
             .unwrap()
             .count(),
         1
@@ -640,4 +640,89 @@ fn killed_host_does_not_reissue_inflight_request_or_start_paused_queue() {
         listener.accept().unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
     );
+}
+#[test]
+fn initialization_and_changes_are_branch_local_and_replayable() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut lab = Lab::new(&format!(
+        "instructions='fixed-agent'\n[[models]]\nname='fixture'\nid='fixture'\nurl='http://{}/chat'\n[[extensions]]\nname='repo'\nslot='context'\ndescription='repository'\ncommand='echo context-marker'\n",
+        listener.local_addr().unwrap()
+    ));
+    let path = lab.dir.path().join("project");
+    let skill = path.join(".agents/skills/review");
+    fs::create_dir_all(&skill).unwrap();
+    fs::write(
+        skill.join("SKILL.md"),
+        "---\ndescription: catalog-only\n---\nprivate-body",
+    )
+    .unwrap();
+    fs::write(path.join("AGENTS.md"), "initial-agents").unwrap();
+    let provider = thread::spawn(move || {
+        let mut bodies = Vec::new();
+        for _ in 0..6 {
+            let (mut stream, _) = listener.accept().unwrap();
+            bodies.push(provider_request(&stream));
+            let response = "data: {\"choices\":[{\"delta\":{\"content\":\"answer\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",response.len()).unwrap();
+        }
+        bodies
+    });
+    let id = "1234567890abcdef1234567890abcdef";
+    let start = |text: &str| json!({"op":"start","id":id,"path":path,"model":"fixture","text":text,"mode":"follow","images":[]});
+    let file = lab.dir.path().join(format!("sessions/v2/{id}.jsonl"));
+    assert!(!lab.relay(start("  ")).error.is_empty());
+    assert!(!file.exists());
+    for _ in 0..2 {
+        assert_eq!(lab.relay(start("/review first")).id, id);
+    }
+    lab.run(&["watch", id]);
+    assert!(!lab.relay(start("changed")).error.is_empty());
+    let original = fs::read_to_string(&file).unwrap();
+    let header: Value = serde_json::from_str(original.lines().next().unwrap()).unwrap();
+    let root = &header["initialization"]["message"];
+    assert_eq!(root["role"], "user");
+    let text = root["content"].as_str().unwrap();
+    assert!(
+        text.contains("initial-agents")
+            && text.contains("fixed-agent")
+            && text.contains("catalog-only")
+            && !text.contains("private-body")
+            && !text.contains("Date:")
+    );
+    let snapshot = lab.snapshot(id);
+    assert_eq!(snapshot.sessions[0].title, "/review first");
+    assert_eq!(snapshot.entries.len(), 2);
+    assert!(snapshot.entries[0].data.is_null());
+    fs::write(path.join("AGENTS.md"), "changed-agents").unwrap();
+    lab.server.kill().unwrap();
+    lab.server.wait().unwrap();
+    lab.server = Lab::serve(&lab.dir);
+    for args in [
+        vec!["send", id, "second"],
+        vec!["send", id, "/review third"],
+        vec!["compact", id],
+        vec!["send", id, "after"],
+        vec!["branch", id, "0", "new path"],
+    ] {
+        lab.run(&args);
+        lab.run(&["watch", id]);
+    }
+    assert!(fs::read_to_string(file).unwrap().starts_with(&original));
+    let bodies = provider.join().unwrap();
+    for body in &bodies {
+        assert_eq!(body["messages"][0], *root);
+        assert!(body.get("system").is_none() && body.get("instructions").is_none());
+        assert_eq!(body.to_string().matches("fixed-agent").count(), 1);
+    }
+    let rows = |i: usize| bodies[i]["messages"].as_array().unwrap();
+    assert_eq!(rows(0)[1]["content"], "/review first");
+    assert!(rows(1).starts_with(rows(0)) && rows(2).starts_with(rows(1)));
+    for term in ["changed-agents", "context-marker", "private-body"] {
+        assert_eq!(bodies[2].to_string().matches(term).count(), 1);
+    }
+    assert_eq!(rows(3).len(), 2);
+    assert!(bodies[3].get("tools").is_none());
+    assert_eq!(rows(4)[1]["content"], "answer");
+    assert_eq!(rows(5)[1]["content"], "new path");
+    assert!(!bodies[5].to_string().contains("private-body"));
 }

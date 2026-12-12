@@ -59,7 +59,12 @@ pub fn history(entries: &[Entry], model: &Model) -> Vec<Value> {
         .unwrap_or(0);
     for (i, e) in entries.iter().enumerate().skip(start) {
         match e.kind.as_str() {
-            "user" | "summary" => result.push(message(e, "user", vision)),
+            "user" | "summary" => {
+                result.push(message(e, "user", vision));
+                for update in e.data["context"].as_array().into_iter().flatten() {
+                    result.push(json!({"role":"user","content":update["content"]}));
+                }
+            }
             "assistant" => {
                 let mut msg = message(e, "assistant", false);
                 let same = model.matches_entry(e);
@@ -154,7 +159,8 @@ fn anthropic(messages: Vec<Value>) -> Vec<Value> {
             }
             s(&m["role"])
         };
-        if let Some(last) = out.last_mut()
+        if m["role"] == "tool"
+            && let Some(last) = out.last_mut()
             && last["role"] == role
         {
             last["content"].as_array_mut().unwrap().extend(blocks);
@@ -187,21 +193,14 @@ fn responses(messages: Vec<Value>) -> Vec<Value> {
     }
     out
 }
-pub(crate) fn body(
-    m: &Model,
-    id: &str,
-    system: &str,
-    mut messages: Vec<Value>,
-    defs: Vec<Value>,
-) -> Value {
+pub(crate) fn body(m: &Model, id: &str, messages: Vec<Value>, defs: Vec<Value>) -> Value {
     let claude = m.api == "anthropic";
     let resp = matches!(m.api.as_str(), "responses" | "chatgpt");
     let mut b = if claude {
-        json!({"model":m.id,"stream":true,"max_tokens":8192,"system":system,"messages":anthropic(messages)})
+        json!({"model":m.id,"stream":true,"max_tokens":8192,"messages":anthropic(messages)})
     } else if resp {
-        json!({"model":m.id,"stream":true,"store":false,"instructions":system,"input":responses(messages),"include":["reasoning.encrypted_content"],"prompt_cache_key":format!("cosmos-{id}")})
+        json!({"model":m.id,"stream":true,"store":false,"input":responses(messages),"include":["reasoning.encrypted_content"],"prompt_cache_key":format!("cosmos-{id}")})
     } else {
-        messages.insert(0, json!({"role":"system","content":system}));
         let mut b = json!({"model":m.id,"messages":messages,"stream":true});
         if m.stream_usage {
             b["stream_options"] = json!({"include_usage":true});
@@ -560,7 +559,7 @@ mod tests {
         let entries = [
             Entry {
                 kind: "assistant".into(),
-                data: json!({"model":m.name,"account":"account1","reasoning":a.reasoning,"calls":a.calls.into_values().collect::<Vec<_>>(),"output":a.items.into_values().collect::<Vec<_>>()}),
+                data: json!({"model":m.name,"provider":m.api,"model_id":m.id,"account":"account1","reasoning":a.reasoning,"calls":a.calls.into_values().collect::<Vec<_>>(),"output":a.items.into_values().collect::<Vec<_>>()}),
                 ..Default::default()
             },
             Entry {
@@ -570,13 +569,7 @@ mod tests {
                 ..Default::default()
             },
         ];
-        let req = body(
-            &m,
-            "s",
-            "sys",
-            history(&entries, &m),
-            tools::definitions(&cfg),
-        );
+        let req = body(&m, "s", history(&entries, &m), tools::definitions(&cfg));
         assert_eq!(req["input"][0], thought);
         assert_eq!(req["input"][1], call);
         assert_eq!(req["input"][2]["output"][1]["type"], "input_image");
@@ -616,27 +609,15 @@ mod tests {
         let entries = [Entry {
             kind: "assistant".into(),
             text: "result".into(),
-            data: json!({"model":m.name,"reasoning":"prior"}),
+            data: json!({"model":m.name,"provider":m.api,"model_id":m.id,"account":m.account,"reasoning":"prior"}),
             ..Default::default()
         }];
-        let b = body(
-            &m,
-            "s",
-            "system",
-            history(&entries, &m),
-            tools::definitions(&cfg),
-        );
-        assert_eq!(b["messages"][1]["reasoning_content"], "prior");
+        let b = body(&m, "s", history(&entries, &m), tools::definitions(&cfg));
+        assert_eq!(b["messages"][0]["reasoning_content"], "prior");
         assert_eq!(b["thinking"]["type"], "enabled");
         assert_eq!(b["reasoning_effort"], "high");
         m.effort = "none".into();
-        let b = body(
-            &m,
-            "s",
-            "system",
-            history(&entries, &m),
-            tools::definitions(&cfg),
-        );
+        let b = body(&m, "s", history(&entries, &m), tools::definitions(&cfg));
         assert_eq!(b["thinking"]["type"], "disabled");
         assert!(b.get("reasoning_effort").is_none());
         Ok(())

@@ -384,18 +384,27 @@ impl Desk {
                         tr(name).into()
                     })),
             )
-            .child(label(clock(e.at), p.soft).flex_shrink_0())
-            .when(!user, |d| d.child(grow()))
+            .child(label(clock(e.at), p.soft).flex_shrink_0());
+        let actions = row()
+            .gap_1()
+            .child(
+                self.button(("copy", ix), I::Copy, "", Do::Copy(text.to_owned()), cx)
+                    .h(px(24.))
+                    .px_1(),
+            )
             .when(e.id > 0, |d| {
-                d.child(self.button(
-                    ("fork", ix),
-                    I::GitFork,
-                    "",
-                    Do::Tree(tree::Action::Locate(e.id)),
-                    cx,
-                ))
-            })
-            .child(self.button(("copy", ix), I::Copy, "", Do::Copy(text.to_owned()), cx));
+                d.child(
+                    self.button(
+                        ("fork", ix),
+                        I::GitFork,
+                        "",
+                        Do::Tree(tree::Action::Locate(e.id)),
+                        cx,
+                    )
+                    .h(px(24.))
+                    .px_1(),
+                )
+            });
         let mut item = item
             .py_2()
             .gap_1()
@@ -407,30 +416,35 @@ impl Desk {
         if matches!(kind, "assistant" | "summary")
             || kind == "partial" && e.data["blocks"].is_array()
         {
-            item.child(self.markdown(ix, "body", text))
+            item.child(self.markdown(ix, "body", text)).child(actions)
         } else {
-            item.child(
-                div()
-                    .min_w_0()
-                    .max_w_full()
-                    .overflow_hidden()
-                    .when(user, |d| {
-                        d.max_w(relative(0.86))
-                            .bg(rgb(p.sidebar))
-                            .rounded_lg()
-                            .px_3()
-                            .py_2()
-                    })
-                    .when(kind == "error", |d| d.text_color(rgb(p.red)))
-                    .when(matches!(kind, "command" | "output"), |d| {
-                        d.font_family(mono()).text_size(px(13.))
-                    })
-                    .child(if matches!(kind, "error" | "notice") {
-                        diagnostic(text)
-                    } else {
-                        text.to_owned()
-                    }),
-            )
+            let body = div()
+                .min_w_0()
+                .max_w_full()
+                .overflow_hidden()
+                .when(user, |d| d.bg(rgb(p.sidebar)).rounded_lg().px_3().py_2())
+                .when(kind == "error", |d| d.text_color(rgb(p.red)))
+                .when(matches!(kind, "command" | "output"), |d| {
+                    d.font_family(mono()).text_size(px(13.))
+                })
+                .child(if matches!(kind, "error" | "notice") {
+                    diagnostic(text)
+                } else {
+                    text.to_owned()
+                });
+            if user {
+                item.child(
+                    col()
+                        .max_w(relative(0.86))
+                        .min_w_0()
+                        .items_start()
+                        .gap_1()
+                        .child(body)
+                        .child(actions),
+                )
+            } else {
+                item.child(body).child(actions)
+            }
         }
     }
 }

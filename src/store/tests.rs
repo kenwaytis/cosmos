@@ -3,7 +3,12 @@ use std::time::Instant;
 fn session() -> Result<(tempfile::TempDir, Store, String)> {
     let dir = tempfile::tempdir()?;
     let mut store = Store::at(dir.path())?;
-    let id = store.create(".", "test", "fixture")?;
+    let id = store.create(
+        ".",
+        "test",
+        "fixture",
+        context::Initialization::new(".", ""),
+    )?;
     Ok((dir, store, id))
 }
 #[test]
@@ -12,9 +17,9 @@ fn branches_survive_restart_and_compact_only_ancestors() -> Result<()> {
     for text in ["root", "first", "second"] {
         store.push(&id, "user", text, Value::Null)?;
     }
-    store.push(&id, "summary", "A", json!({"firstKept":3,"retain":1}))?;
+    store.push(&id, "summary", "A", json!({"firstKept":3}))?;
     store.push(&id, "user", "third", Value::Null)?;
-    store.push(&id, "summary", "A2", json!({"firstKept":3,"retain":2}))?;
+    store.push(&id, "summary", "A2", json!({"firstKept":3}))?;
     let texts = |s: &Store| {
         s.context(&id)
             .unwrap()
@@ -198,50 +203,6 @@ fn large_session_index_and_delta() -> Result<()> {
     Ok(())
 }
 #[test]
-fn legacy_import_keeps_projects_queue_settings_and_original() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let db = dir.path().join("history.sqlite3");
-    let code = r#"import sqlite3,sys
-c=sqlite3.connect(sys.argv[1]);c.executescript('''
-CREATE TABLE sessions(id,path,title,model,state,updated,pinned,archived,tokens,parent);
-INSERT INTO sessions VALUES('old','/project','kept','m','stopped',55,1,0,17,NULL);
-CREATE TABLE entries(seq,sid,at,kind,text,data);
-INSERT INTO entries VALUES(7,'old',12,'user','question','null'),(9,'old',14,'summary','sum','{"retain":1}');
-CREATE TABLE queue(id,sid,text,mode,images);
-INSERT INTO queue VALUES(33,'old','pending','follow','["image"]');
-CREATE TABLE overrides(sid,route,effort,fast);
-INSERT INTO overrides VALUES('old','x','low',0);
-''');c.close()"#;
-    let python = if cfg!(windows) { "python" } else { "python3" };
-    assert!(
-        std::process::Command::new(python)
-            .args(["-I", "-c", code])
-            .arg(&db)
-            .status()?
-            .success()
-    );
-    let raw = fs::read(&db)?;
-    let mut store = Store::at(dir.path())?;
-    let s = store.get("old")?;
-    assert_eq!(s.path, "/project");
-    assert!(s.pinned);
-    assert_eq!(s.updated, 55);
-    assert_eq!(s.tokens, 17);
-    assert_eq!(s.queued, 1);
-    assert_eq!(store.context("old")?[1].text, "question");
-    assert_eq!(store.log("old")?.overrides["x"].1, Some(false));
-    assert_eq!(store.take("old", false)?.unwrap().id, 33);
-    assert_eq!(store.context("old")?[2].data["images"][0], "image");
-    drop(store);
-    let mut restored = Store::at(dir.path())?;
-    assert_eq!(restored.get("old")?.queued, 0);
-    restored.enqueue("old", "later".into(), "follow".into(), vec![], None)?;
-    assert!(restored.pending("old")?[0].id > 33);
-    assert!(restored.drop_pending("old", 33).is_err());
-    assert_eq!(raw, fs::read(&db)?);
-    Ok(())
-}
-#[test]
 fn invalid_parent_or_newer_format_is_never_repaired_by_guessing() -> Result<()> {
     let (dir, mut store, id) = session()?;
     store.push(&id, "user", "first", Value::Null)?;
@@ -249,7 +210,7 @@ fn invalid_parent_or_newer_format_is_never_repaired_by_guessing() -> Result<()> 
     drop(store);
     let data = fs::read_to_string(&file)?;
     for broken in [
-        data.replace("\"version\":1", "\"version\":2"),
+        data.replace("\"version\":2", "\"version\":3"),
         data.replace("\"parentId\":0", "\"parentId\":5"),
         data.replace("\"seq\":1", "\"seq\":8"),
     ] {
@@ -260,12 +221,17 @@ fn invalid_parent_or_newer_format_is_never_repaired_by_guessing() -> Result<()> 
     Ok(())
 }
 #[test]
-fn failed_import_does_not_publish_a_partial_directory() -> Result<()> {
+fn old_storage_is_not_opened_or_modified() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let source = dir.path().join("history.sqlite3");
-    fs::write(&source, b"invalid database")?;
-    assert!(Store::at(dir.path()).is_err());
-    assert!(!dir.path().join("sessions").exists());
-    assert_eq!(fs::read(&source)?, b"invalid database");
+    let old = dir.path().join("sessions/old.jsonl");
+    fs::create_dir(dir.path().join("sessions"))?;
+    for path in [&source, &old] {
+        fs::write(path, b"old data")?;
+    }
+    assert!(Store::at(dir.path())?.all()?.is_empty());
+    for path in [&source, &old] {
+        assert_eq!(fs::read(path)?, b"old data");
+    }
     Ok(())
 }

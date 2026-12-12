@@ -61,12 +61,10 @@ impl Capability {
 }
 impl Model {
     pub(crate) fn matches_entry(&self, e: &Entry) -> bool {
-        let name = e.data["model"].as_str().unwrap_or_default();
-        (name == self.name
-            || (self.api == "chatgpt" && name.strip_prefix("ChatGPT/") == Some(&self.id)))
-            && e.data["account"].as_str().unwrap_or_default() == self.account
-            && (e.data["provider"].is_null() || e.data["provider"] == self.api)
-            && (e.data["model_id"].is_null() || e.data["model_id"] == self.id)
+        e.data["model"] == self.name
+            && e.data["account"] == self.account
+            && e.data["provider"] == self.api
+            && e.data["model_id"] == self.id
     }
 }
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
