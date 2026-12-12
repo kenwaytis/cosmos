@@ -1,5 +1,5 @@
 //! Journal rows are immutable. A summary replaces only a prefix of the active
-//! projection. Its tail count (rather than row IDs) survives copying to a fork.
+//! projection. A retained tail starts on an ancestor user or assistant node.
 use crate::*;
 use serde_json::json;
 pub struct Plan {
@@ -50,12 +50,12 @@ pub fn project(
     let budget = cap.saturating_sub(overhead).max(256) >> pressure;
     let mut tokens = 0;
     let mut bytes = 0;
-    let summary_seq = entries
+    let summary_id = entries
         .first()
         .filter(|e| e.kind == "summary")
-        .map_or(0, |e| e.seq);
+        .map_or(0, |e| e.id);
     for e in entries {
-        if e.seq > summary_seq
+        if e.id > summary_id
             && e.kind == "assistant"
             && m.matches_entry(e)
             && let Some(total) = e.data["usage"]["total"].as_u64().filter(|n| *n > 0)
@@ -117,10 +117,22 @@ pub fn project(
     // no executable tool calls. Bound each excerpt if switching to a small model.
     let mut transcript = String::new();
     let per = (budget as usize / cut.max(1)).clamp(100, 48000);
-    for e in &entries[..cut] {
+    for (index, e) in entries[..cut].iter().enumerate() {
         let mut detail = e.text.clone();
-        if e.kind == "assistant" && e.data["calls"].as_array().is_some_and(|a| !a.is_empty()) {
+        if e.kind == "assistant"
+            && let Some(calls) = e.data["calls"].as_array().filter(|a| !a.is_empty())
+        {
             detail.push_str(&e.data["calls"].to_string());
+            let results = &entries[index + 1..cut];
+            for call in calls {
+                if !results
+                    .iter()
+                    .take_while(|r| r.kind == "tool")
+                    .any(|r| r.data["id"] == call["id"])
+                {
+                    detail.push_str(&format!("\nTool {}: {}", call["id"], model::UNKNOWN_RESULT));
+                }
+            }
         }
         if let Some(n) = e.data["name"].as_str() {
             detail = format!("{n}: {detail}");
@@ -214,13 +226,13 @@ mod tests {
         m.capabilities.context = Some(1000000);
         let mut e = vec![
             Entry {
-                seq: 1,
+                id: 1,
                 kind: "user".into(),
                 text: "a".repeat(26000),
                 ..Default::default()
             },
             Entry {
-                seq: 2,
+                id: 2,
                 kind: "user".into(),
                 text: "b".repeat(12000),
                 ..Default::default()
@@ -229,14 +241,14 @@ mod tests {
         let plan = project(&e, &m, "", &[], false, 0)?;
         assert_eq!(plan.retain, 1);
         e[0] = Entry {
-            seq: 3,
+            id: 3,
             kind: "summary".into(),
             text: "brief".into(),
             ..Default::default()
         };
         assert!(!project(&e, &m, "", &[], false, 0)?.compact);
         e[1] = Entry {
-            seq: 2,
+            id: 2,
             kind: "assistant".into(),
             text: "brief".into(),
             data: json!({"model":m.name,"usage":{"total":11000}}),

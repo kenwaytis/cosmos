@@ -33,7 +33,7 @@ impl Lab {
             .spawn()
             .unwrap();
         let start = Instant::now();
-        while !dir.path().join("history.sqlite3").exists() {
+        while !dir.path().join("sessions").exists() {
             assert!(child.try_wait().unwrap().is_none());
             assert!(start.elapsed() < Duration::from_secs(10));
             thread::sleep(Duration::from_millis(25));
@@ -55,6 +55,23 @@ impl Lab {
         );
         String::from_utf8(o.stdout).unwrap().trim().into()
     }
+    // `connect` is the same ordered, stateless relay invoked by SSH.
+    fn relay(&self, req: Value) -> Reply {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_cosmos"))
+            .arg("connect")
+            .env("COSMOS_HOME", self.dir.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(
+            child.stdin.take().unwrap(),
+            "{}",
+            json!([cosmos_agent::VERSION, req])
+        )
+        .unwrap();
+        serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap()
+    }
     fn snapshot(&self, id: &str) -> cosmos_agent::Snapshot {
         serde_json::from_str::<Reply>(&self.run(&["show", id, "--json"]))
             .unwrap()
@@ -69,7 +86,7 @@ impl Drop for Lab {
     }
 }
 #[test]
-fn parallel_sessions_queue_cancel_resume_and_fork() {
+fn parallel_sessions_queue_cancel_resume_and_jump() {
     let lab = Lab::new(TEMPLATE);
     let a = lab.run(&["new"]);
     let b = lab.run(&["new"]);
@@ -85,6 +102,22 @@ fn parallel_sessions_queue_cancel_resume_and_fork() {
     let s = lab.snapshot(&a);
     assert_eq!(s.queue.len(), 1);
     assert_eq!(s.live.action, "Shell");
+    let tree = lab.relay(json!({"op":"tree","id":a}));
+    assert_eq!(tree.tree.len(), 1);
+    assert!(
+        !lab.relay(json!({"op":"jump","id":a,"node":0}))
+            .error
+            .is_empty()
+    );
+    assert_eq!(
+        lab.snapshot(&a)
+            .sessions
+            .iter()
+            .find(|s| s.id == a)
+            .unwrap()
+            .head,
+        tree.head
+    );
     lab.run(&["stop", &a]);
     let start = Instant::now();
     while lab
@@ -99,7 +132,8 @@ fn parallel_sessions_queue_cancel_resume_and_fork() {
     assert_eq!(lab.snapshot(&a).queue.len(), 1);
     lab.run(&["resume", &a]);
     assert!(lab.run(&["watch", &a]).contains("resumed"));
-    let f = lab.run(&["fork", &b]);
+    let f = lab.run(&["jump", &b, "2"]);
+    assert_eq!(b, f);
     assert_eq!(lab.snapshot(&f).entries.len(), 2);
     lab.run(&["set", &f, "archived", "true"]);
     assert!(!lab.run(&["ls"]).contains(&f));
@@ -116,8 +150,13 @@ fn bridge_accepts_multiple_frames_and_reports_version_mismatch() {
         .spawn()
         .unwrap();
     let mut input = proc.stdin.take().unwrap();
-    writeln!(input, "{}", json!([1,{"op":"browse","path":"relative"}])).unwrap();
-    for v in [999, 1] {
+    writeln!(
+        input,
+        "{}",
+        json!([cosmos_agent::VERSION,{"op":"browse","path":"relative"}])
+    )
+    .unwrap();
+    for v in [999, cosmos_agent::VERSION] {
         writeln!(
             input,
             "{}",
@@ -154,11 +193,11 @@ fn extension_actions_and_invalid_reload_keep_previous_configuration() {
         .spawn()
         .unwrap();
     let mut input = proc.stdin.take().unwrap();
-    writeln!(input, "{}", json!([1,{"op":"reload"}])).unwrap();
+    writeln!(input, "{}", json!([cosmos_agent::VERSION,{"op":"reload"}])).unwrap();
     writeln!(
         input,
         "{}",
-        json!([1,{"op":"sync","id":id,"after":0,"revision":0}])
+        json!([cosmos_agent::VERSION,{"op":"sync","id":id,"after":0,"revision":0}])
     )
     .unwrap();
     drop(input);
@@ -196,11 +235,11 @@ fn provider_request(stream: &std::net::TcpStream) -> Value {
 fn provider_stream_tool_result_and_usage() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let lab = Lab::new(&format!(
+    let mut lab = Lab::new(&format!(
         "[[models]]\nname='fixture'\nid='fixture'\nurl='http://127.0.0.1:{port}/chat'\n"
     ));
     let provider = thread::spawn(move || {
-        for i in 0..2 {
+        for i in 0..5 {
             let (mut stream, _) = listener.accept().unwrap();
             let body = provider_request(&stream);
             assert_eq!(body["tools"].as_array().unwrap().len(), 6);
@@ -212,6 +251,29 @@ fn provider_stream_tool_result_and_usage() {
                     ("edit",json!({"path":"check.txt","old":"你好","new":"你好！"})),
                 ].into_iter().enumerate().map(|(i,(name,args))| json!({"index":i,"id":format!("c{i}"),"function":{"name":name,"arguments":args.to_string()}})).collect::<Vec<_>>();
                 json!({"choices":[{"delta":{"tool_calls":calls},"finish_reason":"tool_calls"}]})
+            } else if i >= 2 {
+                let messages = body["messages"].as_array().unwrap();
+                if i == 2 {
+                    assert_eq!(messages.len(), 5);
+                    assert_eq!(messages[2]["tool_calls"].as_array().unwrap().len(), 1);
+                    assert_eq!(messages[3]["tool_call_id"], "c0");
+                    assert!(
+                        messages[3]["content"]
+                            .as_str()
+                            .unwrap()
+                            .contains("permission")
+                    );
+                    assert_eq!(messages[4]["content"], "inspect only");
+                } else if i == 3 {
+                    assert_eq!(messages.len(), 2);
+                    assert_eq!(messages[1]["content"], "edited");
+                } else {
+                    assert_eq!(messages.len(), 3);
+                    assert_eq!(messages[1]["content"], "create check.txt");
+                    assert_eq!(messages[2]["content"], "new direction");
+                    assert!(!body.to_string().contains("private-tag"));
+                }
+                json!({"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]})
             } else {
                 let messages = body["messages"].as_array().unwrap();
                 let results = &messages[messages.len() - 4..];
@@ -243,13 +305,85 @@ fn provider_stream_tool_result_and_usage() {
     });
     let id = lab.run(&["run", "create check.txt", "--detach"]);
     lab.run(&["watch", &id]);
-    provider.join().unwrap();
+
     let s = lab.snapshot(&id);
     assert_eq!(s.sessions[0].tokens, 42);
     assert_eq!(s.entries.last().unwrap().text, "完成");
     assert_eq!(
         fs::read_to_string(lab.dir.path().join("check.txt")).unwrap(),
         "你好！"
+    );
+
+    let tree = lab.relay(json!({"op":"tree","id":id}));
+    assert_eq!(tree.head, 11);
+    assert_eq!(tree.tree[2].kind, "call");
+    let preview = lab.relay(json!({"op":"preview","id":id,"node":3}));
+    assert_eq!(preview.head, 11);
+    assert_eq!(preview.preview.unwrap().parent, 2);
+    assert_eq!(lab.snapshot(&id).sessions[0].head, 11);
+    fs::write(lab.dir.path().join("check.txt"), "sentinel").unwrap();
+    lab.run(&["jump", &id, "3"]);
+    let delta = lab
+        .relay(json!({"op":"sync","id":id,"after":s.sessions[0].last,"revision":0}))
+        .snapshot
+        .unwrap();
+    assert!(delta.reset);
+    assert_eq!(delta.entries.len(), 2);
+    assert_eq!(delta.entries[1].data["calls"].as_array().unwrap().len(), 1);
+    assert!(delta.entries[1].data.get("output").is_none());
+    assert_eq!(delta.entries[1].data["calls"][0]["nodeId"], 3);
+    let stale = lab.relay(json!({"op":"submit","id":id,"branch":0,"mode":"follow","text":"stale"}));
+    assert!(stale.error.contains("Branch changed"));
+    lab.run(&["send", &id, "inspect only"]);
+    lab.run(&["watch", &id]);
+    assert_eq!(
+        fs::read_to_string(lab.dir.path().join("check.txt")).unwrap(),
+        "sentinel"
+    );
+    lab.run(&["edit", &id, "1", "edited"]);
+    lab.run(&["watch", &id]);
+    let edited = lab.snapshot(&id);
+    assert_eq!(edited.entries.len(), 2);
+    assert_eq!(edited.entries[0].parent, 0);
+    assert_eq!(edited.sessions.len(), 1);
+    assert!(lab.run(&["tree", &id]).contains("create check.txt"));
+    let last = edited.sessions[0].last;
+    lab.run(&["label", &id, "1", "private-tag"]);
+    let labeled = lab.relay(json!({"op":"tree","id":id}));
+    assert_eq!(labeled.head, edited.sessions[0].head);
+    assert!(labeled.tree_cursor.unwrap() > last);
+    assert_eq!(labeled.tree[0].label, "private-tag");
+    assert!(labeled.tree[0].at > 0);
+    let stale = lab.relay(json!({"op":"branch","id":id,"node":1,"expected":11,"text":"blocked"}));
+    assert!(stale.error.contains("Head changed"));
+    lab.run(&[
+        "branch",
+        &id,
+        "1",
+        "new direction",
+        "--expected",
+        &labeled.head.to_string(),
+    ]);
+    lab.run(&["watch", &id]);
+    provider.join().unwrap();
+    let branch = lab.snapshot(&id);
+    assert_eq!(branch.entries[1].parent, 1);
+    assert_eq!(branch.entries[1].text, "new direction");
+    lab.run(&["jump", &id, "11"]);
+    lab.server.kill().unwrap();
+    lab.server.wait().unwrap();
+    lab.server = Lab::serve(&lab.dir);
+    let restored = lab.snapshot(&id);
+    assert!(lab.run(&["tree", &id]).contains("private-tag"));
+    lab.run(&["label", &id, "1"]);
+    assert!(!lab.run(&["tree", &id]).contains("private-tag"));
+    assert_eq!(restored.sessions[0].head, 11);
+    assert_eq!(restored.entries.last().unwrap().text, "完成");
+    assert_eq!(
+        fs::read_dir(lab.dir.path().join("sessions"))
+            .unwrap()
+            .count(),
+        1
     );
 }
 #[test]
@@ -313,7 +447,7 @@ fn compatible_channel_round_trip_and_host_owned_preferences() {
         writeln!(
             child.stdin.take().unwrap(),
             "{}",
-            json!([1,{"op":"provider","action":action,"value":value}])
+            json!([cosmos_agent::VERSION,{"op":"provider","action":action,"value":value}])
         )
         .unwrap();
         serde_json::from_slice::<Reply>(&child.wait_with_output().unwrap().stdout)
@@ -471,4 +605,39 @@ fn stop_preserves_visible_blocks_without_executing_pending_calls() {
     }
     assert!(!lab.dir.path().join("not-written").exists());
     assert!(!s.entries.iter().any(|e| e.kind == "tool"));
+}
+
+#[test]
+fn killed_host_does_not_reissue_inflight_request_or_start_paused_queue() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut lab = Lab::new(&format!(
+        "[[models]]\nname='fixture'\nid='fixture'\nurl='http://127.0.0.1:{port}/chat'\n"
+    ));
+    let id = lab.run(&["run", "in-flight", "--detach"]);
+    let (stream, _) = listener.accept().unwrap();
+    provider_request(&stream);
+    lab.run(&["shell", &id, "echo explicitly-resumed"]);
+    let running = lab.snapshot(&id);
+    assert_eq!(running.sessions[0].worker, Some(1));
+    assert_eq!(running.queue.len(), 1);
+    lab.server.kill().unwrap();
+    lab.server.wait().unwrap();
+    drop(stream);
+    lab.server = Lab::serve(&lab.dir);
+    let paused = lab.snapshot(&id);
+    assert_eq!(paused.sessions[0].state, "interrupted");
+    assert_eq!(paused.sessions[0].worker, None);
+    assert_eq!(paused.entries.len(), 2);
+    assert_eq!(paused.entries[1].kind, "error");
+    assert_eq!(paused.queue[0].id, running.queue[0].id);
+    let rejected = lab.relay(json!({"op":"jump","id":id,"node":1}));
+    assert!(!rejected.error.is_empty());
+    lab.run(&["resume", &id]);
+    assert!(lab.run(&["watch", &id]).contains("explicitly-resumed"));
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
 }

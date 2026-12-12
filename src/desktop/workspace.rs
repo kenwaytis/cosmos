@@ -185,6 +185,7 @@ impl Desk {
             Menu::Dispatch => "Run across projects",
             Menu::Rename => "Rename session",
             Menu::Find => "Find a session",
+            Menu::Tree => unreachable!("tree is a workspace page"),
             Menu::Actions => "Session actions",
             Menu::Settings(page) => return self.settings_window(*page, cx),
             Menu::Model | Menu::Effort => return self.model_popup(win, cx),
@@ -232,7 +233,7 @@ impl Desk {
                         choices.push((
                             I::Search,
                             e.text.replace('\n', " "),
-                            Do::Jump(id.clone(), e.seq),
+                            Do::InspectHit(id.clone(), e.id),
                         ));
                     }
                     for (n, m) in self.machines.iter().enumerate() {
@@ -375,18 +376,12 @@ impl Desk {
                             if s.pinned { "Unpin" } else { "Pin" }.into(),
                             Do::Change("pinned".into(), (!s.pinned).to_string()),
                         ),
-                        (
-                            I::GitFork,
-                            "Fork entire session".into(),
-                            Do::Call(Request::Fork {
-                                id: s.id.clone(),
-                                through: 0,
-                            }),
-                        ),
+                        (I::GitFork, "Conversation Tree".into(), Do::Open(Menu::Tree)),
                         (
                             I::Layers,
                             "Summarize context".into(),
                             Do::Call(Request::Submit {
+                                branch: Some(s.branch),
                                 images: vec![],
                                 id: s.id.clone(),
                                 mode: "compact".into(),
@@ -415,6 +410,7 @@ impl Desk {
                     }
                 }
             }
+            Menu::Tree => unreachable!(),
             Menu::Panel(_) => {
                 content = content
                     .child(div().font_family(mono()).child(self.panel.clone()))
@@ -521,7 +517,9 @@ impl Render for Desk {
                 .child(self.button("new-mini", I::Plus, "", Do::Open(Menu::New), cx))
                 .child(self.button("home-mini", I::LayoutGrid, "", Do::Home, cx));
         }
-        if let Some(s) = self.current() {
+        if self.menu == Menu::Tree {
+            main = main.child(self.tree_page(win, cx));
+        } else if let Some(s) = self.current() {
             header = header
                 .when(!narrow, |d| {
                     d.child(
@@ -549,6 +547,7 @@ impl Render for Desk {
                             .truncate(),
                     )
                 })
+                .child(self.button("tree-page", I::GitFork, "", Do::Open(Menu::Tree), cx))
                 .child(self.button("tail", I::ArrowDown, "", Do::Bottom, cx))
                 .child(self.button("more", I::Ellipsis, "", Do::Open(Menu::Actions), cx));
             main = main.child(header);
@@ -605,6 +604,7 @@ impl Render for Desk {
                     || s.field.read(cx).is_composing()
                     || s.key.read(cx).is_composing()
                     || s.task.read(cx).is_composing()
+                    || s.edit.read(cx).is_composing()
                     || s.settings.composing(cx)
                 {
                     return;
@@ -631,6 +631,11 @@ impl Render for Desk {
                     }
                 } else if matches!(s.menu, Menu::Model | Menu::Effort) {
                     s.model_key(&k.key, cx)
+                } else if k.key == "escape"
+                    && s.menu == Menu::Tree
+                    && s.tree.mode != tree::Mode::Read
+                {
+                    Some(Do::Tree(tree::Action::Compose(tree::Mode::Read)))
                 } else if k.key == "escape" && s.menu != Menu::Closed {
                     Some(Do::Open(Menu::Closed))
                 } else if k.modifiers.control || k.modifiers.platform {
@@ -639,6 +644,11 @@ impl Render for Desk {
                         "n" => Some(Do::Open(Menu::New)),
                         "b" => Some(Do::ToggleBar),
                         "k" => Some(Do::Open(Menu::Find)),
+                        "t" if s.current().is_some() => Some(Do::Open(if s.menu == Menu::Tree {
+                            Menu::Closed
+                        } else {
+                            Menu::Tree
+                        })),
                         "m" if s.current().is_some_and(|s| !s.archived) => {
                             Some(Do::Open(Menu::Model))
                         }
@@ -657,7 +667,7 @@ impl Render for Desk {
             root = root.child(self.sidebar(cx));
         }
         root = root.child(main);
-        if self.menu != Menu::Closed {
+        if !matches!(self.menu, Menu::Closed | Menu::Tree) {
             root = root.child(self.popup(win, cx));
         }
         root

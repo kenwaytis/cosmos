@@ -18,7 +18,7 @@ mod tools;
 pub mod transport;
 
 pub const TEMPLATE: &str = include_str!("../config.example.toml");
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub fn home() -> PathBuf {
     std::env::var_os("COSMOS_HOME")
         .map(PathBuf::from)
@@ -196,7 +196,14 @@ fn valid_name(s: &str) -> bool {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct Session {
+    /// Stable node id; zero is the virtual root. `last` is a log cursor, not a node.
+    pub head: i64,
+    /// Input anchoring the running turn; never a client preview cursor.
+    pub worker: Option<i64>,
+    /// Log cursor of the last explicit path change (including edits).
+    pub branch: i64,
     pub id: String,
     pub path: String,
     pub title: String,
@@ -222,7 +229,9 @@ pub struct Session {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Entry {
-    pub seq: i64,
+    #[serde(default, rename = "parentId")]
+    pub parent: i64,
+    pub id: i64,
     pub at: i64,
     pub kind: String,
     pub text: String,
@@ -257,7 +266,23 @@ pub struct Pending {
     pub mode: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TreeNode {
+    pub at: i64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    pub id: i64,
+    #[serde(rename = "parentId")]
+    pub parent: i64,
+    pub kind: String,
+    pub preview: String,
+    pub failed: bool,
+    pub active: bool,
+    pub depth: usize,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Snapshot {
+    #[serde(default)]
+    pub reset: bool,
     pub revision: u64,
     pub sessions: Vec<Session>,
     pub models: Vec<String>,
@@ -295,6 +320,8 @@ pub enum Request {
         title: String,
     },
     Submit {
+        #[serde(default)]
+        branch: Option<i64>,
         id: String,
         text: String,
         mode: String,
@@ -313,9 +340,37 @@ pub enum Request {
         field: String,
         value: String,
     },
-    Fork {
+    Tree {
         id: String,
-        through: i64,
+    },
+    Label {
+        id: String,
+        node: i64,
+        label: String,
+    },
+    Branch {
+        id: String,
+        node: i64,
+        text: String,
+        #[serde(default)]
+        expected: Option<i64>,
+    },
+    Preview {
+        id: String,
+        node: i64,
+    },
+    Jump {
+        id: String,
+        node: i64,
+        #[serde(default)]
+        expected: Option<i64>,
+    },
+    Edit {
+        id: String,
+        node: i64,
+        text: String,
+        #[serde(default)]
+        expected: Option<i64>,
     },
     Extension {
         id: String,
@@ -346,6 +401,13 @@ impl Request {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Reply {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tree_cursor: Option<i64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tree: Vec<TreeNode>,
+    pub head: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<Entry>,
     pub error: String,
     pub text: String,
     pub id: String,

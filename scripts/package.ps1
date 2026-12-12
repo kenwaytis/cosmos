@@ -1,24 +1,26 @@
 #Requires -Version 7.4
 # Run after cargo build --locked --release. Include Linux hosts when cross-built.
+param([string]$TargetDir = 'target')
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/..").Path
 Push-Location $root
 try {
-    $out = (New-Item -ItemType Directory -Force target/dist).FullName
+    $target = (Resolve-Path $TargetDir).Path
+    $out = (New-Item -ItemType Directory -Force "$target/dist").FullName
     $bundle = "$out/cosmos-windows-x64.zip"
     # Do not recursively include working directories: they can contain private files.
     $files = @(
         'config.example.toml','LICENSE','README.md','docs/architecture.md','docs/guide.zh.md',
         'docs/extensions.md','docs/verification.md','docs/LICENSE-LUCIDE','docs/session.png',
-        'docs/image-session.png','docs/timeline.png','docs/dispatch.png','docs/night.png','assets/cosmos.png',
+        'docs/conversation-tree.png','docs/image-session.png','docs/timeline.png','docs/dispatch.png','docs/night.png','assets/cosmos.png',
         'assets/cosmos.svg','assets/cosmos.ico','assets/cosmos.rc','examples/brief.rs','.github/workflows/ci.yml'
     )
     foreach ($file in $files) { if (!(Test-Path $file -PathType Leaf)) { throw "Missing $file" } }
-    tar -a -cf $bundle -C target/release cosmos.exe cosmos-desktop.exe -C ../.. @files
+    tar -a -cf $bundle -C "$target/release" cosmos.exe cosmos-desktop.exe -C $root @files
     if ($LASTEXITCODE) { throw 'Windows archive failed' }
     $archives = @($bundle)
     foreach ($arch in 'x86_64','aarch64') {
-        $dir = "target/$arch-unknown-linux-musl/release"
+        $dir = "$target/$arch-unknown-linux-musl/release"
         if (Test-Path "$dir/cosmos") {
             $dest = "$out/cosmos-linux-$arch-musl.tar.gz"
             # Windows bsdtar omits the Linux executable bit. Emit explicit Unix modes.

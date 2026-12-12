@@ -1,5 +1,5 @@
 use crate::{store::Store, tools::Progress, *};
-use rusqlite::params;
+
 use serde_json::json;
 use std::{
     collections::HashMap,
@@ -7,12 +7,35 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+fn redact(entry: &mut Entry, config: &Config) {
+    if let Some(data) = entry.data.as_object_mut() {
+        data.remove("output");
+        data.remove("account");
+        // A committed answer and its call nodes occupy consecutive IDs in
+        // one atomic append. Provider call IDs alone are not session-unique.
+        if entry.kind == "assistant"
+            && let Some(calls) = data.get_mut("calls").and_then(Value::as_array_mut)
+        {
+            for (i, call) in calls.iter_mut().enumerate() {
+                call["nodeId"] = (entry.id + 1 + i as i64).into();
+            }
+        }
+        if data.get("provider").and_then(Value::as_str) == Some("chatgpt")
+            && let Some(name) = data.get("model").and_then(Value::as_str)
+        {
+            data.insert("model".into(), providers::canonical(name, config).into());
+        }
+        if let Some(images) = data.get_mut("images").and_then(Value::as_array_mut) {
+            images.fill(Value::Null);
+        }
+    }
+}
 struct Run {
     cancel: CancellationToken,
     live: Live,
 }
 struct State {
-    db: Store,
+    store: Store,
     config: Config,
     runs: HashMap<String, Run>,
     rev: u64,
@@ -74,7 +97,7 @@ impl Engine {
     pub fn start() -> Result<Self> {
         let engine = Self {
             shared: Arc::new(Mutex::new(State {
-                db: Store::open()?,
+                store: Store::open()?,
                 config: Config::load()?,
                 runs: HashMap::new(),
                 rev: now() as u64,
@@ -133,7 +156,7 @@ impl Engine {
         if let Request::Extension { id, name, input } = req {
             let (path, cmd) = {
                 let st = self.lock();
-                let s = st.db.get(&id)?;
+                let s = st.store.get(&id)?;
                 let ext = st
                     .config
                     .extensions
@@ -157,25 +180,31 @@ impl Engine {
                 ..Default::default()
             });
         }
-        let mut st = self.lock();
-        let mut r = Reply::default();
-        ensure!(!self.shutdown.is_cancelled(), "host stopping");
-        if !matches!(req, Request::Sync { .. } | Request::Search { .. }) {
-            st.rev += 1;
+        if let Request::Search { query } = req {
+            let plan = self.lock().store.search_plan()?;
+            let hits = tokio::task::spawn_blocking(move || plan.run(&query)).await??;
+            return Ok(Reply {
+                hits,
+                ..Default::default()
+            });
         }
-        match req {
-            Request::Sync {
-                id,
-                after,
-                revision,
-            } => {
+        if let Request::Sync {
+            id,
+            after,
+            revision,
+        } = req
+        {
+            let mut r = Reply::default();
+            let mut read = None;
+            {
+                let st = self.lock();
                 if revision != st.rev {
                     let (catalog, models) = self.providers.available(&st.config);
                     let mut snap = Snapshot {
                         catalog,
                         id: id.clone(),
                         revision: st.rev,
-                        sessions: st.db.all()?,
+                        sessions: st.store.all()?,
                         models: models
                             .iter()
                             .filter(|m| m.capabilities.visible())
@@ -185,7 +214,7 @@ impl Engine {
                         root: dirs::home_dir().unwrap_or_default().display().to_string(),
                         ..Default::default()
                     };
-                    st.db
+                    st.store
                         .resolve_sessions(&mut snap.sessions, &snap.catalog, &st.config)?;
                     for session in &mut snap.sessions {
                         if let Some(run) = st.runs.get(&session.id) {
@@ -193,30 +222,12 @@ impl Engine {
                         }
                     }
                     if !id.is_empty() {
-                        st.db.get(&id)?;
-                        snap.entries = st.db.entries(&id, after)?;
-                        // The view needs the image count, never the full base64
-                        // journal or encrypted reasoning state (especially over SSH).
-                        for entry in &mut snap.entries {
-                            if let Some(data) = entry.data.as_object_mut() {
-                                data.remove("output");
-                                data.remove("account");
-                                if data.get("provider").and_then(Value::as_str) == Some("chatgpt")
-                                    && let Some(name) = data.get("model").and_then(Value::as_str)
-                                {
-                                    data.insert(
-                                        "model".into(),
-                                        providers::canonical(name, &st.config).into(),
-                                    );
-                                }
-                                if let Some(images) =
-                                    data.get_mut("images").and_then(Value::as_array_mut)
-                                {
-                                    images.fill(Value::Null);
-                                }
-                            }
+                        let (reset, plan) = st.store.delta(&id, after)?;
+                        snap.reset = reset;
+                        if !plan.is_empty() {
+                            read = Some((plan, st.config.clone()));
                         }
-                        snap.queue = st.db.pending(&id)?;
+                        snap.queue = st.store.pending(&id)?;
                         if let Some(run) = st.runs.get(&id) {
                             snap.live = run.live.clone();
                         }
@@ -224,6 +235,20 @@ impl Engine {
                     r.snapshot = Some(snap);
                 }
             }
+            if let Some((plan, config)) = read {
+                r.snapshot.as_mut().unwrap().entries =
+                    tokio::task::spawn_blocking(move || plan.load(|e| redact(e, &config)))
+                        .await??;
+            }
+            return Ok(r);
+        }
+        let mut st = self.lock();
+        let mut r = Reply::default();
+        ensure!(!self.shutdown.is_cancelled(), "host stopping");
+        if !matches!(req, Request::Tree { .. } | Request::Preview { .. }) {
+            st.rev += 1;
+        }
+        match req {
             Request::New { path, model, title } => {
                 let path = project_path(&path)?;
                 let (_, models) = self.providers.available(&st.config);
@@ -243,7 +268,7 @@ impl Engine {
                         .any(|m| m.name == model && m.capabilities.visible()),
                     "unknown model"
                 );
-                r.id = st.db.create(
+                r.id = st.store.create(
                     &path.display().to_string(),
                     if title.is_empty() {
                         "New session"
@@ -254,6 +279,7 @@ impl Engine {
                 )?;
             }
             Request::Submit {
+                branch,
                 id,
                 text,
                 mode,
@@ -269,7 +295,7 @@ impl Engine {
                                 .all(|s| s.starts_with("data:image/") && s.contains(";base64,")),
                         "Invalid or oversized image"
                     );
-                    let name = providers::canonical(&st.db.get(&id)?.model, &st.config);
+                    let name = providers::canonical(&st.store.get(&id)?.model, &st.config);
                     ensure!(
                         self.providers
                             .available(&st.config)
@@ -279,71 +305,56 @@ impl Engine {
                         "Select a model with image input"
                     );
                 }
-                let s = st.db.get(&id)?;
+                let s = st.store.get(&id)?;
                 ensure!(!s.archived, "restore session first");
                 ensure!(
                     matches!(mode.as_str(), "steer" | "follow" | "compact" | "shell"),
                     "unknown mode"
                 );
                 ensure!(!text.trim().is_empty(), "empty message");
-                let db = &st.db.0;
-                let tx = db.unchecked_transaction()?;
-                if s.title == "New session" {
-                    db.execute(
-                        "UPDATE sessions SET title=? WHERE id=?",
-                        params![clip(text.lines().next().unwrap_or("").trim(), 80), id],
-                    )?;
-                }
-                db.execute(
-                    "INSERT INTO queue(sid,text,mode,images) VALUES(?,?,?,?)",
-                    params![id, text, mode, serde_json::to_string(&images)?],
-                )?;
+                ensure!(
+                    branch.is_none_or(|b| b == s.branch),
+                    "Branch changed; review the new path before sending"
+                );
                 let start = !st.runs.contains_key(&id);
-                if start {
-                    st.db.state(&id, "running")?;
-                }
-                tx.commit()?;
+                st.store.enqueue(&id, text, mode, images, None)?;
                 if start {
                     self.spawn_worker(&mut st, &id);
                 }
                 r.id = id;
             }
             Request::Resume { id } => {
-                let s = st.db.get(&id)?;
+                let s = st.store.get(&id)?;
                 ensure!(
                     !s.archived && s.queued > 0 && !st.runs.contains_key(&id),
                     "no paused queue to resume"
                 );
-                st.db.state(&id, "running")?;
+                st.store.state(&id, "running")?;
                 self.spawn_worker(&mut st, &id);
             }
             Request::Stop { id } => {
                 st.runs.get(&id).context("not running")?.cancel.cancel();
             }
-            Request::Dequeue { id, key } => {
-                ensure!(
-                    st.db
-                        .0
-                        .execute("DELETE FROM queue WHERE sid=? AND id=?", params![id, key])?
-                        == 1,
-                    "already started"
-                );
-            }
+            Request::Dequeue { id, key } => st.store.drop_pending(&id, key)?,
             Request::Change { id, field, value } => {
-                st.db.get(&id)?;
+                st.store.get(&id)?;
                 match field.as_str() {
                     "pinned" | "archived" => {
                         ensure!(
                             field != "archived" || !st.runs.contains_key(&id),
                             "stop session before archiving"
                         );
-                        st.db.0.execute(
-                            &format!("UPDATE sessions SET {field}=? WHERE id=?"),
-                            params![value.parse::<bool>()?, id],
-                        )?;
+                        st.store.configure(&id, |s, _| {
+                            if field == "archived" {
+                                s.archived = value.parse()?;
+                            } else {
+                                s.pinned = value.parse()?;
+                            }
+                            Ok(())
+                        })?;
                     }
                     "effort" | "fast" | "parameters" | "model" => {
-                        let mut session = st.db.get(&id)?;
+                        let mut session = st.store.get(&id)?;
                         session.model = providers::canonical(&session.model, &st.config);
                         let (cat, _) = self.providers.available(&st.config);
                         let target = if field == "model" {
@@ -356,62 +367,155 @@ impl Engine {
                             !c.preferences.disabled && (field != "model" || c.visible()),
                             "model not found"
                         );
-                        let tx = st.db.0.unchecked_transaction()?;
-                        if let Some(old) = cat.metadata.get(&session.model) {
-                            st.db.remember_legacy(&session, old)?;
-                        }
-                        match field.as_str() {
-                            "model" => {
-                                if session.model != target {
-                                    tx.execute("UPDATE sessions SET model=?,effort='',fast=0,usage='null' WHERE id=?",params![target,id])?;
+                        st.store.configure(&id, |raw, params| {
+                            if (!raw.effort.is_empty() || raw.fast)
+                                && let Some(old) = cat.metadata.get(&session.model)
+                            {
+                                params.entry(old.route.clone()).or_insert_with(|| {
+                                    (
+                                        (!raw.effort.is_empty()).then(|| raw.effort.clone()),
+                                        raw.fast.then_some(true),
+                                    )
+                                });
+                                raw.effort.clear();
+                                raw.fast = false;
+                            }
+                            match field.as_str() {
+                                "model" => {
+                                    raw.model = target;
+                                    raw.effort.clear();
+                                    raw.fast = false;
+                                }
+                                "fast" => {
+                                    ensure!(c.priority, "Priority not available");
+                                    params.entry(c.route.clone()).or_default().1 =
+                                        if value.is_empty() {
+                                            None
+                                        } else {
+                                            Some(value.parse()?)
+                                        };
+                                }
+                                "effort" => {
+                                    ensure!(
+                                        value.is_empty() || c.levels.contains(&value),
+                                        "Unsupported reasoning effort"
+                                    );
+                                    params.entry(c.route.clone()).or_default().0 =
+                                        (!value.is_empty()).then_some(value);
+                                }
+                                _ => {
+                                    ensure!(value == "default", "unknown value");
+                                    params.remove(&c.route);
                                 }
                             }
-                            "fast" => {
-                                ensure!(c.priority, "Priority not available");
-                                let on = if value.is_empty() {
-                                    None
-                                } else {
-                                    Some(value.parse::<bool>()?)
-                                };
-                                tx.execute("INSERT INTO overrides(sid,route,fast) VALUES(?,?,?) ON CONFLICT(sid,route) DO UPDATE SET fast=excluded.fast",params![id,c.route,on])?;
-                            }
-                            "effort" => {
-                                ensure!(
-                                    value.is_empty() || c.levels.contains(&value),
-                                    "Unsupported reasoning effort"
-                                );
-                                tx.execute("INSERT INTO overrides(sid,route,effort) VALUES(?,?,nullif(?,'')) ON CONFLICT(sid,route) DO UPDATE SET effort=excluded.effort",params![id,c.route,value])?;
-                            }
-                            _ => {
-                                ensure!(value == "default", "unknown value");
-                                tx.execute(
-                                    "DELETE FROM overrides WHERE sid=? AND route=?",
-                                    params![id, c.route],
-                                )?;
-                            }
-                        }
-                        tx.commit()?;
+                            Ok(())
+                        })?;
                     }
                     "title" => {
                         ensure!(!value.trim().is_empty(), "empty value");
-                        st.db.0.execute(
-                            "UPDATE sessions SET title=? WHERE id=?",
-                            params![value, id],
-                        )?;
+                        st.store.configure(&id, |s, _| {
+                            s.title = value;
+                            Ok(())
+                        })?;
                     }
                     _ => anyhow::bail!("unknown field"),
                 }
             }
-            Request::Fork { id, through } => {
-                r.id = st.db.fork(&st.db.get(&id)?, through)?;
+            Request::Tree { id } => {
+                let session = st.store.get(&id)?;
+                r.head = session.head;
+                r.tree_cursor = Some(session.last);
+                r.tree = st.store.tree(&id)?;
+            }
+            Request::Preview { id, node } => {
+                r.head = st.store.get(&id)?.head;
+                let mut e = st.store.preview(&id, node)?;
+                redact(&mut e, &st.config);
+                r.preview = Some(e);
+            }
+            Request::Label { id, node, label } => st.store.label(&id, node, label)?,
+            Request::Jump { id, node, expected } => {
+                let s = st.store.get(&id)?;
+                ensure!(
+                    expected.is_none_or(|head| head == s.head),
+                    "Head changed; refresh the tree"
+                );
+                ensure!(
+                    !s.archived && !st.runs.contains_key(&id) && s.queued == 0,
+                    "restore session, stop worker and resolve queue first"
+                );
+                st.store.jump(&id, node)?;
+                r.id = id;
+                r.head = node;
+            }
+            req @ (Request::Edit { .. } | Request::Branch { .. }) => {
+                let (id, node, text, expected, edit) = match req {
+                    Request::Edit {
+                        id,
+                        node,
+                        text,
+                        expected,
+                    } => (id, node, text, expected, true),
+                    Request::Branch {
+                        id,
+                        node,
+                        text,
+                        expected,
+                    } => (id, node, text, expected, false),
+                    _ => unreachable!(),
+                };
+                let s = st.store.get(&id)?;
+                ensure!(
+                    expected.is_none_or(|head| head == s.head),
+                    "Head changed; refresh the tree"
+                );
+                ensure!(
+                    !s.archived && !st.runs.contains_key(&id) && s.queued == 0,
+                    "restore session, stop worker and resolve queue first"
+                );
+                ensure!(!text.trim().is_empty(), "empty message");
+                let (parent, images) = if edit {
+                    let old = st.store.preview(&id, node)?;
+                    ensure!(
+                        old.kind == "user",
+                        "edit requires a user node and nonempty message"
+                    );
+                    let images: Vec<String> = old
+                        .data
+                        .get("images")
+                        .cloned()
+                        .map(serde_json::from_value)
+                        .transpose()?
+                        .unwrap_or_default();
+                    if !images.is_empty() {
+                        let name = providers::canonical(&s.model, &st.config);
+                        ensure!(
+                            self.providers
+                                .available(&st.config)
+                                .1
+                                .iter()
+                                .any(|m| m.name == name && model::vision(m)),
+                            "Select a model with image input"
+                        );
+                    }
+                    (old.parent, images)
+                } else {
+                    (node, vec![])
+                };
+                st.store
+                    .enqueue(&id, text, "follow".into(), images, Some(parent))?;
+                self.spawn_worker(&mut st, &id);
+                r.id = id;
+                r.head = parent;
             }
             Request::Reload => st.config = Config::load()?,
             Request::Shutdown => {
                 ensure!(st.runs.is_empty(), "host has active sessions");
                 self.shutdown.cancel();
             }
-            Request::Search { query } => r.hits = st.db.search(&query)?,
-            Request::Extension { .. }
+            Request::Search { .. }
+            | Request::Sync { .. }
+            | Request::Extension { .. }
             | Request::Browse { .. }
             | Request::Login { .. }
             | Request::Callback { .. }
@@ -453,19 +557,19 @@ impl Engine {
                 st.rev += 1;
                 if cancel.is_cancelled() {
                     st.runs.remove(&id);
-                    let _ = st.db.state(&id, "stopped");
+                    let _ = st.store.state(&id, "stopped");
                     return;
                 }
-                match st.db.take(&id, false) {
+                match st.store.take(&id, false) {
                     Ok(Some(item)) => item,
                     Ok(None) => {
                         st.runs.remove(&id);
-                        let _ = st.db.state(&id, "idle");
+                        let _ = st.store.state(&id, "idle");
                         return;
                     }
                     Err(e) => {
                         st.runs.remove(&id);
-                        let _ = st.db.state(&id, "failed");
+                        let _ = st.store.state(&id, "failed");
                         eprintln!("queue: {e}");
                         return;
                     }
@@ -494,9 +598,9 @@ impl Engine {
                     {
                         draft.data["cancelled"] = stopped.into();
                         draft.kind = "partial".into();
-                        let _ = st.db.append(&id, draft);
+                        let _ = st.store.append(&id, draft);
                     } else if !run.live.text.is_empty() && (stopped || run.live.action != "Shell") {
-                        let _ = st.db.push(
+                        let _ = st.store.push(
                             &id,
                             "partial",
                             &run.live.text,
@@ -504,13 +608,15 @@ impl Engine {
                         );
                     }
                 }
-                let _ = st.db.push(
+                let _ = st.store.push(
                     &id,
                     if stopped { "notice" } else { "error" },
                     &note,
                     Value::Null,
                 );
-                let _ = st.db.state(&id, if stopped { "stopped" } else { "failed" });
+                let _ = st
+                    .store
+                    .state(&id, if stopped { "stopped" } else { "failed" });
                 return;
             }
         }
@@ -518,7 +624,7 @@ impl Engine {
     async fn turn(&self, id: &str, item: Pending, cancel: &CancellationToken) -> Result<()> {
         let (cfg, s, model) = {
             let st = self.lock();
-            let mut s = st.db.get(id)?;
+            let mut s = st.store.get(id)?;
             s.model = providers::canonical(&s.model, &st.config);
             let mut model = self
                 .providers
@@ -527,7 +633,7 @@ impl Engine {
                 .into_iter()
                 .find(|m| m.name == s.model && !m.capabilities.preferences.disabled);
             if let Some(m) = &mut model {
-                st.db.parameters(&mut s, &m.capabilities)?;
+                st.store.parameters(&mut s, &m.capabilities)?;
                 m.effort.clone_from(&s.effort);
                 m.fast = s.fast;
             }
@@ -544,7 +650,7 @@ impl Engine {
             )
             .await?;
             let mut st = self.lock();
-            st.db.push(id, "output", &output, Value::Null)?;
+            st.store.push(id, "output", &output, Value::Null)?;
             st.runs.get_mut(id).unwrap().live = Live::default();
             st.rev += 1;
             return Ok(());
@@ -589,7 +695,8 @@ impl Engine {
         let mut summaries = 0;
         loop {
             ensure!(!cancel.is_cancelled(), "cancelled");
-            let entries = self.lock().db.context(id)?;
+            let plan = self.lock().store.model_path(id)?;
+            let entries = tokio::task::spawn_blocking(move || plan.load(|_| {})).await??;
             let defs = tools::definitions(&cfg);
             let plan = context::project(&entries, m, &system, &defs, manual, pressure)?;
             let compact = plan.compact;
@@ -649,14 +756,10 @@ impl Engine {
             {
                 let mut st = self.lock();
                 st.rev += 1;
-                let tx = st.db.0.unchecked_transaction()?;
-                st.db.append(id, entry)?;
-                let legacy = (m.api == "chatgpt").then(|| format!("ChatGPT/{}", m.id));
-                st.db.0.execute(
-                    "UPDATE sessions SET tokens=tokens+?, usage=CASE WHEN model=? OR model=? THEN ? ELSE usage END,updated=? WHERE id=?",
-                    params![answer.tokens,m.name,legacy, answer.usage.to_string(), now(), id],
-                )?;
-                tx.commit()?;
+                if compact && plan.retain > 0 {
+                    entry.data["firstKept"] = entries[entries.len() - plan.retain].id.into();
+                }
+                st.store.append(id, entry)?;
                 if let Some(r) = st.runs.get_mut(id) {
                     r.live = Live::default();
                 }
@@ -690,7 +793,7 @@ impl Engine {
                 remaining = rest;
             }
             if !cancel.is_cancelled() {
-                self.lock().db.take(id, true)?;
+                self.lock().store.take(id, true)?;
             }
         }
         Ok(())
@@ -733,7 +836,7 @@ impl Engine {
         let text = result.unwrap_or_else(|e| format!("Error: {e:#}"));
         let mut st = self.lock();
         st.rev += 1;
-        st.db.push(
+        st.store.push(
             id,
             "tool",
             &text,

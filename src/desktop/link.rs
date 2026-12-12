@@ -17,7 +17,7 @@ pub enum Intent {
     },
 }
 pub enum Update {
-    Sync(Box<Snapshot>, bool),
+    Sync(Box<Snapshot>),
     Result(Box<Reply>, Request),
     Offline(String),
     Error(String, Option<Request>),
@@ -72,7 +72,7 @@ async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize,
                             Ok(Intent::Call(req))=>req,
                             Ok(Intent::Dispatch{path,model,text})=>{
                                 match c.call(Request::New{path:path.clone(),model,title:String::new()}).await{
-                                    Ok(reply)=>Request::Submit{images:vec![],id:reply.id,text,mode:"follow".into()},
+                                    Ok(reply)=>Request::Submit{branch:None,images:vec![],id:reply.id,text,mode:"follow".into()},
                                     Err(e)=>{
                                         let _=out.send((n,Update::Error(format!("{path}: {e:#}"),None))).await;
                                         if e.is::<Rejected>() {continue;}
@@ -95,10 +95,14 @@ async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize,
                                     1200
                                 };
                                 revision = snapshot.revision;
-                                let full = after == 0;
-                                after = snapshot.entries.last().map_or(after, |e| e.seq);
+
+                                after = snapshot
+                                    .sessions
+                                    .iter()
+                                    .find(|s| s.id == focus)
+                                    .map_or(0, |s| s.last);
                                 if out
-                                    .send((n, Update::Sync(Box::new(snapshot), full)))
+                                    .send((n, Update::Sync(Box::new(snapshot))))
                                     .await
                                     .is_err()
                                 {
@@ -110,17 +114,14 @@ async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize,
                                     Request::Extension { .. }
                                         | Request::Browse { .. }
                                         | Request::Search { .. }
+                                        | Request::Preview { .. }
+                                        | Request::Tree { .. }
                                 ) {
                                     delay = 0;
                                     revision = 0;
                                 }
                                 let mut reply = reply;
-                                if !matches!(
-                                    req,
-                                    Request::New { .. }
-                                        | Request::Fork { .. }
-                                        | Request::Extension { .. }
-                                ) {
+                                if !matches!(req, Request::New { .. } | Request::Extension { .. }) {
                                     reply.id.clear();
                                 }
                                 if out
@@ -182,5 +183,68 @@ async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize,
             }
         }
         backoff = (backoff * 2).min(16);
+    }
+}
+
+/// A reconnect sends a complete path. Keep anchors only for an unchanged
+/// prefix on the same branch. Cutting inside a tool batch can change projected
+/// calls without changing the assistant's ID or even the transcript length.
+pub fn merge(prev: &mut Snapshot, next: &mut Snapshot) -> bool {
+    if prev.id != next.id {
+        return true;
+    }
+    if next.reset {
+        let branch = |s: &Snapshot| s.sessions.iter().find(|x| x.id == s.id).map(|x| x.branch);
+        return branch(prev) != branch(next)
+            || prev.entries.len() > next.entries.len()
+            || prev
+                .entries
+                .iter()
+                .zip(&next.entries)
+                .any(|(a, b)| a.id != b.id);
+    }
+    if let Some(last) = prev.entries.last() {
+        next.entries.retain(|e| e.id > last.id);
+    }
+    prev.entries.append(&mut next.entries);
+    next.entries = std::mem::take(&mut prev.entries);
+    false
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reconnect_append_and_remote_tool_cut() {
+        let snap = |branch, reset, ids: &[i64]| Snapshot {
+            id: "s".into(),
+            reset,
+            sessions: vec![Session {
+                id: "s".into(),
+                branch,
+                ..Default::default()
+            }],
+            entries: ids
+                .iter()
+                .map(|&id| Entry {
+                    id,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let mut first = snap(0, true, &[1]);
+        let mut delta = snap(0, false, &[2]);
+        assert!(!merge(&mut first, &mut delta));
+        assert_eq!(delta.entries.len(), 2);
+        let mut reconnect = snap(0, true, &[1, 2]);
+        assert!(!merge(&mut delta, &mut reconnect));
+        let mut cut = snap(6, true, &[1, 2]);
+        assert!(merge(&mut reconnect, &mut cut));
+        let mut other = snap(8, true, &[1, 9]);
+        assert!(merge(&mut cut, &mut other));
+        assert_eq!(other.entries[1].id, 9);
+        let mut root = snap(9, true, &[]);
+        assert!(merge(&mut other, &mut root));
+        assert!(root.entries.is_empty());
     }
 }

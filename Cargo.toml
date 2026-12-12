@@ -1,6 +1,6 @@
 [package]
 name = "cosmos-agent"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 license = "Apache-2.0"
 description = "A native, reconnectable workbench for coding agents"
@@ -38,7 +38,6 @@ gpui-component = {version="=0.13.0",optional=true}
 gpui-kit-assets = {version="=0.13.0",optional=true}
 interprocess = { version = "2.4", features = ["tokio"] }
 reqwest = {version="0.12",default-features=false,features=["json","rustls-tls","stream"]}
-rusqlite = {version="0.37",features=["bundled"]}
 serde = {version="1",features=["derive"]}
 serde_json = "1"
 tokio = {version="1",features=["full"]}

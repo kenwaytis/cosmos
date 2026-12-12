@@ -1,5 +1,5 @@
 //! The journal stays append-only. Rows reference it by session-local ordinal,
-//! not SQLite sequence (global, sparse) or provider ID (only unique per reply).
+//! not log cursor or provider ID (only unique per reply).
 //! The draft occupies the next ordinal until its atomic journal hand-off.
 use cosmos_agent::{Block, Entry, Snapshot};
 use std::ops::Range;
@@ -27,6 +27,7 @@ pub enum Phase {
     Done,
     Failed,
     Cancelled,
+    Unknown,
 }
 
 pub struct Tool<'a> {
@@ -37,6 +38,7 @@ pub struct Tool<'a> {
     pub output: Option<&'a str>,
     pub ms: Option<i64>,
     pub through: Option<i64>,
+    pub call_node: Option<i64>,
     pub phase: Phase,
     pub preparing: bool,
 }
@@ -59,9 +61,9 @@ impl Row {
         s.entries.get(self.source).or(s.live.draft.as_ref())
     }
     pub fn matches(&self, s: &Snapshot, seq: i64) -> bool {
-        self.entry(s).is_some_and(|e| e.seq == seq)
+        self.entry(s).is_some_and(|e| e.id == seq)
             || matches!(self.part,
-            Part::Tool { result:Some(n), .. } if s.entries[n].seq == seq)
+            Part::Tool { result:Some(n), .. } if s.entries[n].id == seq)
     }
 }
 
@@ -324,7 +326,7 @@ impl Timeline {
         } else if tail && running {
             Phase::Waiting
         } else {
-            Phase::Cancelled
+            Phase::Unknown
         };
         Tool {
             name: if manual {
@@ -337,7 +339,8 @@ impl Timeline {
             command: manual.then_some(e.text.as_str()),
             output: out.map(|o| o.text.as_str()).or(active),
             ms: out.and_then(|o| o.data["ms"].as_i64()),
-            through: out.map(|o| o.seq),
+            through: out.map(|o| o.id),
+            call_node: call["nodeId"].as_i64(),
             phase,
             preparing,
         }
@@ -390,7 +393,7 @@ mod tests {
         s.live.draft = Some(reply.clone());
         t.update(&s);
         let draft_rows = t.rows.clone();
-        reply.seq = 70;
+        reply.id = 70;
         s.entries.push(reply.clone());
         s.live.draft = None;
         s.live.tools.insert("a".into(), "first".into());
@@ -401,7 +404,7 @@ mod tests {
         assert_eq!(t.tool(1, &s, true).output, Some("first"));
         assert_eq!(t.tool(3, &s, true).output, Some("second"));
         let result = |id: &str, seq| Entry {
-            seq,
+            id: seq,
             kind: "tool".into(),
             data: json!({"id":id}),
             ..Default::default()
@@ -418,14 +421,14 @@ mod tests {
         s.live.tools.clear();
         t.update(&s);
         assert!(t.rows[1].matches(&s, 95));
-        reply.seq = 110;
+        reply.id = 110;
         s.entries.push(reply);
         s.entries.push(result("a", 155));
         t.update(&s);
         assert_eq!(t.rows.len(), 10);
         assert!(t.rows[6].matches(&s, 155));
         assert_eq!(t.tool(8, &s, true).phase, Phase::Waiting);
-        assert_eq!(t.tool(8, &s, false).phase, Phase::Cancelled);
+        assert_eq!(t.tool(8, &s, false).phase, Phase::Unknown);
         assert!(!t.rows[1].matches(&s, 155));
         let mut replay = Timeline::default();
         replay.update(&s);
@@ -454,7 +457,7 @@ mod tests {
         s.live.action.clear();
         s.entries.push(Entry {
             kind: "output".into(),
-            seq: 50001,
+            id: 50001,
             ..Default::default()
         });
         assert_eq!(t.update(&s), 20000);

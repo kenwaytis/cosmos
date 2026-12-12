@@ -5,6 +5,7 @@ use cosmos_agent::i18n::{self, diagnostic, tr};
 mod settings;
 use settings::{Page, Picker, Setting, Settings, Sheet};
 mod timeline;
+mod tree;
 mod view;
 use cosmos_agent::{Config, Entry, Host, Request, Session, Snapshot, clip, home};
 use gpui::{prelude::*, *};
@@ -20,6 +21,7 @@ enum Menu {
     Closed,
     New,
     Find,
+    Tree,
     Rename,
     Model,
     Effort,
@@ -34,7 +36,8 @@ enum Do {
     HostNew(usize),
     Mark(usize, String),
     Dispatch,
-    Jump(String, i64),
+    InspectHit(String, i64),
+    Tree(tree::Action),
     Home,
     Open(Menu),
     Create(usize, String),
@@ -119,6 +122,8 @@ struct Desk {
     images: HashMap<(usize, String), Vec<String>>,
     directory: Option<cosmos_agent::Directory>,
     marked: HashSet<(usize, String)>,
+    tree: tree::Tree,
+    edit: Entity<TextareaState>,
     task: Entity<TextareaState>,
     jump: Option<i64>,
     focus: FocusHandle,
@@ -167,9 +172,24 @@ impl Desk {
                     desk.act(action, win, cx);
                 }
             }
+            InputEvent::PressEnter { .. } if desk.menu == Menu::Tree => {
+                if let Some(first) = desk.tree.rows.first() {
+                    desk.act(
+                        Do::Tree(tree::Action::Select(desk.tree.nodes[first.index].id)),
+                        win,
+                        cx,
+                    );
+                }
+            }
             InputEvent::PressEnter { .. } => desk.act(Do::Confirm, win, cx),
             InputEvent::Change => {
                 desk.hits.clear();
+                if desk.menu == Menu::Tree {
+                    desk.tree.rebuild(&desk.field.read(cx).value());
+                    if let Some(first) = desk.tree.rows.first() {
+                        desk.tree.reveal(desk.tree.nodes[first.index].id);
+                    }
+                }
                 if desk.menu == Menu::Model {
                     desk.model_cursor(desk.field.read(cx).value().is_empty(), cx);
                 }
@@ -216,6 +236,8 @@ impl Desk {
             images: HashMap::new(),
             directory: None,
             marked: HashSet::new(),
+            tree: Default::default(),
+            edit: cx.new(|cx| TextareaState::new(win, cx).auto_grow(2, 10)),
             task: cx.new(|cx| {
                 TextareaState::new(win, cx)
                     .rows(4)
@@ -253,31 +275,14 @@ impl Desk {
     }
     fn apply(&mut self, n: usize, change: Update, win: &mut Window, cx: &mut Context<Self>) {
         match change {
-            Update::Sync(d, full) => {
+            Update::Sync(d) => {
                 let mut d = *d;
                 let prev = &mut self.machines[n];
                 prev.error.clear();
                 prev.online = true;
-                let same = d.id == prev.data.id;
+
                 let active = n == self.host && d.id == self.id && !self.id.is_empty();
-                // Reconnect delivers an authoritative full prefix. Keep the reader's
-                // row anchors if the immutable journal is still the same one.
-                let reset = !same
-                    || full
-                        && !prev
-                            .data
-                            .entries
-                            .iter()
-                            .zip(&d.entries)
-                            .all(|(a, b)| a.seq == b.seq)
-                    || full && d.entries.len() < prev.data.entries.len();
-                if same && !full {
-                    if let Some(last) = prev.data.entries.last() {
-                        d.entries.retain(|e| e.seq > last.seq);
-                    }
-                    prev.data.entries.append(&mut d.entries);
-                    d.entries = std::mem::take(&mut prev.data.entries);
-                }
+                let reset = link::merge(&mut prev.data, &mut d);
                 if active {
                     if reset {
                         self.timeline = Default::default();
@@ -323,11 +328,22 @@ impl Desk {
                             offset_in_item: px(0.),
                         });
                     }
-                    if let Some(e) = d.entries.last() {
-                        self.prefs.seen.insert(self.id.clone(), e.seq);
+                    if let Some(s) = d.sessions.iter().find(|s| s.id == d.id) {
+                        self.prefs.seen.insert(self.id.clone(), s.last);
                     }
                 }
+                let refresh_tree = active
+                    && self.menu == Menu::Tree
+                    && d.sessions
+                        .iter()
+                        .find(|s| s.id == d.id)
+                        .is_some_and(|s| Some(s.last) != self.tree.cursor);
                 prev.data = d;
+                if refresh_tree {
+                    self.request(Request::Tree {
+                        id: self.id.clone(),
+                    });
+                }
                 if self.resume && n == self.host {
                     self.resume = false;
                     if self.menu == Menu::Closed
@@ -380,9 +396,45 @@ impl Desk {
                             }
                         }
                     }
-                    Request::New { .. } | Request::Fork { .. } => {
-                        self.act(Do::Select(n, reply.id), win, cx)
+                    Request::Tree { id }
+                        if n == self.host && self.id == id && self.menu == Menu::Tree =>
+                    {
+                        self.tree.update(
+                            reply.tree,
+                            reply.head,
+                            reply.tree_cursor,
+                            &self.field.read(cx).value(),
+                        );
                     }
+                    Request::Preview { id, node }
+                        if n == self.host
+                            && self.id == id
+                            && self.menu == Menu::Tree
+                            && self.tree.selected == Some(node) =>
+                    {
+                        self.tree.expected = reply.head;
+                        self.tree.preview = reply.preview;
+                    }
+                    Request::Branch { ref id, .. }
+                    | Request::Edit { ref id, .. }
+                    | Request::Jump { ref id, .. }
+                    | Request::Label { ref id, .. }
+                        if n == self.host && &self.id == id =>
+                    {
+                        self.tree.busy = false;
+                        if self.menu == Menu::Tree {
+                            match req {
+                                Request::Label { .. } => self.tree.mode = tree::Mode::Read,
+                                _ => {
+                                    if let Request::Jump { node, .. } = req {
+                                        self.jump = Some(node);
+                                    }
+                                    self.act(Do::Open(Menu::Closed), win, cx);
+                                }
+                            }
+                        }
+                    }
+                    Request::New { .. } => self.act(Do::Select(n, reply.id), win, cx),
                     Request::Change { id, field, value }
                         if n == self.host
                             && self.id == id
@@ -402,10 +454,26 @@ impl Desk {
                 }
             }
             Update::Offline(e) => {
+                if n == self.host {
+                    self.tree.busy = false;
+                }
                 self.machines[n].online = false;
                 self.machines[n].error = e;
             }
             Update::Error(e, req) => {
+                if n == self.host
+                    && matches!(
+                        req,
+                        Some(
+                            Request::Branch { .. }
+                                | Request::Edit { .. }
+                                | Request::Label { .. }
+                                | Request::Jump { .. }
+                        )
+                    )
+                {
+                    self.tree.busy = false;
+                }
                 if matches!(req, Some(Request::Provider { .. })) {
                     self.machines[n].pending = false;
                 }
@@ -420,6 +488,7 @@ impl Desk {
                     text,
                     mode,
                     images,
+                    ..
                 }) = req
                     && mode != "compact"
                 {
@@ -456,10 +525,11 @@ impl Desk {
     fn act(&mut self, action: Do, win: &mut Window, cx: &mut Context<Self>) {
         self.settings.picker = None;
         match action {
-            Do::Jump(id, seq) => {
+            Do::InspectHit(id, seq) => {
                 self.act(Do::Select(self.host, id), win, cx);
-                self.jump = Some(seq);
+                self.act(Do::Tree(tree::Action::Locate(seq)), win, cx);
             }
+            Do::Tree(action) => self.tree_action(action, win, cx),
             Do::Mark(n, path) => {
                 let key = (n, path);
                 if !self.marked.remove(&key) {
@@ -653,6 +723,7 @@ impl Desk {
             Do::Select(n, id) => {
                 self.reset_key(win, cx);
                 self.jump = None;
+                self.tree = Default::default();
                 self.resume = false;
                 let text = self.editor.read(cx).value().to_string();
                 if !self.id.is_empty() {
@@ -703,8 +774,17 @@ impl Desk {
                     self.settings.clear(win, cx);
                     self.focus.focus(win, cx);
                 }
+                if self.menu == Menu::Tree && menu != Menu::Tree {
+                    self.tree = Default::default();
+                }
                 self.menu = menu.clone();
                 self.model_menu.cancel_drag();
+                if menu == Menu::Tree {
+                    self.tree = Default::default();
+                    self.request(Request::Tree {
+                        id: self.id.clone(),
+                    });
+                }
                 if menu == Menu::Effort {
                     self.focus.focus(win, cx);
                 }
@@ -740,9 +820,17 @@ impl Desk {
                         path: default.clone(),
                     });
                 }
-                if matches!(menu, Menu::New | Menu::Rename | Menu::Find) {
+                if matches!(menu, Menu::New | Menu::Rename | Menu::Find | Menu::Tree) {
                     self.field.update(cx, |f, cx| {
-                        f.set_placeholder("", win, cx);
+                        f.set_placeholder(
+                            if menu == Menu::Tree {
+                                tr("Find a node")
+                            } else {
+                                ""
+                            },
+                            win,
+                            cx,
+                        );
                         f.set_value(default, win, cx);
                         f.focus(win, cx);
                     });
@@ -819,6 +907,7 @@ impl Desk {
                         .unwrap_or_default()
                 };
                 self.request(Request::Submit {
+                    branch: self.current().map(|s| s.branch),
                     images,
                     id: self.id.clone(),
                     text,

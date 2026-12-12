@@ -1,5 +1,20 @@
 # What has been exercised
 
+## Conversation Tree · v0.3.0
+
+Windows, Rust 1.100.1. Tests use temporary homes and deterministic local fixtures, not live provider credentials.
+
+- `cargo test --locked --all-targets`: 28 library, 13 GPUI client, 9 Host process tests. `cargo test --locked --no-default-features`: 28 library and 9 Host tests. Counts overlap. `cargo clippy --locked --all-targets -- -D warnings` and `cargo fmt --all -- --check`.
+- [Native GPUI branch timeline](https://github.com/kenwaytis/cosmos/blob/v0.3.0/docs/conversation-tree.png): verified on Windows with a local sample profile. Selecting #20 left the CLI at #15; explicit navigation changed it to #20. Tests cover non-chronological wall clocks, collapsed tools, active path edges, exact-ID search and 5,000-node fan-out. Node labels survive restart and are not sent to the model.
+- The real CLI/relay test captures SSE requests, executes a file change, replaces the file with a sentinel, cuts inside a four-call answer and verifies the next request contains just one call and its unknown result. The sentinel is unchanged. Editing the first user input produces a clean sibling path. Restart restores the previous Head. A separate forced Host termination leaves an in-flight HTTP request unreplayed and a queued command paused until explicit resume.
+- A generated legacy SQLite fixture covers path, pin, tokens, queue IDs/images, old summaries, per-route parameters and reread without reimport. Invalid import never publishes the staging directory. Torn bytes, invalid parents, invalid versions and sequence gaps are covered separately. No user's real database was migrated.
+- `cargo test --locked --lib large_session_index_and_delta -- --nocapture`: 5,000 linear user nodes (512-byte prefix plus suffix) generated before timing. One Windows debug run: 52.6 ms reopen/index, 2.71 ms build tree, 0.157 ms one-node delta, 57.1 ms full-text search. Warm local files, no rendering, network, model calls, image payloads or durable write latency included. These are observations, not thresholds.
+- Optional Windows loopback exercise: `cargo build --locked`, install AsyncSSH in a separate Python environment, then `python tests/ssh_desktop.py` from the repository root. Requires a graphical session and OpenSSH client. A temporary authenticated SSH endpoint only relays `cosmos connect`. Verified that GPUI requested the new Head after a forced SSH disconnect and CLI jump; killed the desktop during a shell task, watched completion from CLI and checked the only JSONL was on the executing Host. This checks protocol traffic, not native pixel fidelity or real remote machine policies.
+- [Six offline UI studies](https://github.com/kenwaytis/cosmos/tree/v0.3.0/docs/tree-lab) tested in headless Chrome at 1360 × 850 across three fixture sizes and two themes (36 combinations). Checked search/preview without moving Head, busy-state rejection, explicit jump and a new child after branching. Screenshots are taken from these prototypes, not GPUI.
+
+## Earlier builds
+
+
 ## 0.2 provider and desktop validation
 
 Windows x86_64, Rust stable GNU, MinGW and Windows SDK fxc 10.0.26100.0. A temporary `COSMOS_HOME` outside the repository was used for provider tests. The test key was removed via the host and a restart confirmed it was absent. No tokens or keys are required by the automated tests.

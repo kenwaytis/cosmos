@@ -99,10 +99,44 @@ enum Cmd {
     Watch {
         id: String,
     },
-    Fork {
+    /// Show the complete conversation tree (* active path, > Head).
+    Tree {
         id: String,
-        #[arg(long, default_value_t = 0)]
-        through: i64,
+    },
+    /// Name a node without changing the active path. Omit the name to clear it.
+    Label {
+        id: String,
+        node: i64,
+        #[arg(default_value = "")]
+        label: String,
+    },
+    /// Send a new message from this node without a separate jump.
+    Branch {
+        id: String,
+        node: i64,
+        text: String,
+        #[arg(long)]
+        expected: Option<i64>,
+    },
+    /// Read a single node without moving Head.
+    Preview {
+        id: String,
+        node: i64,
+    },
+    /// Move Head (0 = root). Missing tool results become unknown; no replay or file rollback.
+    Jump {
+        id: String,
+        node: i64,
+        #[arg(long)]
+        expected: Option<i64>,
+    },
+    /// Resend edited user text from its parent, preserving attachments and history.
+    Edit {
+        id: String,
+        node: i64,
+        text: String,
+        #[arg(long)]
+        expected: Option<i64>,
     },
     Set {
         id: String,
@@ -129,7 +163,7 @@ fn print_entry(e: &Entry) {
     let name = e.data["name"].as_str().unwrap_or("");
     println!(
         "\n{:>5}  {} {name}\n{}",
-        e.seq,
+        e.id,
         tr(&e.kind).to_uppercase(),
         if matches!(e.kind.as_str(), "error" | "notice") || e.data["failed"] == true {
             diagnostic(&e.text)
@@ -154,17 +188,20 @@ async fn watch(client: &mut Client, id: String, json: bool) -> Result<()> {
             if json {
                 println!("{}", serde_json::to_string(&s)?);
             }
+            if s.reset && after != 0 && !json {
+                println!("—— Head changed · active path ——");
+            }
             for e in &s.entries {
                 if !json {
                     print_entry(e);
                 }
-                after = e.seq;
             }
             let session = s
                 .sessions
                 .iter()
                 .find(|i| i.id == id)
                 .context("missing session")?;
+            after = session.last;
             if session.state != "running" {
                 ensure!(session.state == "idle", "{}", tr(&session.state));
                 return Ok(());
@@ -209,7 +246,7 @@ async fn main() -> Result<()> {
         ("shutdown", "Shut down host"),
         ("drop", "Remove from queue"),
         ("reload", "Reload host configuration"),
-        ("fork", "Fork session"),
+        ("tree", "Conversation Tree"),
         ("action", "Run extension"),
     ] {
         command = command.mut_subcommand(name, |c| c.about(tr(key)));
@@ -305,6 +342,7 @@ async fn execute(args: Args) -> Result<()> {
             }
             client
                 .call(Request::Submit {
+                    branch: None,
                     images,
                     id: id.clone(),
                     text: prompt,
@@ -336,18 +374,21 @@ async fn execute(args: Args) -> Result<()> {
             steer,
             image,
         } => Request::Submit {
+            branch: None,
             images: attach(image)?,
             id,
             text: prompt,
             mode: if steer { "steer" } else { "follow" }.into(),
         },
         Cmd::Shell { id, command } => Request::Submit {
+            branch: None,
             images: vec![],
             id,
             text: command,
             mode: "shell".into(),
         },
         Cmd::Compact { id } => Request::Submit {
+            branch: None,
             images: vec![],
             id,
             text: "Compact context".into(),
@@ -363,7 +404,32 @@ async fn execute(args: Args) -> Result<()> {
         Cmd::Drop { id, key } => Request::Dequeue { id, key },
         Cmd::Set { id, field, value } => Request::Change { id, field, value },
         Cmd::Search { query } => Request::Search { query },
-        Cmd::Fork { id, through } => Request::Fork { id, through },
+        Cmd::Tree { id } => Request::Tree { id },
+        Cmd::Branch {
+            id,
+            node,
+            text,
+            expected,
+        } => Request::Branch {
+            id,
+            node,
+            text,
+            expected,
+        },
+        Cmd::Label { id, node, label } => Request::Label { id, node, label },
+        Cmd::Preview { id, node } => Request::Preview { id, node },
+        Cmd::Jump { id, node, expected } => Request::Jump { id, node, expected },
+        Cmd::Edit {
+            id,
+            node,
+            text,
+            expected,
+        } => Request::Edit {
+            id,
+            node,
+            text,
+            expected,
+        },
         Cmd::Refresh => Request::Provider {
             action: "refresh".into(),
             value: String::new(),
@@ -378,6 +444,44 @@ async fn execute(args: Args) -> Result<()> {
     let reply = client.call(req).await?;
     if args.json {
         println!("{}", serde_json::to_string(&reply)?);
+        return Ok(());
+    }
+    if matches!(cmd, Cmd::Tree { .. }) {
+        println!("{} #0  root", if reply.head == 0 { ">" } else { "*" });
+        for n in reply.tree {
+            let marker = if n.id == reply.head {
+                ">"
+            } else if n.active {
+                "*"
+            } else {
+                " "
+            };
+            println!(
+                "{marker} {}#{} ← #{}  {}{}  {}{}",
+                "  ".repeat(n.depth.min(8)),
+                n.id,
+                n.parent,
+                n.kind,
+                if n.failed { " !" } else { "" },
+                if n.label.is_empty() {
+                    String::new()
+                } else {
+                    format!("[{}] ", n.label)
+                },
+                n.preview.replace(['\r', '\n'], " ")
+            );
+        }
+        println!(
+            "Missing tool results are marked unknown. Partial responses are display-only. No replay or workspace rollback."
+        );
+        return Ok(());
+    }
+    if let Some(entry) = reply.preview {
+        print_entry(&entry);
+        println!(
+            "parent #{} · Head #{}\n{}",
+            entry.parent, reply.head, entry.data
+        );
         return Ok(());
     }
     if let Some(dir) = reply.directory {
@@ -461,7 +565,7 @@ async fn execute(args: Args) -> Result<()> {
         println!("{}", reply.id)
     }
     for (id, e) in reply.hits {
-        println!("{id}  #{}  {}", e.seq, e.text.replace('\n', " "));
+        println!("{id}  #{}  {}", e.id, e.text.replace('\n', " "));
     }
     Ok(())
 }

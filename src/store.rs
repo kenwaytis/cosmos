@@ -1,106 +1,693 @@
+//! One Host writer (daemon.lock + Engine's admission mutex). Each newline commits
+//! one transition, including all its nodes. No payload cache or second source of truth.
 use crate::*;
-use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::json;
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io::{BufRead, BufReader, Seek, SeekFrom, Write},
+    path::Path,
+};
+mod migrate;
 
-pub struct Store(pub Connection);
-const SESSION_COLUMNS:&str="SELECT id,path,title,model,state,updated,archived,pinned,tokens,parent,
- (SELECT count(*) FROM queue WHERE sid=s.id),coalesce((SELECT max(seq) FROM entries WHERE sid=s.id),0),effort,fast,usage FROM sessions s";
-fn session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
-    Ok(Session {
-        id: r.get(0)?,
-        path: r.get(1)?,
-        title: r.get(2)?,
-        model: r.get(3)?,
-        state: r.get(4)?,
-        updated: r.get(5)?,
-        archived: r.get(6)?,
-        pinned: r.get(7)?,
-        tokens: r.get(8)?,
-        parent: r.get(9)?,
-        activity: String::new(),
-        queued: r.get(10)?,
-        last: r.get(11)?,
-        effort: r.get(12)?,
-        fast: r.get(13)?,
-        custom_parameters: false,
-        usage: serde_json::from_str(&r.get::<_, String>(14)?).unwrap_or_default(),
-    })
+const FORMAT: u32 = 1;
+type Parameters = BTreeMap<String, (Option<String>, Option<bool>)>;
+#[derive(Serialize, Deserialize)]
+struct Header {
+    version: u32,
+    session: Session,
+    overrides: Parameters,
 }
-fn entry(r: &rusqlite::Row) -> rusqlite::Result<Entry> {
-    let data: String = r.get(4)?;
-    Ok(Entry {
-        seq: r.get(0)?,
-        at: r.get(1)?,
-        kind: r.get(2)?,
-        text: r.get(3)?,
-        data: serde_json::from_str(&data).unwrap_or_default(),
-    })
+#[derive(Serialize, Deserialize)]
+struct Record {
+    seq: i64,
+    at: i64,
+    event: Event,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Event {
+    Append {
+        nodes: Vec<Entry>,
+        take: Option<i64>,
+        interrupted: bool,
+    },
+    Imported {
+        updated: i64,
+        tokens: u64,
+        usage: Value,
+    },
+    Head(i64),
+    Label {
+        node: i64,
+        label: String,
+    },
+    Enqueue {
+        item: Pending,
+        images: Vec<String>,
+        edit_parent: Option<i64>,
+        start: bool,
+    },
+    Drop(i64),
+    State(String),
+    Settings {
+        model: String,
+        title: String,
+        archived: bool,
+        pinned: bool,
+        overrides: Parameters,
+        effort: String,
+        fast: bool,
+    },
+}
+struct Index {
+    at: i64,
+    label: String,
+    parent: i64,
+    kind: String,
+    preview: String,
+    failed: bool,
+    offset: u64,
+    cursor: i64,
+}
+struct Journal {
+    path: PathBuf,
+    session: Session,
+    overrides: Parameters,
+    queue: Vec<(Pending, Vec<String>)>,
+    queue_high: i64,
+    nodes: Vec<Index>,
+    seq: i64,
+    end: u64,
+    poisoned: bool,
+}
+fn encode(row: &impl Serialize) -> Result<Vec<u8>> {
+    let mut bytes = serde_json::to_vec(row)?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+fn publish_dir(dir: &Path) -> Result<()> {
+    #[cfg(unix)]
+    File::open(dir)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
+}
+impl Journal {
+    fn create(dir: &Path, session: Session, overrides: Parameters) -> Result<Self> {
+        ensure!(
+            !session.id.is_empty()
+                && session
+                    .id
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')),
+            "invalid session id"
+        );
+        let path = dir.join(format!("{}.jsonl", session.id));
+        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        file.write_all(&encode(&Header {
+            version: FORMAT,
+            session,
+            overrides,
+        })?)?;
+        file.as_file().sync_all()?;
+        file.persist_noclobber(&path)?;
+        publish_dir(dir)?;
+        Self::load(path)
+    }
+    fn load(path: PathBuf) -> Result<Self> {
+        let mut reader = BufReader::new(File::open(&path)?);
+        let mut line = Vec::new();
+        reader.read_until(b'\n', &mut line)?;
+        let Header {
+            version,
+            session,
+            overrides,
+        } = serde_json::from_slice(&line)?;
+        ensure!(
+            line.ends_with(b"\n")
+                && version == FORMAT
+                && path.file_stem() == Some(session.id.as_ref())
+                && session.head == 0
+                && session.queued == 0
+                && session.last == 0
+                && session.branch == 0,
+            "invalid or unsupported session header"
+        );
+        let mut log = Self {
+            path,
+            session,
+            overrides,
+            seq: 0,
+            end: line.len() as u64,
+            queue: vec![],
+            queue_high: 0,
+            nodes: vec![],
+            poisoned: false,
+        };
+        loop {
+            line.clear();
+            if reader.read_until(b'\n', &mut line)? == 0 {
+                break;
+            }
+            if !line.ends_with(b"\n") {
+                // A missing commit marker is never interpreted as a completed effect.
+                let backup = log
+                    .path
+                    .with_extension(format!("tail-{}", uuid::Uuid::new_v4()));
+                let mut saved = File::create_new(&backup)?;
+                saved.write_all(&line)?;
+                saved.sync_all()?;
+                let file = File::options().write(true).open(&log.path)?;
+                file.set_len(log.end)?;
+                file.sync_all()?;
+                eprintln!("Uncommitted tail saved to {}", backup.display());
+                break;
+            }
+            let offset = log.end;
+            let record: Record = serde_json::from_slice(&line)
+                .with_context(|| format!("corrupt record at byte {offset}"))?;
+            log.apply(record)
+                .with_context(|| format!("invalid transition at byte {offset}"))?;
+            log.end += line.len() as u64;
+        }
+        Ok(log)
+    }
+    fn commit(&mut self, event: Event) -> Result<()> {
+        ensure!(
+            !self.poisoned,
+            "journal write failed; restart Host before continuing"
+        );
+        let row = Record {
+            seq: self.seq + 1,
+            at: now(),
+            event,
+        };
+        let bytes = encode(&row)?;
+        let mut file = File::options().append(true).open(&self.path)?;
+        ensure!(
+            file.metadata()?.len() == self.end,
+            "session file changed outside Host"
+        );
+        // A write or flush failure is ambiguous: never append beyond a torn record.
+        self.poisoned = true;
+        file.write_all(&bytes)?;
+        file.sync_data()?;
+        self.apply(row)?;
+        self.end += bytes.len() as u64;
+        self.poisoned = false;
+        Ok(())
+    }
+    fn apply(&mut self, Record { seq, at, event }: Record) -> Result<()> {
+        ensure!(seq == self.seq + 1, "non-contiguous log");
+        self.seq = seq;
+        let s = &mut self.session;
+        match event {
+            Event::Append {
+                nodes,
+                take,
+                interrupted,
+            } => {
+                if let Some(key) = take {
+                    let i = self
+                        .queue
+                        .iter()
+                        .position(|(p, _)| p.id == key)
+                        .context("missing queue entry")?;
+                    self.queue.remove(i);
+                }
+                ensure!(!nodes.is_empty(), "empty append");
+                for (position, e) in nodes.into_iter().enumerate() {
+                    ensure!(
+                        (position > 0) == (e.kind == "call"),
+                        "invalid call grouping"
+                    );
+                    if position == 0 && take.is_some() && s.state == "running" {
+                        s.worker = Some(e.id);
+                    }
+                    ensure!(
+                        e.id == self.nodes.len() as i64 + 1 && e.parent == s.head,
+                        "invalid node or parent"
+                    );
+                    let preview = if e.kind == "call" {
+                        format!(
+                            "{} {}",
+                            e.data["name"].as_str().unwrap_or_default(),
+                            clip(&e.text, 120)
+                        )
+                    } else if e.text.is_empty() {
+                        clip(e.data["reasoning"].as_str().unwrap_or_default(), 120)
+                    } else {
+                        clip(&e.text, 120)
+                    };
+                    if matches!(e.kind.as_str(), "assistant" | "summary") {
+                        s.tokens = s
+                            .tokens
+                            .saturating_add(e.data["tokens"].as_u64().unwrap_or(0));
+                        if e.data["model"] == s.model
+                            || (e.data["provider"] == "chatgpt"
+                                && s.model
+                                    == format!(
+                                        "ChatGPT/{}",
+                                        e.data["model_id"].as_str().unwrap_or_default()
+                                    ))
+                        {
+                            s.usage = e.data["usage"].clone();
+                        }
+                    }
+                    self.nodes.push(Index {
+                        at: e.at,
+                        label: String::new(),
+                        parent: e.parent,
+                        failed: e.kind == "error" || e.data["failed"] == true,
+                        kind: e.kind,
+                        preview,
+                        offset: self.end,
+                        cursor: seq,
+                    });
+                    s.head = e.id;
+                }
+                if interrupted {
+                    s.worker = None;
+                    s.state = "interrupted".into();
+                }
+                s.last = seq;
+                s.updated = at;
+            }
+            Event::Imported {
+                updated,
+                tokens,
+                usage,
+            } => {
+                s.updated = updated;
+                s.tokens = tokens;
+                s.usage = usage;
+            }
+            Event::Label { node, label } => {
+                ensure!(node > 0, "invalid label target");
+                self.nodes
+                    .get_mut(node as usize - 1)
+                    .context("missing label target")?
+                    .label = label;
+                s.last = seq;
+            }
+            Event::Head(id) => {
+                ensure!(
+                    (0..=self.nodes.len() as i64).contains(&id)
+                        && self.queue.is_empty()
+                        && s.state != "running",
+                    "invalid Head transition"
+                );
+                s.head = id;
+                s.branch = seq;
+                s.last = seq;
+                s.usage = Value::Null;
+                s.updated = at;
+            }
+            Event::Enqueue {
+                item,
+                images,
+                edit_parent,
+                start,
+            } => {
+                if let Some(id) = edit_parent {
+                    ensure!(
+                        (0..=self.nodes.len() as i64).contains(&id)
+                            && self.queue.is_empty()
+                            && s.state != "running",
+                        "invalid edit"
+                    );
+                    s.head = id;
+                    s.branch = seq;
+                    s.last = seq;
+                    s.usage = Value::Null;
+                }
+                if start {
+                    s.state = "running".into();
+                    s.updated = at;
+                    if s.title == "New session" {
+                        s.title = clip(item.text.lines().next().unwrap_or("").trim(), 80);
+                    }
+                }
+                ensure!(item.id > self.queue_high, "duplicate queue key");
+                self.queue_high = item.id;
+                self.queue.push((item, images));
+                self.queue.sort_by_key(|(p, _)| (p.mode != "steer", p.id));
+            }
+            Event::Drop(key) => {
+                let i = self
+                    .queue
+                    .iter()
+                    .position(|(p, _)| p.id == key)
+                    .context("missing queue entry")?;
+                self.queue.remove(i);
+            }
+            Event::State(state) => {
+                s.worker = None;
+                s.state = state;
+                s.updated = at;
+            }
+            Event::Settings {
+                title,
+                pinned,
+                archived,
+                model,
+                overrides,
+                effort,
+                fast,
+            } => {
+                if s.model != model {
+                    s.usage = Value::Null;
+                }
+                s.title = title;
+                s.pinned = pinned;
+                s.archived = archived;
+                s.model = model;
+                s.effort = effort;
+                s.fast = fast;
+                self.overrides = overrides;
+            }
+        }
+        s.queued = self.queue.len() as u32;
+        Ok(())
+    }
+    fn append(&mut self, mut entry: Entry, take: Option<i64>, interrupted: bool) -> Result<()> {
+        entry.id = self.nodes.len() as i64 + 1;
+        entry.parent = self.session.head;
+        // Keep provider output indivisible on its owner. Calls are separate tree
+        // nodes; a cut inside a batch must not expose calls beyond that cut.
+        let calls = if entry.kind == "assistant" {
+            entry.data.as_object_mut().and_then(|d| d.remove("calls"))
+        } else {
+            None
+        };
+        let mut nodes = vec![entry];
+        let calls = match calls {
+            None | Some(Value::Null) => vec![],
+            Some(Value::Array(calls)) => calls,
+            _ => anyhow::bail!("malformed call list"),
+        };
+        for mut call in calls {
+            let parent = nodes.last().unwrap().id;
+            let text = call
+                .as_object_mut()
+                .and_then(|m| m.remove("arguments"))
+                .and_then(|v| {
+                    if let Value::String(s) = v {
+                        Some(s)
+                    } else {
+                        None
+                    }
+                })
+                .context("missing call arguments")?;
+            nodes.push(Entry {
+                id: parent + 1,
+                parent,
+                kind: "call".into(),
+                text,
+                data: call,
+                at: nodes[0].at,
+            });
+        }
+        self.commit(Event::Append {
+            nodes,
+            take,
+            interrupted,
+        })
+    }
+    fn check(&self, id: i64) -> Result<()> {
+        ensure!(
+            (0..=self.nodes.len() as i64).contains(&id),
+            "unknown node #{id}"
+        );
+        Ok(())
+    }
+    fn node(&self, id: i64) -> &Index {
+        &self.nodes[id as usize - 1]
+    }
+    fn path_to(&self, mut head: i64, after: i64) -> Vec<i64> {
+        let mut ids = Vec::new();
+        while head != 0 {
+            let n = self.node(head);
+            if n.cursor <= after {
+                break;
+            }
+            ids.push(head);
+            head = n.parent;
+        }
+        ids.reverse();
+        ids
+    }
+    fn read_group(reader: &mut BufReader<File>, offset: u64) -> Result<Vec<Entry>> {
+        reader.seek(SeekFrom::Start(offset))?;
+        let mut bytes = Vec::new();
+        reader.read_until(b'\n', &mut bytes)?;
+        let Event::Append { nodes, .. } = serde_json::from_slice::<Record>(&bytes)?.event else {
+            anyhow::bail!("journal changed")
+        };
+        Ok(nodes)
+    }
+    fn preview(&self, id: i64) -> Result<Entry> {
+        self.check(id)?;
+        ensure!(id > 0, "root has no message");
+        Self::read_group(
+            &mut BufReader::new(File::open(&self.path)?),
+            self.node(id).offset,
+        )?
+        .into_iter()
+        .find(|e| e.id == id)
+        .context("missing node")
+    }
+    fn plan(&self, ids: Vec<i64>) -> ReadPlan {
+        ReadPlan {
+            path: self.path.clone(),
+            nodes: ids
+                .into_iter()
+                .map(|id| (id, self.node(id).offset))
+                .collect(),
+        }
+    }
+    fn context(&self) -> Result<ReadPlan> {
+        let mut ids = self.path_to(self.session.head, 0);
+        ids.retain(|&id| {
+            matches!(
+                self.node(id).kind.as_str(),
+                "user" | "assistant" | "call" | "summary" | "tool"
+            )
+        });
+        if let Some(i) = ids.iter().rposition(|&id| self.node(id).kind == "summary") {
+            let summary = self.preview(ids[i])?;
+            let mut before = ids[..i]
+                .iter()
+                .copied()
+                .filter(|&id| self.node(id).kind != "summary")
+                .collect::<Vec<_>>();
+            let start = if let Some(first) = summary.data["firstKept"].as_i64() {
+                before
+                    .iter()
+                    .position(|&id| id == first)
+                    .context("summary boundary not on path")?
+            } else {
+                // Legacy summaries count projected messages, not tool-call nodes.
+                let retain = summary.data["retain"].as_u64().unwrap_or(0) as usize;
+                before
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .filter(|&(_, &id)| self.node(id).kind != "call")
+                    .take(retain)
+                    .last()
+                    .map_or(before.len(), |(i, _)| i)
+            };
+            let mut kept = vec![ids[i]];
+            kept.extend(before.drain(start..));
+            kept.extend_from_slice(&ids[i + 1..]);
+            ids = kept;
+        }
+        Ok(self.plan(ids))
+    }
+    fn tree(&self) -> Vec<TreeNode> {
+        let mut children = vec![vec![]; self.nodes.len() + 1];
+        let mut active = vec![false; children.len()];
+        for id in self.path_to(self.session.head, 0) {
+            active[id as usize] = true;
+        }
+        for (i, n) in self.nodes.iter().enumerate() {
+            children[n.parent as usize].push(i + 1);
+        }
+        let mut stack = vec![(0, 0)];
+        let mut tree = Vec::new();
+        while let Some((i, depth)) = stack.pop() {
+            if i != 0 {
+                let n = &self.nodes[i - 1];
+                tree.push(TreeNode {
+                    at: n.at,
+                    label: n.label.clone(),
+                    id: i as i64,
+                    parent: n.parent,
+                    depth,
+                    active: active[i],
+                    kind: n.kind.clone(),
+                    preview: n.preview.clone(),
+                    failed: n.failed,
+                });
+            }
+            for &child in children[i].iter().rev() {
+                stack.push((child, depth + usize::from(children[i].len() > 1)));
+            }
+        }
+        tree
+    }
+}
+
+/// Immutable offsets captured together with the revision. Reading payloads
+/// (including attachments) needs neither the writer lock nor a copy of the tree.
+pub struct ReadPlan {
+    path: PathBuf,
+    nodes: Vec<(i64, u64)>,
+}
+impl ReadPlan {
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+    pub fn load(self, mut visit: impl FnMut(&mut Entry)) -> Result<Vec<Entry>> {
+        let ids = &self.nodes;
+        if ids.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut reader = BufReader::new(File::open(&self.path)?);
+        let mut entries = Vec::new();
+        let mut i = 0;
+        while i < ids.len() {
+            let mut group = Journal::read_group(&mut reader, ids[i].1)?.into_iter();
+            let mut e = group.next().context("empty record")?;
+            ensure!(e.id == ids[i].0, "invalid projection boundary");
+            i += 1;
+            if e.kind == "assistant" {
+                let count = group.len();
+                let mut calls = vec![];
+                for call in group {
+                    if ids.get(i).map(|n| n.0) != Some(call.id) {
+                        break;
+                    }
+                    let mut data = call.data;
+                    data["arguments"] = call.text.into();
+                    calls.push(data);
+                    i += 1;
+                }
+                if calls.len() < count {
+                    // Native Responses items can encode later calls. Use portable
+                    // fields for this cut, never a mismatched encrypted envelope.
+                    e.data["output"] = Value::Null;
+                    e.data["cutCalls"] = (count - calls.len()).into();
+                    if let Some(blocks) = e.data["blocks"].as_array_mut() {
+                        blocks
+                            .retain(|b| b["call"].as_u64().is_none_or(|n| n < calls.len() as u64));
+                    }
+                    if calls.is_empty() && e.text.is_empty() {
+                        e.text = "[Branch before tool calls; no results included.]".into();
+                    }
+                }
+                if !e.data.is_object() {
+                    e.data = json!({});
+                }
+                e.data["calls"] = Value::Array(calls);
+            }
+            visit(&mut e);
+            entries.push(e);
+        }
+        Ok(entries)
+    }
+}
+pub struct Store {
+    dir: PathBuf,
+    logs: BTreeMap<String, Journal>,
 }
 impl Store {
     pub fn open() -> Result<Self> {
-        Self::setup(Connection::open(home().join("history.sqlite3"))?)
+        Self::at(&home())
     }
-    fn setup(db: Connection) -> Result<Self> {
-        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
-            CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,path TEXT NOT NULL,title TEXT NOT NULL,model TEXT NOT NULL,state TEXT DEFAULT 'idle',updated INTEGER,archived INTEGER DEFAULT 0,pinned INTEGER DEFAULT 0,tokens INTEGER DEFAULT 0,parent TEXT);
-            CREATE TABLE IF NOT EXISTS entries(seq INTEGER PRIMARY KEY AUTOINCREMENT,sid TEXT REFERENCES sessions,at INTEGER,kind TEXT,text TEXT,data TEXT);
-            CREATE INDEX IF NOT EXISTS timeline ON entries(sid,seq);
-            CREATE TABLE IF NOT EXISTS queue(id INTEGER PRIMARY KEY AUTOINCREMENT,sid TEXT REFERENCES sessions,text TEXT,mode TEXT);
-            CREATE TABLE IF NOT EXISTS overrides(sid TEXT REFERENCES sessions,route TEXT NOT NULL,effort TEXT,fast INTEGER,PRIMARY KEY(sid,route));
-            CREATE INDEX IF NOT EXISTS pending ON queue(sid,id);")?;
-        let tx = db.unchecked_transaction()?;
-        for (table, field, definition) in [
-            ("sessions", "effort", "TEXT NOT NULL DEFAULT ''"),
-            ("sessions", "fast", "INTEGER NOT NULL DEFAULT 0"),
-            ("sessions", "usage", "TEXT NOT NULL DEFAULT 'null'"),
-            ("queue", "images", "TEXT NOT NULL DEFAULT '[]'"),
-        ] {
-            let exists: bool = db.query_row(
-                "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?) WHERE name=?)",
-                params![table, field],
-                |r| r.get(0),
-            )?;
-            if !exists {
-                db.execute(
-                    &format!("ALTER TABLE {table} ADD COLUMN {field} {definition}"),
-                    [],
-                )?;
+    fn at(root: &Path) -> Result<Self> {
+        let dir = root.join("sessions");
+        if !dir.try_exists()? {
+            let legacy = root.join("history.sqlite3");
+            if legacy.try_exists()? {
+                migrate::import(&legacy, &dir)?;
+            } else {
+                fs::create_dir(&dir)?;
             }
+            publish_dir(root)?;
         }
-        tx.commit()?;
-        let store = Store(db);
-        for s in store.all()? {
-            if s.state == "running" {
-                store.push(&s.id,"error","Host stopped before this turn finished. Check any side effects before resuming.",Value::Null)?;
-                store.state(&s.id, "interrupted")?;
+        let mut logs = BTreeMap::new();
+        for item in fs::read_dir(&dir)? {
+            let item = item?;
+            let path = item.path();
+            if path.extension() != Some("jsonl".as_ref()) {
+                continue;
             }
+            ensure!(item.file_type()?.is_file(), "not a session file");
+            let mut log =
+                Journal::load(path.clone()).with_context(|| path.display().to_string())?;
+            if log.session.state == "running" {
+                log.append(Entry{kind:"error".into(),text:"Host stopped before this turn finished. Check any side effects before resuming.".into(),at:now(),..Default::default()},None,true)?;
+            }
+            logs.insert(log.session.id.clone(), log);
         }
-        Ok(store)
+        Ok(Self { dir, logs })
+    }
+    fn log(&self, id: &str) -> Result<&Journal> {
+        self.logs.get(id).context("unknown session")
+    }
+    fn writer(&mut self, id: &str) -> Result<&mut Journal> {
+        self.logs.get_mut(id).context("unknown session")
     }
     pub fn all(&self) -> Result<Vec<Session>> {
-        Ok(self
-            .0
-            .prepare(&format!(
-                "{SESSION_COLUMNS} ORDER BY pinned DESC,updated DESC,rowid DESC"
-            ))?
-            .query_map([], session)?
-            .collect::<rusqlite::Result<_>>()?)
+        let mut all = self
+            .logs
+            .values()
+            .map(|l| l.session.clone())
+            .collect::<Vec<_>>();
+        all.sort_by_key(|s| std::cmp::Reverse((s.pinned, s.updated)));
+        Ok(all)
     }
     pub fn get(&self, id: &str) -> Result<Session> {
-        self.0
-            .query_row(&format!("{SESSION_COLUMNS} WHERE id=?"), [id], session)
-            .context("unknown session")
+        Ok(self.log(id)?.session.clone())
     }
-    // Legacy sessions used a single effort/fast pair. Preserve it before the first edit.
-    pub fn remember_legacy(&self, s: &Session, c: &Capability) -> Result<()> {
-        if !s.effort.is_empty() || s.fast {
-            self.0.execute(
-                "INSERT OR IGNORE INTO overrides(sid,route,effort,fast) VALUES(?,?,nullif(?,''),?)",
-                params![s.id, c.route, s.effort, s.fast.then_some(true)],
-            )?;
-            self.0
-                .execute("UPDATE sessions SET effort='',fast=0 WHERE id=?", [&s.id])?;
-        }
-        Ok(())
+    pub fn create(&mut self, path: &str, title: &str, model: &str) -> Result<String> {
+        let id = uuid::Uuid::new_v4().simple().to_string()[..12].to_owned();
+        let s = Session {
+            id: id.clone(),
+            path: path.into(),
+            title: title.into(),
+            model: model.into(),
+            state: "idle".into(),
+            updated: now(),
+            ..Default::default()
+        };
+        self.logs.insert(
+            id.clone(),
+            Journal::create(&self.dir, s, Parameters::new())?,
+        );
+        Ok(id)
+    }
+    pub fn configure(
+        &mut self,
+        id: &str,
+        change: impl FnOnce(&mut Session, &mut Parameters) -> Result<()>,
+    ) -> Result<()> {
+        let l = self.writer(id)?;
+        let mut s = l.session.clone();
+        let mut overrides = l.overrides.clone();
+        change(&mut s, &mut overrides)?;
+        l.commit(Event::Settings {
+            title: s.title,
+            model: s.model,
+            pinned: s.pinned,
+            archived: s.archived,
+            overrides,
+            effort: s.effort,
+            fast: s.fast,
+        })
     }
     pub fn resolve_sessions(
         &self,
@@ -108,28 +695,10 @@ impl Store {
         cat: &Catalog,
         cfg: &Config,
     ) -> Result<()> {
-        let mut rows = self
-            .0
-            .prepare_cached("SELECT sid,route,effort,fast FROM overrides")?;
-        let mut saved = rows
-            .query_map([], |r| {
-                Ok((
-                    (r.get::<_, String>(0)?, r.get::<_, String>(1)?),
-                    (r.get(2)?, r.get(3)?),
-                ))
-            })?
-            .collect::<rusqlite::Result<std::collections::HashMap<_, _>>>()?;
         for s in sessions {
             s.model = providers::canonical(&s.model, cfg);
             if let Some(c) = cat.metadata.get(&s.model) {
-                let pair = if saved.is_empty() {
-                    (None, None)
-                } else {
-                    saved
-                        .remove(&(s.id.clone(), c.route.clone()))
-                        .unwrap_or_default()
-                };
-                Self::apply_parameters(s, c, pair);
+                self.parameters(s, c)?;
                 if s.usage["route"]
                     .as_str()
                     .is_some_and(|route| route != c.route)
@@ -141,101 +710,69 @@ impl Store {
         Ok(())
     }
     pub fn parameters(&self, s: &mut Session, c: &Capability) -> Result<()> {
-        let pair = self
-            .0
-            .query_row(
-                "SELECT effort,fast FROM overrides WHERE sid=? AND route=?",
-                params![s.id, c.route],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?
+        let (effort, fast) = self
+            .log(&s.id)?
+            .overrides
+            .get(&c.route)
+            .cloned()
             .unwrap_or_default();
-        Self::apply_parameters(s, c, pair);
-        Ok(())
-    }
-    fn apply_parameters(
-        s: &mut Session,
-        c: &Capability,
-        (effort, fast): (Option<String>, Option<bool>),
-    ) {
         s.custom_parameters = effort.is_some() || fast.is_some() || !s.effort.is_empty() || s.fast;
         s.effort = c.level(effort.as_deref().unwrap_or(&s.effort)).to_owned();
         s.fast = c.priority && fast.unwrap_or(s.fast || c.preferences.fast);
-    }
-    pub fn create(&self, path: &str, title: &str, model: &str) -> Result<String> {
-        let id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
-        self.0.execute(
-            "INSERT INTO sessions(id,path,title,model,updated) VALUES(?,?,?,?,?)",
-            params![id, path, title, model, now()],
-        )?;
-        Ok(id)
-    }
-    pub fn fork(&self, source: &Session, through: i64) -> Result<String> {
-        let tx = self.0.unchecked_transaction()?;
-        let id = self.create(
-            &source.path,
-            &format!("{} · branch", source.title),
-            &source.model,
-        )?;
-        self.0.execute(
-            "UPDATE sessions SET parent=?, effort=?,fast=? WHERE id=?",
-            params![source.id, source.effort, source.fast, id],
-        )?;
-        self.0.execute("INSERT INTO entries(sid,at,kind,text,data) SELECT ?,at,kind,text,data FROM entries WHERE sid=? AND (?=0 OR seq<=?) ORDER BY seq",params![id,source.id,through,through])?;
-        self.0.execute(
-            "INSERT INTO overrides SELECT ?,route,effort,fast FROM overrides WHERE sid=?",
-            params![id, source.id],
-        )?;
-        tx.commit()?;
-        Ok(id)
-    }
-    pub fn state(&self, id: &str, state: &str) -> Result<()> {
-        self.0.execute(
-            "UPDATE sessions SET state=?,updated=? WHERE id=?",
-            params![state, now(), id],
-        )?;
         Ok(())
     }
-    pub fn entries(&self, id: &str, after: i64) -> Result<Vec<Entry>> {
-        Ok(self
-            .0
-            .prepare(
-                "SELECT seq,at,kind,text,data FROM entries WHERE sid=? AND seq>? ORDER BY seq",
-            )?
-            .query_map(params![id, after], entry)?
-            .collect::<rusqlite::Result<_>>()?)
+    pub fn state(&mut self, id: &str, state: &str) -> Result<()> {
+        self.writer(id)?.commit(Event::State(state.into()))
     }
-    /// Read only the active projection. Full history is retained for export and branching.
-    pub fn context(&self, id: &str) -> Result<Vec<Entry>> {
-        let first: i64 = self.0.query_row(
-            "SELECT coalesce(max(seq),1) FROM entries WHERE sid=? AND kind='summary'",
-            [id],
-            |r| r.get(0),
-        )?;
-        let mut active=self.0.prepare("SELECT seq,at,kind,text,data FROM entries WHERE sid=? AND seq>=? AND kind IN ('user','assistant','summary','tool') ORDER BY seq")?.query_map(params![id,first],entry)?.collect::<rusqlite::Result<Vec<_>>>()?;
-        if let Some(n) = active
-            .first()
-            .filter(|e| e.kind == "summary")
-            .and_then(|e| e.data["retain"].as_i64())
-            && n > 0
-        {
-            let mut tail=self.0.prepare("SELECT seq,at,kind,text,data FROM entries WHERE sid=? AND seq<? AND kind IN ('user','assistant','tool') ORDER BY seq DESC LIMIT ?")?.query_map(params![id,first,n],entry)?.collect::<rusqlite::Result<Vec<_>>>()?;
-            tail.reverse();
-            active.splice(1..1, tail);
-        }
-        Ok(active)
+    pub fn tree(&self, id: &str) -> Result<Vec<TreeNode>> {
+        Ok(self.log(id)?.tree())
     }
-    pub fn search(&self, q: &str) -> Result<Vec<(String, Entry)>> {
-        Ok(self.0.prepare("SELECT seq,at,kind,substr(text,max(1,instr(lower(text),lower(?1))-60),220),'null',sid FROM entries WHERE instr(lower(text),lower(?1))>0 ORDER BY seq DESC LIMIT 100")?.query_map([q],|r|Ok((r.get(5)?,entry(r)?)))?.collect::<rusqlite::Result<_>>()?)
+    pub fn preview(&self, id: &str, node: i64) -> Result<Entry> {
+        self.log(id)?.preview(node)
     }
-    pub fn append(&self, id: &str, entry: Entry) -> Result<()> {
-        self.0.execute(
-            "INSERT INTO entries(sid,at,kind,text,data) VALUES(?,?,?,?,?)",
-            params![id, entry.at, entry.kind, entry.text, entry.data.to_string()],
-        )?;
-        Ok(())
+    pub fn label(&mut self, id: &str, node: i64, label: String) -> Result<()> {
+        let log = self.writer(id)?;
+        log.check(node)?;
+        let label = label.trim().to_owned();
+        ensure!(
+            node > 0 && label.chars().count() <= 80 && !label.chars().any(char::is_control),
+            "Use a single line of up to 80 characters"
+        );
+        log.commit(Event::Label { node, label })
     }
-    pub fn push(&self, id: &str, kind: &str, text: &str, data: Value) -> Result<()> {
+    pub fn jump(&mut self, id: &str, node: i64) -> Result<()> {
+        let l = self.writer(id)?;
+        l.check(node)?;
+        ensure!(
+            l.session.state != "running" && l.queue.is_empty(),
+            "stop worker and resolve queue first"
+        );
+        l.commit(Event::Head(node))
+    }
+    pub fn delta(&self, id: &str, after: i64) -> Result<(bool, ReadPlan)> {
+        let l = self.log(id)?;
+        let reset = after == 0 || after < l.session.branch || after > l.session.last;
+        Ok((
+            reset,
+            l.plan(l.path_to(l.session.head, if reset { 0 } else { after })),
+        ))
+    }
+    #[cfg(test)]
+    fn entries(&self, id: &str, after: i64) -> Result<(bool, Vec<Entry>)> {
+        let (reset, p) = self.delta(id, after)?;
+        Ok((reset, p.load(|_| {})?))
+    }
+    #[cfg(test)]
+    fn context(&self, id: &str) -> Result<Vec<Entry>> {
+        self.model_path(id)?.load(|_| {})
+    }
+    pub fn model_path(&self, id: &str) -> Result<ReadPlan> {
+        self.log(id)?.context()
+    }
+    pub fn append(&mut self, id: &str, entry: Entry) -> Result<()> {
+        self.writer(id)?.append(entry, None, false)
+    }
+    pub fn push(&mut self, id: &str, kind: &str, text: &str, data: Value) -> Result<()> {
         self.append(
             id,
             Entry {
@@ -247,141 +784,123 @@ impl Store {
             },
         )
     }
+    pub fn enqueue(
+        &mut self,
+        id: &str,
+        text: String,
+        mode: String,
+        images: Vec<String>,
+        edit_parent: Option<i64>,
+    ) -> Result<()> {
+        let l = self.writer(id)?;
+        let start = l.session.state != "running";
+        ensure!(
+            l.queue.is_empty() || !start,
+            "resume or drop the paused queue first"
+        );
+        if let Some(node) = edit_parent {
+            ensure!(start, "stop worker first");
+            l.check(node)?;
+        }
+        let item = Pending {
+            id: l.queue_high.checked_add(1).context("queue key overflow")?,
+            text,
+            mode,
+        };
+        l.commit(Event::Enqueue {
+            item,
+            images,
+            edit_parent,
+            start,
+        })
+    }
     pub fn pending(&self, id: &str) -> Result<Vec<Pending>> {
-        Ok(self
-            .0
-            .prepare("SELECT id,text,mode FROM queue WHERE sid=? ORDER BY mode='steer' DESC,id")?
-            .query_map([id], |r| {
-                Ok(Pending {
-                    id: r.get(0)?,
-                    text: r.get(1)?,
-                    mode: r.get(2)?,
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?)
+        Ok(self.log(id)?.queue.iter().map(|(p, _)| p.clone()).collect())
     }
-    pub fn take(&self, id: &str, steer_only: bool) -> Result<Option<Pending>> {
-        let tx = self.0.unchecked_transaction()?;
-        let mut images = String::new();
-        let next=self.0.query_row("DELETE FROM queue WHERE id=(SELECT id FROM queue WHERE sid=? AND (NOT ? OR mode='steer') ORDER BY mode='steer' DESC,id LIMIT 1) RETURNING id,text,mode,images",params![id,steer_only],|r|{images=r.get(3)?;Ok(Pending{id:r.get(0)?,text:r.get(1)?,mode:r.get(2)?})}).optional()?;
-        if let Some(item) = &next {
-            self.push(
-                id,
-                match item.mode.as_str() {
-                    "shell" => "command",
-                    "compact" => "notice",
-                    _ => "user",
-                },
-                &item.text,
-                if images == "[]" {
-                    Value::Null
-                } else {
-                    serde_json::json!({"images":serde_json::from_str::<Value>(&images)?})
-                },
-            )?;
-        }
-        tx.commit()?;
-        Ok(next)
+    pub fn drop_pending(&mut self, id: &str, key: i64) -> Result<()> {
+        let l = self.writer(id)?;
+        ensure!(l.queue.iter().any(|(p, _)| p.id == key), "already started");
+        l.commit(Event::Drop(key))
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn crash_recovery_does_not_replay_a_mutating_turn() -> Result<()> {
-        let db = Store::setup(Connection::open_in_memory()?)?;
-        let id = db.create(".", "work", "model")?;
-        db.state(&id, "running")?;
-        db.push(&id, "command", "potential side effect", Value::Null)?;
-        db.0.execute(
-            "INSERT INTO queue(sid,text,mode) VALUES(?,?,?)",
-            params![id, "later", "follow"],
-        )?;
-        let db = Store::setup(db.0)?;
-        let s = db.get(&id)?;
-        assert_eq!(s.state, "interrupted");
-        assert_eq!(s.queued, 1);
-        let db = Store::setup(db.0)?;
-        assert_eq!(db.entries(&id, 0)?.len(), 2);
-        assert!(db.context(&id)?.is_empty());
-        Ok(())
-    }
-    #[test]
-    fn queue_branch_and_search() -> Result<()> {
-        let db = Store::setup(Connection::open_in_memory()?)?;
-        let id = db.create(".", "test", "local")?;
-        for mode in ["follow", "steer"] {
-            db.0.execute(
-                "INSERT INTO queue(sid,text,mode) VALUES(?,?,?)",
-                params![id, mode, mode],
-            )?;
-        }
-        assert_eq!(db.take(&id, true)?.unwrap().text, "steer");
-        assert!(db.take(&id, true)?.is_none());
-        let s = db.get(&id)?;
-        assert_eq!(s.queued, 1);
-        db.take(&id, false)?;
-        let fork = db.fork(&s, s.last)?;
-        assert_eq!(db.entries(&fork, 0)?.len(), 1);
-        assert_eq!(db.search("STEER")?.len(), 2);
-        assert_eq!(db.entries(&id, s.last)?.len(), 1);
-        Ok(())
-    }
-    #[test]
-    fn parameters_are_independent_per_route_and_explicit_off_survives_fork() -> Result<()> {
-        let db = Store::setup(Connection::open_in_memory()?)?;
-        let id = db.create(".", "example", "OpenAI/example")?;
-        let mut c = Capability {
-            route: "account-a".into(),
-            priority: true,
-            levels: vec!["low".into(), "high".into()],
-            default_level: "low".into(),
-            preferences: ModelPreferences {
-                effort: Some("high".into()),
-                fast: true,
+    pub fn take(&mut self, id: &str, steer_only: bool) -> Result<Option<Pending>> {
+        let l = self.writer(id)?;
+        let Some((p, images)) = l
+            .queue
+            .first()
+            .filter(|(p, _)| !steer_only || p.mode == "steer")
+        else {
+            return Ok(None);
+        };
+        let p = p.clone();
+        let kind = match p.mode.as_str() {
+            "shell" => "command",
+            "compact" => "notice",
+            _ => "user",
+        };
+        let data = if images.is_empty() {
+            Value::Null
+        } else {
+            json!({"images":images})
+        };
+        l.append(
+            Entry {
+                kind: kind.into(),
+                text: p.text.clone(),
+                data,
+                at: now(),
                 ..Default::default()
             },
-            ..Default::default()
-        };
-        db.0.execute("UPDATE sessions SET effort='low' WHERE id=?", [&id])?;
-        db.remember_legacy(&db.get(&id)?, &c)?;
-        db.0.execute("UPDATE overrides SET fast=0 WHERE sid=?", [&id])?;
-        let fork = db.fork(&db.get(&id)?, 0)?;
-        for sid in [id, fork] {
-            for route in ["account-a", "account-b", "account-a"] {
-                c.route = route.into();
-                let mut s = db.get(&sid)?;
-                db.parameters(&mut s, &c)?;
-                assert_eq!(s.custom_parameters, route == "account-a");
-                assert_eq!(s.fast, route == "account-b");
-                assert_eq!(s.effort, if s.fast { "high" } else { "low" });
-            }
-        }
-        Ok(())
-    }
-    #[test]
-    fn retained_tail_survives_fork_and_migration() -> Result<()> {
-        let conn = Connection::open_in_memory()?;
-        conn.execute_batch("CREATE TABLE sessions(id TEXT PRIMARY KEY,path TEXT,title TEXT,model TEXT,state TEXT DEFAULT 'idle',updated INTEGER,archived INTEGER DEFAULT 0,pinned INTEGER DEFAULT 0,tokens INTEGER DEFAULT 0,parent TEXT);INSERT INTO sessions(id,path,title,model,updated) VALUES('legacy','.','kept','local',1);")?;
-        let db = Store::setup(conn)?;
-        assert_eq!(db.get("legacy")?.title, "kept");
-        for t in ["old", "recent"] {
-            db.push("legacy", "user", t, Value::Null)?;
-        }
-        db.push(
-            "legacy",
-            "summary",
-            "summary",
-            serde_json::json!({"retain":1}),
+            Some(p.id),
+            false,
         )?;
-        let fork = db.fork(&db.get("legacy")?, 0)?;
-        for id in ["legacy", &fork] {
-            let ctx = db.context(id)?;
-            assert_eq!(ctx.len(), 2);
-            assert_eq!(ctx[1].text, "recent");
-            assert_eq!(db.entries(id, 0)?.len(), 3);
+        Ok(Some(p))
+    }
+    pub fn search_plan(&self) -> Result<SearchPlan> {
+        let mut files = vec![];
+        for session in self.all()? {
+            let log = self.log(&session.id)?;
+            let offsets = log
+                .nodes
+                .iter()
+                .rev()
+                .filter(|n| n.kind != "call")
+                .map(|n| n.offset)
+                .collect();
+            files.push((session.id, log.path.clone(), offsets));
         }
-        Ok(())
+        Ok(SearchPlan(files))
+    }
+    #[cfg(test)]
+    fn search(&self, q: &str) -> Result<Vec<(String, Entry)>> {
+        self.search_plan()?.run(q)
     }
 }
+pub struct SearchPlan(Vec<(String, PathBuf, Vec<u64>)>);
+impl SearchPlan {
+    pub fn run(self, q: &str) -> Result<Vec<(String, Entry)>> {
+        let q = q.to_lowercase();
+        let mut hits = vec![];
+        for (id, path, offsets) in self.0 {
+            let mut file = BufReader::new(File::open(path)?);
+            for offset in offsets {
+                for mut e in Journal::read_group(&mut file, offset)? {
+                    let Some(pos) = e.text.to_lowercase().find(&q) else {
+                        continue;
+                    };
+                    e.data = Value::Null;
+                    let start = e
+                        .text
+                        .floor_char_boundary(pos.saturating_sub(60).min(e.text.len()));
+                    e.text = clip(&e.text[start..], 220);
+                    hits.push((id.clone(), e));
+                    if hits.len() == 100 {
+                        return Ok(hits);
+                    }
+                }
+            }
+        }
+        Ok(hits)
+    }
+}
+#[cfg(test)]
+mod tests;

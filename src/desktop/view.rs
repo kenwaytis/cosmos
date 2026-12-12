@@ -204,7 +204,7 @@ impl Desk {
             I::Zap if matches!(action, Do::Send(true)) => "Steer",
             I::SlidersHorizontal if matches!(action, Do::Open(Menu::Effort)) => "Reasoning",
             I::Copy => "Copy",
-            I::GitFork => "Fork through here",
+            I::GitFork => "Conversation Tree",
             I::ArrowDown => "Jump to latest",
             I::RefreshCw => "Reload host configuration",
             I::X => "Dismiss",
@@ -630,6 +630,8 @@ mod model_menu;
 #[path = "settings_view.rs"]
 mod settings_view;
 pub(crate) use model_menu::ModelMenu;
+#[path = "tree_view.rs"]
+mod tree_view;
 #[path = "workspace.rs"]
 mod workspace;
 fn mono() -> &'static str {

@@ -154,7 +154,18 @@ impl Desk {
         }
         if let Some(raw) = tool.raw {
             details = details
-                .child(self.copy_header(ix, "args", "Arguments", raw, cx))
+                .child(
+                    self.copy_header(ix, "args", "Arguments", raw, cx)
+                        .when_some(tool.call_node, |d, node| {
+                            d.child(self.button(
+                                ("preview-call", ix),
+                                I::GitFork,
+                                "",
+                                Do::Tree(tree::Action::Locate(node)),
+                                cx,
+                            ))
+                        }),
+                )
                 .child(text_block(raw));
         }
         if let Some(text) = tool.output {
@@ -168,10 +179,7 @@ impl Desk {
                         ("fork", ix),
                         I::GitFork,
                         "",
-                        Do::Call(Request::Fork {
-                            id: self.id.clone(),
-                            through: seq,
-                        }),
+                        Do::Tree(tree::Action::Locate(seq)),
                         cx,
                     ))
                 });
@@ -220,6 +228,9 @@ impl Desk {
         })
         .when(phase == Phase::Cancelled, |d| {
             d.child(label(tr("Cancelled"), p.soft).flex_shrink_0())
+        })
+        .when(phase == Phase::Unknown, |d| {
+            d.child(label(tr("Result unknown"), p.soft).flex_shrink_0())
         })
         .when(phase == Phase::Waiting, |d| {
             d.child(label(tr("Waiting"), p.soft).flex_shrink_0())
@@ -375,15 +386,12 @@ impl Desk {
             )
             .child(label(clock(e.at), p.soft).flex_shrink_0())
             .when(!user, |d| d.child(grow()))
-            .when(e.seq > 0, |d| {
+            .when(e.id > 0, |d| {
                 d.child(self.button(
                     ("fork", ix),
                     I::GitFork,
                     "",
-                    Do::Call(Request::Fork {
-                        id: self.id.clone(),
-                        through: e.seq,
-                    }),
+                    Do::Tree(tree::Action::Locate(e.id)),
                     cx,
                 ))
             })

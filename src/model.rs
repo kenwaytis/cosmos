@@ -49,6 +49,7 @@ pub fn vision(m: &Model) -> bool {
         || matches!(m.api.as_str(), "anthropic" | "responses")
         || (m.api != "deepseek" && m.api != "chatgpt" && m.vision)
 }
+pub(crate) const UNKNOWN_RESULT: &str = "Result unavailable on this path. Side effects may already have occurred. Do not retry without user permission.";
 pub fn history(entries: &[Entry], model: &Model) -> Vec<Value> {
     let mut result = vec![];
     let vision = vision(model);
@@ -85,7 +86,12 @@ pub fn history(entries: &[Entry], model: &Model) -> Vec<Value> {
                 }
                 result.push(msg);
                 for c in calls {
-                    let mut tool=entries[i+1..].iter().take_while(|r|r.kind=="tool").find(|r|r.data["id"]==c.id).map(|r|message(r,"tool",vision)).unwrap_or_else(||json!({"role":"tool","content":"Interrupted. Result unknown; inspect before retrying."}));
+                    let mut tool = entries[i + 1..]
+                        .iter()
+                        .take_while(|r| r.kind == "tool")
+                        .find(|r| r.data["id"] == c.id)
+                        .map(|r| message(r, "tool", vision))
+                        .unwrap_or_else(|| json!({"role":"tool","content":UNKNOWN_RESULT}));
                     tool["tool_call_id"] = c.id.into();
                     result.push(tool);
                 }

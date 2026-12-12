@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Cosmos · 对话树交互实验室</title>
+    <link rel="icon" href="../../assets/cosmos.svg" />
+    <link rel="stylesheet" href="tree.css" />
+  </head>
+  <body>
+    <header>
+      <b class="brand"><img src="../../assets/cosmos.svg" width="24" />Cosmos</b>
+      <nav id="tabs"></nav>
+      <div class="row tools">
+        <select id="size" aria-label="示例规模">
+          <option value="linear">单路径</option>
+          <option value="multi" selected>多层分支</option>
+          <option value="large">大型会话</option></select
+        ><button data-act="busy">模拟运行</button><button data-act="theme" aria-label="切换主题">◐</button>
+      </div>
+    </header>
+    <div id="tools" class="row">
+      <span class="muted">waypoint　›</span><b>修复指南针方向偏差</b
+      ><button id="head" class="accent" data-act="head"></button><span class="grow"></span
+      ><span id="count" class="muted"></span
+      ><input type="search" id="query" placeholder="搜索文本、#ID 或标签" aria-label="搜索节点" /><select
+        id="filter"
+        aria-label="筛选"
+      >
+        <option value="">全部节点</option>
+        <option value="main">隐藏过程</option>
+        <option value="user">用户消息</option>
+        <option value="failed">失败</option>
+        <option value="fork">分叉点</option>
+        <option value="label">已命名</option></select
+      ><button data-act="reset">重置</button>
+    </div>
+    <div id="results" hidden></div>
+    <main id="stage"></main>
+    <div class="row" id="actions"></div>
+    <footer><span id="notes"></span><span>交互原型 · 仅本页模拟</span></footer>
+    <dialog id="editor">
+      <form>
+        <b></b><textarea rows="4" required></textarea>
+        <div class="row">
+          <button type="button" data-act="cancel">取消</button><button class="primary">确认</button>
+        </div>
+      </form>
+    </dialog>
+    <script src="fixture.js"></script>
+    <script src="tree.js"></script>
+  </body>
+</html>
