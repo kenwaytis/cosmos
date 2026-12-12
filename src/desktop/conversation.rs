@@ -367,7 +367,11 @@ impl Desk {
                     .truncate()
                     .text_size(px(13.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(single_line(tr(name))),
+                    .child(single_line(&if kind == "assistant" {
+                        model_title(self.data(), name)
+                    } else {
+                        tr(name).into()
+                    })),
             )
             .child(label(clock(e.at), p.soft).flex_shrink_0())
             .when(!user, |d| d.child(grow()))

@@ -116,7 +116,7 @@ pub fn diagnostic(text: &str) -> String {
     let mut out = text.to_string();
     for key in [
         "stream interrupted before finish",
-        "Sign in with ChatGPT again",
+        "Sign in with OpenAI again",
         "Configure a DeepSeek API key on this host",
         "model missing; change model or reload configuration",
         "unknown session",

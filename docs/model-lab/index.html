@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cosmos · 模型交互实验室</title>
+<link rel="icon" href="../../assets/cosmos.svg"><link rel="stylesheet" href="lab.css"><link rel="stylesheet" href="composer.css">
+</head>
+<body class="chosen">
+<header><b class="brand"><img src="../../assets/cosmos.svg" width="24"> Cosmos</b><div class="row tools"><button data-do="busy" id="busy">模拟运行</button><button data-do="scale" id="scale">百模型</button><button data-do="theme" id="theme" title="切换深浅色" aria-label="切换深浅色"></button></div></header>
+<main>
+<div class="bar"><span class="muted">waypoint　›</span> 修复指南针方向偏差 <span class="grow"></span><button data-do="center" id="centerBtn">模型中心</button></div>
+<section class="history"><div class="column"><div class="row"><b>你</b><small>14:32</small></div><p class="prompt">负角度会让指南针指向错误的方向，帮我找到原因并修复。</p>
+<div class="step"><span>›　read　 src/lib.rs</span><small>2 ms　✓</small></div><div class="step"><span>›　shell　 cargo test -q</span><small>418 ms　✓</small></div>
+<p class="row accent"><img src="../../assets/cosmos.svg" width="18"><b>GPT-6.3-Astra</b><small>14:33</small></p>
+<p>Rust 的取余运算会保留负号。我把 <code>angle % 360</code> 改成了 <code>angle.rem_euclid(360)</code>，现在 −90° 会正确映射到 270°。</p><p>已补充负角度和多圈旋转的回归测试，全部通过。</p></div></section>
+<div class="column composer"><div id="running"></div><div id="box"><textarea placeholder="描述你想完成的任务，或输入 ! 运行命令…" aria-label="消息草稿"></textarea><div class="row bottom"><span class="extra muted">＋　⌘</span><span class="grow"></span><div class="row" id="trigger"></div><button class="primary" id="send" data-do="busy"></button></div></div><div id="usage" class="row"></div></div>
+</main>
+<div id="pop" role="dialog" aria-label="会话模型" hidden></div>
+<dialog id="settings" aria-label="设置 · 模型中心"></dialog><div id="notice" role="status"></div>
+<script src="catalog.js"></script><script src="composer.js"></script><script src="center.js"></script>
+</body></html>

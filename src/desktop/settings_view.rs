@@ -3,7 +3,10 @@ use super::*;
 use std::{cell::Cell, rc::Rc};
 #[path = "settings_accounts.rs"]
 mod accounts;
+#[path = "model_center.rs"]
+mod model_center;
 
+const MODEL_FILTERS: [&str; 5] = ["All models", "Favorites", "Enabled", "Hidden", "Disabled"];
 fn stack() -> Div {
     col().flex_shrink_0().min_w_0()
 }
@@ -266,6 +269,7 @@ impl Desk {
         for (key, chord) in [
             ("New session", "Ctrl N"),
             ("Find session", "Ctrl K"),
+            ("Choose a model", "Ctrl M"),
             ("Toggle sidebar", "Ctrl B"),
             ("Settings", "Ctrl ,"),
             ("Search all settings…", "Ctrl F"),
@@ -517,6 +521,39 @@ impl Desk {
                     )
                 })
                 .collect(),
+            Picker::Visibility => MODEL_FILTERS
+                .iter()
+                .enumerate()
+                .map(|(i, name)| {
+                    (
+                        tr(name).into(),
+                        self.settings.visibility == i,
+                        Do::Setting(Setting::Visibility(i)),
+                    )
+                })
+                .collect(),
+            Picker::Channel => {
+                let names = self.machines[selected]
+                    .data
+                    .catalog
+                    .metadata
+                    .values()
+                    .map(|c| &c.provider)
+                    .collect::<std::collections::BTreeSet<_>>();
+                let mut options = vec![(
+                    tr("All channels").into(),
+                    self.settings.filter.is_empty(),
+                    Do::Setting(Setting::ChannelFilter(String::new())),
+                )];
+                options.extend(names.into_iter().map(|name| {
+                    (
+                        name.clone(),
+                        self.settings.filter == *name,
+                        Do::Setting(Setting::ChannelFilter(name.clone())),
+                    )
+                }));
+                options
+            }
             Picker::Host => self
                 .hosts
                 .iter()

@@ -253,6 +253,125 @@ fn provider_stream_tool_result_and_usage() {
     );
 }
 #[test]
+fn compatible_channel_round_trip_and_host_owned_preferences() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let mut lab = Lab::new("[[models]]\nname='local'\nid='local'\nurl='http://localhost/'\n");
+    let handle = thread::spawn(move || {
+        for (method, route) in [
+            ("GET", "models"),
+            ("GET", "models"),
+            ("POST", "chat/completions"),
+        ] {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert!(reader.read_line(&mut headers).unwrap() > 0);
+            }
+            assert!(headers.starts_with(&format!("{method} /v1/{route} HTTP")));
+            assert!(
+                headers
+                    .to_lowercase()
+                    .contains("authorization: bearer fixture-secret")
+            );
+            let (mime, content) = if method == "GET" {
+                ("application/json",json!({"data":[{"id":"test-id","context_window":8000,"max_context_window":64000}]}).to_string())
+            } else {
+                let length: usize = headers
+                    .to_lowercase()
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length: "))
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                let mut buf = vec![0; length];
+                reader.read_exact(&mut buf).unwrap();
+                let request: Value = serde_json::from_slice(&buf).unwrap();
+                assert_eq!(request["model"], "test-id");
+                assert!(request.get("service_tier").is_none());
+                let output = json!({"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}],"usage":{"total_tokens":81}});
+                (
+                    "text/event-stream",
+                    format!("data: {output}\n\ndata: [DONE]\n\n"),
+                )
+            };
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{content}",content.len()).unwrap();
+        }
+    });
+    let provider = |action: &str, value: String| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_cosmos"))
+            .arg("connect")
+            .env("COSMOS_HOME", lab.dir.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(
+            child.stdin.take().unwrap(),
+            "{}",
+            json!([1,{"op":"provider","action":action,"value":value}])
+        )
+        .unwrap();
+        serde_json::from_slice::<Reply>(&child.wait_with_output().unwrap().stdout)
+            .unwrap()
+            .error
+    };
+    let add = provider(
+        "channel",
+        json!({"name":"demo","url":url,"key":"fixture-secret"}).to_string(),
+    );
+    assert!(add.is_empty(), "{add}");
+    let snap = lab.snapshot("");
+    let channel = &snap.catalog.channels[0];
+    let name = format!("{}/test-id", channel.id);
+    let route = &snap.catalog.metadata[&name].route;
+    assert!(
+        !serde_json::to_string(&snap)
+            .unwrap()
+            .contains("fixture-secret")
+    );
+    assert!(!provider("preferences", json!([route,{"context":64001}]).to_string()).is_empty());
+    assert!(!provider("preferences", json!([route,{"fast":true}]).to_string()).is_empty());
+    assert!(
+        provider(
+            "preferences",
+            json!([route,{"context":32000,"favorite":true}]).to_string()
+        )
+        .is_empty()
+    );
+    let edit = provider(
+        "channel",
+        json!({"name":"renamed","url":url,"id":channel.id,"key":""}).to_string(),
+    );
+    assert!(edit.is_empty(), "{edit}");
+    assert!(provider("default", name.clone()).is_empty());
+    let id = lab.run(&["run", "hello", "--detach"]);
+    lab.run(&["watch", &id]);
+    handle.join().unwrap();
+    lab.run(&["shutdown"]);
+    lab.server.wait().unwrap();
+    lab.server = Lab::serve(&lab.dir);
+    let snap = lab.snapshot(&id);
+    let c = &snap.catalog.metadata[&name];
+    assert_eq!(snap.sessions[0].usage["total"], 81);
+    assert_eq!(c.provider, "renamed");
+    assert!(c.preferences.favorite);
+    assert_eq!(c.window(), Some(32000));
+    assert_eq!(c.route, *route);
+    assert!(provider("default", "local".into()).is_empty());
+    assert!(provider("preferences", json!([route,{"hidden":true}]).to_string()).is_empty());
+    let snap = lab.snapshot(&id);
+    assert!(!snap.models.contains(&name));
+    assert_eq!(snap.sessions[0].model, name);
+    assert!(provider("remove_channel", channel.id.clone()).is_empty());
+    assert!(!lab.snapshot(&id).catalog.metadata.contains_key(&name));
+}
+
+#[test]
 fn configuration_rejects_ambiguous_names() {
     assert!(Config::parse(TEMPLATE).is_ok());
     assert!(Config::parse(&format!("{TEMPLATE}\n[[extensions]]\nslot='tool'\nname='edit'\ncommand='echo a'\ndescription='b'")).is_err());

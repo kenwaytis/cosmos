@@ -21,6 +21,7 @@ fn session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         last: r.get(11)?,
         effort: r.get(12)?,
         fast: r.get(13)?,
+        custom_parameters: false,
         usage: serde_json::from_str(&r.get::<_, String>(14)?).unwrap_or_default(),
     })
 }
@@ -44,6 +45,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS entries(seq INTEGER PRIMARY KEY AUTOINCREMENT,sid TEXT REFERENCES sessions,at INTEGER,kind TEXT,text TEXT,data TEXT);
             CREATE INDEX IF NOT EXISTS timeline ON entries(sid,seq);
             CREATE TABLE IF NOT EXISTS queue(id INTEGER PRIMARY KEY AUTOINCREMENT,sid TEXT REFERENCES sessions,text TEXT,mode TEXT);
+            CREATE TABLE IF NOT EXISTS overrides(sid TEXT REFERENCES sessions,route TEXT NOT NULL,effort TEXT,fast INTEGER,PRIMARY KEY(sid,route));
             CREATE INDEX IF NOT EXISTS pending ON queue(sid,id);")?;
         let tx = db.unchecked_transaction()?;
         for (table, field, definition) in [
@@ -88,6 +90,78 @@ impl Store {
             .query_row(&format!("{SESSION_COLUMNS} WHERE id=?"), [id], session)
             .context("unknown session")
     }
+    // Legacy sessions used a single effort/fast pair. Preserve it before the first edit.
+    pub fn remember_legacy(&self, s: &Session, c: &Capability) -> Result<()> {
+        if !s.effort.is_empty() || s.fast {
+            self.0.execute(
+                "INSERT OR IGNORE INTO overrides(sid,route,effort,fast) VALUES(?,?,nullif(?,''),?)",
+                params![s.id, c.route, s.effort, s.fast.then_some(true)],
+            )?;
+            self.0
+                .execute("UPDATE sessions SET effort='',fast=0 WHERE id=?", [&s.id])?;
+        }
+        Ok(())
+    }
+    pub fn resolve_sessions(
+        &self,
+        sessions: &mut [Session],
+        cat: &Catalog,
+        cfg: &Config,
+    ) -> Result<()> {
+        let mut rows = self
+            .0
+            .prepare_cached("SELECT sid,route,effort,fast FROM overrides")?;
+        let mut saved = rows
+            .query_map([], |r| {
+                Ok((
+                    (r.get::<_, String>(0)?, r.get::<_, String>(1)?),
+                    (r.get(2)?, r.get(3)?),
+                ))
+            })?
+            .collect::<rusqlite::Result<std::collections::HashMap<_, _>>>()?;
+        for s in sessions {
+            s.model = providers::canonical(&s.model, cfg);
+            if let Some(c) = cat.metadata.get(&s.model) {
+                let pair = if saved.is_empty() {
+                    (None, None)
+                } else {
+                    saved
+                        .remove(&(s.id.clone(), c.route.clone()))
+                        .unwrap_or_default()
+                };
+                Self::apply_parameters(s, c, pair);
+                if s.usage["route"]
+                    .as_str()
+                    .is_some_and(|route| route != c.route)
+                {
+                    s.usage = Value::Null;
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn parameters(&self, s: &mut Session, c: &Capability) -> Result<()> {
+        let pair = self
+            .0
+            .query_row(
+                "SELECT effort,fast FROM overrides WHERE sid=? AND route=?",
+                params![s.id, c.route],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .unwrap_or_default();
+        Self::apply_parameters(s, c, pair);
+        Ok(())
+    }
+    fn apply_parameters(
+        s: &mut Session,
+        c: &Capability,
+        (effort, fast): (Option<String>, Option<bool>),
+    ) {
+        s.custom_parameters = effort.is_some() || fast.is_some() || !s.effort.is_empty() || s.fast;
+        s.effort = c.level(effort.as_deref().unwrap_or(&s.effort)).to_owned();
+        s.fast = c.priority && fast.unwrap_or(s.fast || c.preferences.fast);
+    }
     pub fn create(&self, path: &str, title: &str, model: &str) -> Result<String> {
         let id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
         self.0.execute(
@@ -108,6 +182,10 @@ impl Store {
             params![source.id, source.effort, source.fast, id],
         )?;
         self.0.execute("INSERT INTO entries(sid,at,kind,text,data) SELECT ?,at,kind,text,data FROM entries WHERE sid=? AND (?=0 OR seq<=?) ORDER BY seq",params![id,source.id,through,through])?;
+        self.0.execute(
+            "INSERT INTO overrides SELECT ?,route,effort,fast FROM overrides WHERE sid=?",
+            params![id, source.id],
+        )?;
         tx.commit()?;
         Ok(id)
     }
@@ -248,6 +326,38 @@ mod tests {
         assert_eq!(db.entries(&fork, 0)?.len(), 1);
         assert_eq!(db.search("STEER")?.len(), 2);
         assert_eq!(db.entries(&id, s.last)?.len(), 1);
+        Ok(())
+    }
+    #[test]
+    fn parameters_are_independent_per_route_and_explicit_off_survives_fork() -> Result<()> {
+        let db = Store::setup(Connection::open_in_memory()?)?;
+        let id = db.create(".", "example", "OpenAI/example")?;
+        let mut c = Capability {
+            route: "account-a".into(),
+            priority: true,
+            levels: vec!["low".into(), "high".into()],
+            default_level: "low".into(),
+            preferences: ModelPreferences {
+                effort: Some("high".into()),
+                fast: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        db.0.execute("UPDATE sessions SET effort='low' WHERE id=?", [&id])?;
+        db.remember_legacy(&db.get(&id)?, &c)?;
+        db.0.execute("UPDATE overrides SET fast=0 WHERE sid=?", [&id])?;
+        let fork = db.fork(&db.get(&id)?, 0)?;
+        for sid in [id, fork] {
+            for route in ["account-a", "account-b", "account-a"] {
+                c.route = route.into();
+                let mut s = db.get(&sid)?;
+                db.parameters(&mut s, &c)?;
+                assert_eq!(s.custom_parameters, route == "account-a");
+                assert_eq!(s.fast, route == "account-b");
+                assert_eq!(s.effort, if s.fast { "high" } else { "low" });
+            }
+        }
         Ok(())
     }
     #[test]

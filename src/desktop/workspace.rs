@@ -92,37 +92,6 @@ impl Desk {
                 row()
                     .gap_1()
                     .min_w_0()
-                    .child(
-                        self.button(
-                            "model",
-                            I::Boxes,
-                            &timeline::single_line(meta.map_or(&s.model, |c| &c.display)),
-                            Do::Open(Menu::Model),
-                            cx,
-                        )
-                        .flex_shrink(1.)
-                        .min_w(px(32.))
-                        .max_w(relative(0.32))
-                        .overflow_hidden(),
-                    )
-                    .when(
-                        meta.is_some_and(|c| !c.levels.is_empty() || c.priority),
-                        |d| {
-                            d.child(self.button(
-                                "effort",
-                                I::SlidersHorizontal,
-                                if compact {
-                                    ""
-                                } else if s.effort.is_empty() {
-                                    "Reasoning"
-                                } else {
-                                    &s.effort
-                                },
-                                Do::Open(Menu::Effort),
-                                cx,
-                            ))
-                        },
-                    )
                     .child(self.button("attach", I::Plus, "", Do::Attach, cx))
                     .child(self.button("action", I::Command, "", Do::Open(Menu::Actions), cx))
                     .child(grow())
@@ -145,6 +114,7 @@ impl Desk {
                             cx,
                         ))
                     })
+                    .child(self.model_button(s, cx))
                     .child(self.primary(
                         "send",
                         I::ArrowUp,
@@ -168,8 +138,12 @@ impl Desk {
                                 "{} {}{} · {} {}",
                                 tr("Context"),
                                 s.usage["total"],
-                                meta.and_then(|c| c.context)
-                                    .map_or(String::new(), |n| format!("/{n}")),
+                                meta.and_then(|c| Some(format!(
+                                    "/{} · {:.1}%",
+                                    c.window()?,
+                                    c.usage_percent(s.usage["total"].as_u64()?)?
+                                )))
+                                .unwrap_or_default(),
                                 tr("Cached"),
                                 s.usage["cached"]
                                     .as_u64()
@@ -183,10 +157,10 @@ impl Desk {
                 .child(grow())
                 .child(
                     label(
-                        if s.usage.is_object() {
+                        if busy {
+                            tr("Changes apply next turn")
+                        } else if s.usage.is_object() {
                             ""
-                        } else if busy {
-                            tr("Ctrl + Enter to steer")
                         } else {
                             tr("Shift + Enter for a new line")
                         },
@@ -204,7 +178,7 @@ impl Desk {
             .child(area)
             .into_any_element()
     }
-    fn popup(&self, cx: &Context<Self>) -> AnyElement {
+    fn popup(&self, win: &Window, cx: &Context<Self>) -> AnyElement {
         let p = self.ink();
         let title = match &self.menu {
             Menu::New => "New session",
@@ -213,8 +187,7 @@ impl Desk {
             Menu::Find => "Find a session",
             Menu::Actions => "Session actions",
             Menu::Settings(page) => return self.settings_window(*page, cx),
-            Menu::Model => "Choose a model",
-            Menu::Effort => "Reasoning",
+            Menu::Model | Menu::Effort => return self.model_popup(win, cx),
             Menu::Panel(name) => name.as_str(),
             Menu::Closed => "",
         };
@@ -353,7 +326,20 @@ impl Desk {
                                         )))
                                         .child(label(s.path.clone(), p.dim).truncate()),
                                 )
-                                .child(label(s.model.clone(), p.dim)),
+                                .child(
+                                    label(
+                                        model_title(
+                                            &m.data,
+                                            if m.data.models.contains(&s.model) {
+                                                &s.model
+                                            } else {
+                                                m.data.models.first().unwrap_or(&s.model)
+                                            },
+                                        ),
+                                        p.dim,
+                                    )
+                                    .truncate(),
+                                ),
                         );
                     }
                 }
@@ -368,63 +354,20 @@ impl Desk {
                     cx,
                 )));
             }
-            Menu::Effort => {
-                if let Some(s) = self.current()
-                    && let Some(meta) = self.data().catalog.metadata.get(&s.model)
-                {
-                    content = content.child(label(meta.display.clone(), p.accent));
-                    for level in std::iter::once("").chain(meta.levels.iter().map(String::as_str)) {
-                        choices.push((
-                            if level == s.effort {
-                                I::Check
-                            } else {
-                                I::SlidersHorizontal
-                            },
-                            if level.is_empty() {
-                                format!("{} · {}", tr("Default"), tr(&meta.default_level))
-                            } else {
-                                tr(level).to_string()
-                            },
-                            Do::Change("effort".into(), level.into()),
-                        ));
-                    }
-                    if meta.priority {
-                        choices.push((
-                            if s.fast { I::Check } else { I::Zap },
-                            tr("Priority").into(),
-                            Do::Change("fast".into(), (!s.fast).to_string()),
-                        ));
-                    }
-                }
-            }
-            Menu::Model => {
-                content = content.child(self.button(
-                    "providers",
-                    I::Settings,
-                    "Model center",
-                    Do::Open(Menu::Settings(Page::Models)),
-                    cx,
-                ));
-                for (i, name) in self.data().models.iter().enumerate() {
-                    let active = self.current().is_some_and(|s| s.model == *name);
-                    let action = Do::Change("model".into(), name.clone());
-                    let lines = model_lines(self.data(), name, p);
-                    content = content.child(
-                        click(("model-row", i), action, cx)
-                            .py_2()
-                            .px_3()
-                            .flex_shrink_0()
-                            .gap_2()
-                            .rounded_md()
-                            .hover(move |d| d.bg(rgb(p.hover)))
-                            .when(active, |d| d.bg(rgb(p.selected)))
-                            .child(glyph(if active { I::Check } else { I::Boxes }, 16.))
-                            .child(lines),
-                    );
-                }
-            }
             Menu::Actions => {
                 if let Some(s) = self.current() {
+                    choices.push((
+                        I::Boxes,
+                        "Model center".into(),
+                        Do::Open(Menu::Settings(Page::Models)),
+                    ));
+                    if s.custom_parameters {
+                        choices.push((
+                            I::RefreshCw,
+                            "Reset model parameters".into(),
+                            Do::Change("parameters".into(), "default".into()),
+                        ));
+                    }
                     choices.extend([
                         (I::Pencil, "Rename".into(), Do::Open(Menu::Rename)),
                         (
@@ -483,7 +426,7 @@ impl Desk {
                         cx,
                     ))
             }
-            Menu::Closed | Menu::Settings(_) => {}
+            Menu::Closed | Menu::Settings(_) | Menu::Model | Menu::Effort => {}
         }
         if self.menu == Menu::New
             && let Some(dir) = &self.directory
@@ -686,6 +629,8 @@ impl Render for Desk {
                     } else {
                         None
                     }
+                } else if matches!(s.menu, Menu::Model | Menu::Effort) {
+                    s.model_key(&k.key, cx)
                 } else if k.key == "escape" && s.menu != Menu::Closed {
                     Some(Do::Open(Menu::Closed))
                 } else if k.modifiers.control || k.modifiers.platform {
@@ -694,6 +639,9 @@ impl Render for Desk {
                         "n" => Some(Do::Open(Menu::New)),
                         "b" => Some(Do::ToggleBar),
                         "k" => Some(Do::Open(Menu::Find)),
+                        "m" if s.current().is_some_and(|s| !s.archived) => {
+                            Some(Do::Open(Menu::Model))
+                        }
                         _ => None,
                     }
                 } else {
@@ -710,7 +658,7 @@ impl Render for Desk {
         }
         root = root.child(main);
         if self.menu != Menu::Closed {
-            root = root.child(self.popup(cx));
+            root = root.child(self.popup(win, cx));
         }
         root
     }

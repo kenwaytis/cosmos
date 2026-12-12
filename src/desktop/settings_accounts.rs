@@ -11,8 +11,8 @@ impl Desk {
         let machine = &self.machines[n];
         let data = &machine.data;
         let cat = &data.catalog;
-        let mut defaults = Group::new(Page::Models, "Models", q);
-        let mut chat = Group::new(Page::Models, "ChatGPT", q);
+        let mut defaults = Group::new(Page::Models, "New session", q);
+        let mut chat = Group::new(Page::Models, "OpenAI", q);
         let mut deep = Group::new(Page::Models, "DeepSeek", q);
         let mut usage = Group::new(Page::Models, "Last request", q);
         let host = if n == 0 {
@@ -20,11 +20,30 @@ impl Desk {
         } else {
             &self.hosts[n].name
         };
+        let mut directory = Group::new(Page::Models, "Models", q);
+        let mut channels = Group::new(Page::Models, "Channels", q);
+        let search = !q.is_empty();
+        let show_channels = search || self.settings.channels;
+        let show_models = search || !self.settings.channels;
         let model_match =
             defaults.matches(&["Default model", "Refresh models", "Providers & models"])
+                || cat.metadata.values().any(|m| {
+                    defaults.matches(&[
+                        "Models",
+                        &m.display,
+                        &m.provider,
+                        &m.id,
+                        "Context length",
+                        "Fast mode",
+                        "Reasoning",
+                        "Favorites",
+                    ])
+                })
                 || data.models.iter().any(|m| defaults.matches(&[m]));
+        let channels_match = channels.matches(&["Add channel", "Base URL", "API Key"])
+            || cat.channels.iter().any(|c| channels.matches(&[&c.name]));
         let chat_match = chat.matches(&[
-            "Continue with ChatGPT",
+            "Continue with OpenAI",
             "Switch",
             "Sign out",
             "Account",
@@ -45,6 +64,7 @@ impl Desk {
             && self.current().is_some_and(|s| s.usage.is_object())
             && usage.matches(&["Input", "Output", "Cached"]);
         if !model_match
+            && !channels_match
             && !chat_match
             && !deep_match
             && !usage_match
@@ -88,28 +108,85 @@ impl Desk {
         if !cat.status.is_empty() {
             scope.push(label(diagnostic(&cat.status), p.red));
         }
-        if model_match {
+        if !search {
+            scope.push(
+                line()
+                    .py_1()
+                    .child(
+                        command(
+                            "tab-models",
+                            "Models",
+                            Do::Setting(Setting::Tab(false)),
+                            p,
+                            cx,
+                        )
+                        .when(show_models, |s| {
+                            s.bg(rgb(p.selected)).text_color(rgb(p.accent))
+                        }),
+                    )
+                    .child(
+                        command(
+                            "tab-channels",
+                            "Channels",
+                            Do::Setting(Setting::Tab(true)),
+                            p,
+                            cx,
+                        )
+                        .when(show_channels, |s| {
+                            s.bg(rgb(p.selected)).text_color(rgb(p.accent))
+                        }),
+                    )
+                    .child(grow())
+                    .child(action(
+                        "refresh-tab",
+                        if machine.pending {
+                            "Refreshing…"
+                        } else {
+                            "Refresh models"
+                        },
+                        Do::Manage("refresh".into(), String::new()),
+                        p,
+                        cx,
+                    )),
+            );
+        }
+        if show_models && model_match {
             if let Some(model) = data.models.first() {
                 defaults.push(
                     line()
                         .min_h(px(54.))
                         .child(text(tr("Default model")).flex_1())
-                        .child(picker(Picker::Model, model, p, cx)),
+                        .child(picker(Picker::Model, &model_title(data, model), p, cx)),
                 );
             }
-            defaults.push(line().py_2().child(grow()).child(action(
-                "refresh-catalog",
-                if machine.pending {
-                    "Refreshing…"
-                } else {
-                    "Refresh models"
-                },
-                Do::Manage("refresh".into(), String::new()),
-                p,
-                cx,
-            )));
+            if !search && !cat.directory.is_empty() {
+                directory.push(
+                    line()
+                        .py_1()
+                        .child(picker(
+                            Picker::Channel,
+                            if self.settings.filter.is_empty() {
+                                tr("All channels")
+                            } else {
+                                &self.settings.filter
+                            },
+                            p,
+                            cx,
+                        ))
+                        .child(picker(
+                            Picker::Visibility,
+                            tr(MODEL_FILTERS[self.settings.visibility]),
+                            p,
+                            cx,
+                        )),
+                );
+            }
+            self.directory_rows(&mut directory, data, cx);
         }
-        if chat_match {
+        if show_channels && channels_match {
+            self.channel_rows(&mut channels, data, cx);
+        }
+        if show_channels && chat_match {
             for (i, g) in cat.accounts.iter().enumerate() {
                 let mut item = line()
                     .py_2()
@@ -123,7 +200,7 @@ impl Desk {
                             if g.needs_consent {
                                 "Enable plan usage"
                             } else {
-                                "Continue with ChatGPT"
+                                "Continue with OpenAI"
                             },
                             Do::Login(g.client.clone()),
                         )
@@ -156,7 +233,7 @@ impl Desk {
                         if machine.logging_in {
                             "Waiting for browser…"
                         } else {
-                            "Continue with ChatGPT"
+                            "Continue with OpenAI"
                         },
                         Do::Login(String::new()),
                         p,
@@ -166,7 +243,7 @@ impl Desk {
                     .child(action("account-usage", "Usage & limits", Do::Usage, p, cx)),
             );
         }
-        if deep_match {
+        if show_channels && deep_match {
             let state = if cat.from_env {
                 "Environment"
             } else if cat.deepseek {
@@ -201,7 +278,10 @@ impl Desk {
             }
             deep.push(controls);
         }
-        if usage_match && let Some(session) = self.current() {
+        if show_models
+            && usage_match
+            && let Some(session) = self.current()
+        {
             let u = &session.usage;
             usage.push(label(
                 format!(
@@ -222,7 +302,7 @@ impl Desk {
                 ));
             }
         }
-        [scope, defaults, chat, deep, usage]
+        [scope, defaults, directory, channels, chat, deep, usage]
             .into_iter()
             .filter_map(|g| g.render(p))
             .collect()
@@ -342,6 +422,50 @@ impl Desk {
         let p = self.ink();
         let mut content = stack().gap_2();
         let (title, confirm, action) = match sheet {
+            Sheet::Model(route) => {
+                content = content.child(self.model_editor(route, cx));
+                (
+                    "Model settings",
+                    "Save",
+                    Do::Setting(Setting::SaveModel(route.clone())),
+                )
+            }
+            Sheet::Channel(id) => {
+                content = content
+                    .child(label(tr("Channel name"), p.dim))
+                    .child(Input::new(&self.settings.channel_name))
+                    .child(label("Base URL", p.dim))
+                    .child(Input::new(&self.settings.base))
+                    .child(label(
+                        tr(if id.is_empty() {
+                            "Optional API key"
+                        } else {
+                            "Leave blank to keep the key for the same URL"
+                        }),
+                        p.dim,
+                    ))
+                    .child(Input::new(&self.settings.channel_key))
+                    .child(label(tr("Requires /models and /chat/completions"), p.dim));
+                (
+                    if id.is_empty() {
+                        "Add channel"
+                    } else {
+                        "Edit channel"
+                    },
+                    "Verify & save",
+                    Do::Setting(Setting::SaveChannel(id.clone())),
+                )
+            }
+            Sheet::RemoveChannel(id, name) => {
+                content = content
+                    .child(text(name.clone()).truncate())
+                    .child(label(tr("Existing sessions keep their history."), p.dim));
+                (
+                    "Remove channel",
+                    "Remove",
+                    Do::Manage("remove_channel".into(), id.clone()),
+                )
+            }
             Sheet::EditHost(index) => {
                 content = content
                     .child(label(tr("Name"), p.dim))
@@ -397,7 +521,10 @@ impl Desk {
             .bg(rgba(0x080b124d))
             .child(
                 stack()
-                    .w(px(418.))
+                    .id("settings-sheet")
+                    .overflow_y_scroll()
+                    .max_h(relative(0.94))
+                    .w(px(448.))
                     .p_5()
                     .gap_4()
                     .bg(rgb(p.card))

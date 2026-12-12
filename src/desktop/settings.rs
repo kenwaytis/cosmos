@@ -34,6 +34,8 @@ pub(crate) enum Picker {
     Language,
     Startup,
     Theme,
+    Channel,
+    Visibility,
     Host,
     Model,
 }
@@ -43,9 +45,22 @@ pub(crate) enum Sheet {
     RemoveHost(usize),
     SignOut(String, String),
     RemoveKey,
+    Model(String),
+    Channel(String),
+    RemoveChannel(String, String),
 }
 #[derive(Clone)]
 pub(crate) enum Setting {
+    Tab(bool),
+    ChannelFilter(String),
+    Visibility(usize),
+    SaveChannel(String),
+    SaveModel(String),
+    ModelState(u8),
+    DefaultEffort(Option<String>),
+    Fast,
+    Favorite,
+    Auto,
     Sidebar,
     Archive,
     Tools,
@@ -62,6 +77,14 @@ pub(crate) enum Setting {
 }
 pub(crate) struct Settings {
     pub query: Entity<InputState>,
+    pub channels: bool,
+    pub filter: String,
+    pub visibility: usize,
+    pub model: cosmos_agent::ModelPreferences,
+    pub tokens: Entity<InputState>,
+    pub channel_key: Entity<InputState>,
+    pub channel_name: Entity<InputState>,
+    pub base: Entity<InputState>,
     pub picker: Option<(Picker, Bounds<Pixels>)>,
     pub sheet: Option<Sheet>,
     pub scope: usize,
@@ -82,8 +105,28 @@ impl Settings {
             }
         })
         .detach();
+        let tokens = cx.new(|cx| InputState::new(win, cx).placeholder(tr("Auto · tokens, K or M")));
+        cx.subscribe(&tokens, |desk, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                desk.settings.message.clear();
+                cx.notify()
+            }
+        })
+        .detach();
         Self {
             query,
+            visibility: 0,
+            channels: false,
+            filter: String::new(),
+            model: Default::default(),
+            tokens,
+            channel_key: cx.new(|cx| {
+                InputState::new(win, cx)
+                    .masked(true)
+                    .placeholder(tr("Optional API key"))
+            }),
+            channel_name: cx.new(|cx| InputState::new(win, cx).placeholder(tr("Channel name"))),
+            base: cx.new(|cx| InputState::new(win, cx).placeholder("http://127.0.0.1:11434/v1")),
             picker: None,
             sheet: None,
             scope: 0,
@@ -100,9 +143,17 @@ impl Settings {
         self.picker = None;
     }
     pub fn composing(&self, cx: &App) -> bool {
-        [&self.query, &self.name, &self.address]
-            .iter()
-            .any(|i| i.read(cx).is_composing())
+        [
+            &self.query,
+            &self.tokens,
+            &self.channel_key,
+            &self.channel_name,
+            &self.base,
+            &self.name,
+            &self.address,
+        ]
+        .iter()
+        .any(|i| i.read(cx).is_composing())
     }
     pub fn refresh_hosts(&mut self) {
         match Config::load() {
@@ -118,6 +169,10 @@ impl Settings {
     }
     pub fn clear(&mut self, w: &mut Window, cx: &mut Context<Desk>) {
         self.query.update(cx, |i, cx| i.set_value("", w, cx));
+        self.channel_key.update(cx, |i, cx| i.set_value("", w, cx));
+        self.channels = false;
+        self.filter.clear();
+        self.visibility = 0;
         self.top();
         self.sheet = None;
         self.message.clear();
@@ -142,6 +197,95 @@ impl Desk {
     }
     pub fn setting(&mut self, action: Setting, w: &mut Window, cx: &mut Context<Self>) {
         match action {
+            Setting::Visibility(index) => {
+                self.settings.visibility = index;
+                self.settings.top();
+                return;
+            }
+            Setting::Tab(channels) => {
+                self.settings.visibility = 0;
+                self.settings.channels = channels;
+                self.settings.filter.clear();
+                self.settings.top();
+                return;
+            }
+            Setting::ChannelFilter(id) => {
+                self.settings.channels = false;
+                self.settings.filter = id;
+                self.settings.top();
+                return;
+            }
+            Setting::ModelState(state) => {
+                self.settings.model.hidden = state == 1;
+                self.settings.model.disabled = state == 2;
+                return;
+            }
+            Setting::DefaultEffort(e) => {
+                self.settings.model.effort = e;
+                return;
+            }
+            Setting::Fast => {
+                self.settings.model.fast = !self.settings.model.fast;
+                return;
+            }
+            Setting::Favorite => {
+                self.settings.model.favorite = !self.settings.model.favorite;
+                return;
+            }
+            Setting::Auto => {
+                self.settings.model.effort = None;
+                self.settings.model.fast = false;
+                self.settings
+                    .tokens
+                    .update(cx, |i, cx| i.set_value("", w, cx));
+                self.settings.message.clear();
+                return;
+            }
+            Setting::SaveModel(route) => {
+                let raw = self.settings.tokens.read(cx).value();
+                let Some(c) = self.machines[self.settings.scope]
+                    .data
+                    .catalog
+                    .metadata
+                    .values()
+                    .find(|c| c.route == route)
+                else {
+                    self.settings.message = tr("model not found").into();
+                    return;
+                };
+                let mut prefs = self.settings.model.clone();
+                prefs.context = if raw.trim().is_empty() {
+                    None
+                } else if let Some(n) = tokens(&raw).filter(|n| c.valid_window(*n)) {
+                    Some(n)
+                } else {
+                    self.settings.message = tr("Invalid context length").into();
+                    return;
+                };
+                self.act(
+                    Do::Manage(
+                        "preferences".into(),
+                        serde_json::json!([route, prefs]).to_string(),
+                    ),
+                    w,
+                    cx,
+                );
+                return;
+            }
+            Setting::SaveChannel(id) => {
+                let name = self.settings.channel_name.read(cx).value();
+                let url = self.settings.base.read(cx).value();
+                if name.trim().is_empty() || url.trim().is_empty() {
+                    self.settings.message = tr("Invalid channel").into();
+                    return;
+                }
+                let value = serde_json::json!({"id":id,"name":name.trim(),"url":url.trim(),"key":self.settings.channel_key.read(cx).value().trim()});
+                self.settings
+                    .channel_key
+                    .update(cx, |i, cx| i.set_value("", w, cx));
+                self.act(Do::Manage("channel".into(), value.to_string()), w, cx);
+                return;
+            }
             Setting::Startup(overview) => self.prefs.start_overview = overview,
             Setting::Sidebar => {
                 self.prefs.hide_sidebar = !self.prefs.hide_sidebar;
@@ -180,6 +324,9 @@ impl Desk {
                 return;
             }
             Setting::Back => {
+                self.settings
+                    .channel_key
+                    .update(cx, |i, cx| i.set_value("", w, cx));
                 self.settings.sheet = None;
                 self.settings.message.clear();
                 self.focus.focus(w, cx);
@@ -188,6 +335,51 @@ impl Desk {
             Setting::Sheet(sheet) => {
                 self.settings.message.clear();
                 self.focus.focus(w, cx);
+                if let Sheet::Model(ref route) = sheet {
+                    let Some(c) = self.machines[self.settings.scope]
+                        .data
+                        .catalog
+                        .metadata
+                        .values()
+                        .find(|c| &c.route == route)
+                    else {
+                        return;
+                    };
+                    self.settings.model = c.preferences.clone();
+                    self.settings.model.fast &= c.priority;
+                    self.settings.model.effort = self
+                        .settings
+                        .model
+                        .effort
+                        .take()
+                        .filter(|id| c.levels.contains(id));
+                    let value = c
+                        .preferences
+                        .context
+                        .map_or(String::new(), |n| n.to_string());
+                    self.settings
+                        .tokens
+                        .update(cx, |i, cx| i.set_value(value, w, cx));
+                }
+                if let Sheet::Channel(ref id) = sheet {
+                    let c = self.machines[self.settings.scope]
+                        .data
+                        .catalog
+                        .channels
+                        .iter()
+                        .find(|c| &c.id == id)
+                        .cloned()
+                        .unwrap_or_default();
+                    self.settings
+                        .channel_name
+                        .update(cx, |i, cx| i.set_value(c.name, w, cx));
+                    self.settings
+                        .base
+                        .update(cx, |i, cx| i.set_value(c.url, w, cx));
+                    self.settings
+                        .channel_key
+                        .update(cx, |i, cx| i.set_value("", w, cx));
+                }
                 if let Sheet::EditHost(index) = sheet {
                     let host = index
                         .map(|i| self.settings.configured[i].clone())
@@ -351,6 +543,33 @@ fn update_hosts(
     Ok(parsed.hosts)
 }
 
+// Decimal K and M; no floating point rounding and no fractional tokens.
+pub(crate) fn tokens(raw: &str) -> Option<u64> {
+    let s = raw.trim().to_ascii_lowercase();
+    let (digits, scale) = if let Some(v) = s.strip_suffix('k') {
+        (v, 1000u64)
+    } else if let Some(v) = s.strip_suffix('m') {
+        (v, 1000000)
+    } else {
+        (s.as_str(), 1)
+    };
+    let (whole, frac) = digits.split_once('.').unwrap_or((digits, ""));
+    if whole.is_empty()
+        || digits.ends_with('.')
+        || !whole
+            .bytes()
+            .chain(frac.bytes())
+            .all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let denom = 10u64.checked_pow(frac.len().try_into().ok()?)?;
+    let n = format!("{whole}{frac}")
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(scale)?;
+    (n > 0 && n % denom == 0).then_some(n / denom)
+}
 #[cfg(test)]
 mod tests {
     use super::{Config, FollowMode, Path, Prefs, update_hosts, valid_host};
@@ -435,5 +654,20 @@ mod tests {
         update_hosts(&path, &hosts, Some(1), None)?;
         assert_eq!(fs::read_to_string(path)?, initial);
         Ok(())
+    }
+    #[test]
+    fn parse_token_budget() {
+        for (s, n) in [
+            ("1M", Some(1000000)),
+            ("1.5k", Some(1500)),
+            ("64000", Some(64000)),
+            ("0", None),
+            ("1.2", None),
+            ("1.k", None),
+            ("-2", None),
+            ("9999999999999999999M", None),
+        ] {
+            assert_eq!(super::tokens(s), n);
+        }
     }
 }

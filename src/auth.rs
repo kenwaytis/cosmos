@@ -1,4 +1,4 @@
-//! Sign in with ChatGPT (OSS dynamic agent client). Only this host holds the verifier
+//! Sign in with OpenAI (OSS dynamic agent client). Only this host holds the verifier
 //! and tokens. The desktop owns the browser and forwards the loopback query over IPC.
 use crate::*;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64};
@@ -41,6 +41,10 @@ pub struct Vault {
     pub models: std::collections::BTreeMap<String, Vec<Capability>>,
     #[serde(default)]
     pub preferred: String,
+    #[serde(default)]
+    pub preferences: std::collections::BTreeMap<String, ModelPreferences>,
+    #[serde(default)]
+    pub channels: Vec<providers::Channel>,
 }
 #[cfg(windows)]
 fn protect(bytes: &[u8], encrypt: bool) -> Result<Vec<u8>> {
@@ -120,7 +124,7 @@ impl Vault {
         self.grants
             .iter()
             .find(|g| g.client == id)
-            .context("Sign in with ChatGPT again")
+            .context("Sign in with OpenAI again")
     }
     pub fn put(&mut self, g: Grant) {
         self.grants.retain(|old| old.client != g.client);
@@ -206,7 +210,7 @@ impl PendingLogin {
             q.get("state").is_some_and(|s| s == &self.state),
             "OAuth state mismatch"
         );
-        ensure!(!q.contains_key("error"), "ChatGPT authorization declined");
+        ensure!(!q.contains_key("error"), "OpenAI authorization declined");
         let client = q
             .get("client_id")
             .map_or(self.client.as_str(), |v| v.as_ref());
@@ -250,12 +254,12 @@ impl PendingLogin {
         let claims = verify(id, &keys, &client, &self.nonce)?;
         let subject = field(&claims, "sub")?.to_owned();
         if let Ok(old) = v.grant(&client) {
-            ensure!(subject == old.subject, "ChatGPT identity mismatch");
+            ensure!(subject == old.subject, "OpenAI identity mismatch");
         }
         Ok(Grant {
             client,
             subject,
-            email: claims["email"].as_str().unwrap_or("ChatGPT").into(),
+            email: claims["email"].as_str().unwrap_or("OpenAI").into(),
             tokens: Some(Tokens::parse(&reply, None)?),
         })
     }
@@ -316,7 +320,7 @@ async fn exchange(http: &Client, form: &[(&str, &str)]) -> Result<Value> {
                 | "refresh_token_expired"
                 | "refresh_token_invalidated"
                 | "refresh_token_reused",
-            ) => anyhow::bail!("Sign in with ChatGPT again"),
+            ) => anyhow::bail!("Sign in with OpenAI again"),
             Some("invalid_client") => anyhow::bail!("Invalid OAuth client"),
             _ => anyhow::bail!("OAuth HTTP {status}"),
         }
@@ -372,7 +376,7 @@ impl Grant {
             .map(|t| t.access.clone())
     }
     pub async fn refresh(&mut self, http: &Client) -> Result<String> {
-        let t = self.tokens.as_ref().context("Sign in with ChatGPT again")?;
+        let t = self.tokens.as_ref().context("Sign in with OpenAI again")?;
         let v = exchange(
             http,
             &[
@@ -386,7 +390,7 @@ impl Grant {
         let next = Tokens::parse(&v, Some(t))?;
         let access = next.access.clone();
         self.tokens = Some(next);
-        ensure!(!self.needs_consent(), "ChatGPT plan usage not authorized");
+        ensure!(!self.needs_consent(), "OpenAI plan usage not authorized");
         Ok(access)
     }
     pub fn clear(&mut self) {

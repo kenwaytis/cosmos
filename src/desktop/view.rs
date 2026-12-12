@@ -101,23 +101,26 @@ fn label(s: impl Into<SharedString>, color: u32) -> Div {
         .text_color(rgb(color))
         .child(s.into())
 }
+fn model_title(data: &Snapshot, name: &str) -> String {
+    data.catalog.metadata.get(name).map_or_else(
+        || name.to_owned(),
+        |c| format!("{} · {}", c.provider, c.display),
+    )
+}
 fn model_lines(data: &Snapshot, name: &str, p: Ink) -> Div {
     let mut lines = col().min_w_0().flex_1();
     if let Some(c) = data.catalog.metadata.get(name) {
         let n = |v: Option<u64>| v.map_or("—".into(), |n| n.to_string());
         lines = lines
-            .child(
-                div()
-                    .truncate()
-                    .child(format!("{}  ·  {}", name, c.display)),
-            )
+            .child(div().truncate().child(model_title(data, name)))
             .child(
                 label(
                     format!(
                         "{} {}{}   ·   {} {}   {}",
                         tr("Context"),
-                        n(c.context),
+                        n(c.window()),
                         c.maximum
+                            .filter(|_| c.reported_maximum)
                             .map_or(String::new(), |v| format!(" ({} {v})", tr("max"))),
                         tr("Output"),
                         n(c.output),
@@ -511,7 +514,7 @@ impl Desk {
                 (
                     I::SlidersHorizontal,
                     "Choose a model",
-                    "Connect ChatGPT, DeepSeek or a local model.",
+                    "Connect OpenAI, DeepSeek or a local model.",
                 ),
                 (
                     I::Terminal,
@@ -590,7 +593,7 @@ impl Desk {
                                         &self.hosts[n].name
                                     },
                                     leaf(&s.path),
-                                    s.model
+                                    model_title(&self.machines[n].data, &s.model)
                                 ),
                                 p.dim,
                             )),
@@ -622,8 +625,11 @@ mod conversation;
 #[path = "sweep.rs"]
 mod sweep;
 pub(super) use sweep::Sweep;
+#[path = "model_menu.rs"]
+mod model_menu;
 #[path = "settings_view.rs"]
 mod settings_view;
+pub(crate) use model_menu::ModelMenu;
 #[path = "workspace.rs"]
 mod workspace;
 fn mono() -> &'static str {

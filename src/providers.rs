@@ -10,6 +10,18 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+mod center;
+pub(crate) use center::Channel;
+pub use center::{ChannelInfo, ModelPreferences};
+pub(crate) fn canonical(name: &str, cfg: &Config) -> String {
+    if let Some(id) = name.strip_prefix("ChatGPT/")
+        && !cfg.models.iter().any(|m| m.name == name)
+    {
+        format!("OpenAI/{id}")
+    } else {
+        name.into()
+    }
+}
 const CHAT: &str = "https://api.openai.com/v1/responses";
 const DEEP: &str = "https://api.deepseek.com/chat/completions";
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
@@ -26,6 +38,11 @@ pub struct Capability {
     pub default_level: String,
     pub parallel: Option<bool>,
     pub priority: bool,
+    pub recommended: Option<u64>,
+    pub context_chars: Option<usize>,
+    pub reported_maximum: bool,
+    pub preferences: ModelPreferences,
+    pub route: String,
 }
 impl Capability {
     fn name(&self) -> String {
@@ -45,6 +62,8 @@ pub struct AccountInfo {
 #[serde(default)]
 pub struct Catalog {
     pub metadata: BTreeMap<String, Capability>,
+    pub channels: Vec<ChannelInfo>,
+    pub directory: Vec<String>,
     pub deepseek: bool,
     pub from_env: bool,
     pub accounts: Vec<AccountInfo>,
@@ -66,7 +85,10 @@ fn parse(raw: Value, chat: bool) -> Result<Vec<Capability>> {
         let id = row[if chat { "slug" } else { "id" }]
             .as_str()
             .context("Missing model ID")?;
-        ensure!(!id.trim().is_empty() && ids.insert(id), "Invalid model ID");
+        ensure!(
+            !id.trim().is_empty() && !id.chars().any(char::is_control) && ids.insert(id),
+            "Invalid model ID"
+        );
         let base = supplement
             .iter()
             .find(|v| chat && v["slug"] == id)
@@ -105,6 +127,8 @@ fn parse(raw: Value, chat: bool) -> Result<Vec<Capability>> {
             })
             .map(str::to_string)
             .collect();
+        let mut seen = std::collections::HashSet::new();
+        levels.retain(|l| !l.is_empty() && seen.insert(l.clone()));
         if !chat && !levels.is_empty() && !levels.iter().any(|e| e == "none") {
             levels.insert(0, "none".into())
         }
@@ -114,12 +138,17 @@ fn parse(raw: Value, chat: bool) -> Result<Vec<Capability>> {
             &row["effort"]["default_level"]
         };
         out.push(Capability {
-            provider: if chat { "ChatGPT" } else { "DeepSeek" }.into(),
+            provider: if chat { "OpenAI" } else { "DeepSeek" }.into(),
             id: id.into(),
             display: row[if chat { "display_name" } else { "name" }]
                 .as_str()
                 .unwrap_or(id)
                 .into(),
+            context_chars: None,
+            recommended: row["context_window"].as_u64().filter(|n| *n > 0),
+            reported_maximum: row["max_context_window"].as_u64().is_some_and(|n| n > 0),
+            preferences: Default::default(),
+            route: String::new(),
             context: num("context_window"),
             maximum: num("max_context_window"),
             output: num("max_output_tokens"),
@@ -135,9 +164,10 @@ fn parse(raw: Value, chat: bool) -> Result<Vec<Capability>> {
                 .into(),
             levels,
             parallel: get("supports_parallel_tool_calls").as_bool(),
-            priority: row["service_tiers"]
-                .as_array()
-                .is_some_and(|a| a.iter().any(|t| t["id"] == "priority")),
+            priority: chat
+                && row["service_tiers"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|t| t["id"] == "priority")),
         });
     }
     Ok(out)
@@ -195,7 +225,7 @@ impl Providers {
         let mut cat = Catalog {
             deepseek: v.key().is_some(),
             from_env: v.key.is_empty() && v.key().is_some(),
-            preferred: v.preferred.clone(),
+            preferred: canonical(&v.preferred, cfg),
             status: state.status.clone(),
             refreshed: state.refreshed,
             ..Default::default()
@@ -235,7 +265,6 @@ impl Providers {
                     .and_then(|rows| rows.iter().find(|c| c.id == m.id))
                 {
                     m.capabilities = c.clone();
-                    cat.metadata.insert(m.name.clone(), c.clone());
                 }
             }
         }
@@ -244,17 +273,22 @@ impl Providers {
                 continue;
             }
             for c in v.models.get(k).into_iter().flatten() {
+                let mut c = c.clone();
+                if chat {
+                    c.provider = "OpenAI".into();
+                }
                 let name = c.name();
                 if models.iter().any(|m| m.name == name) {
                     continue;
                 }
-                cat.metadata.insert(name.clone(), c.clone());
+
                 models.push(Model {
                     vision: c.vision,
                     name,
                     id: c.id.clone(),
                     api: if chat { "chatgpt" } else { "deepseek" }.into(),
                     url: if chat { CHAT } else { DEEP }.into(),
+                    channel_key: None,
                     account: if chat { k.into() } else { String::new() },
                     capabilities: c.clone(),
                     effort: String::new(),
@@ -267,15 +301,18 @@ impl Providers {
                 });
             }
         }
+        center::populate(&mut cat, &mut models, v);
         if let Some(i) = models
             .iter()
-            .position(|m| m.name == v.preferred)
+            .position(|m| m.name == cat.preferred && m.capabilities.visible())
             .or_else(|| {
                 if !cat.deepseek
                     && !v.active.is_empty()
                     && models.first().is_some_and(|m| m.api == "deepseek")
                 {
-                    models.iter().position(|m| m.api == "chatgpt")
+                    models
+                        .iter()
+                        .position(|m| m.api == "chatgpt" && m.capabilities.visible())
                 } else {
                     None
                 }
@@ -283,6 +320,7 @@ impl Providers {
         {
             models[..=i].rotate_right(1);
         }
+        models.sort_by_key(|m| !m.capabilities.visible());
         (cat, models)
     }
     pub fn check_plan(&self, id: &str) -> Result<()> {
@@ -298,7 +336,7 @@ impl Providers {
     pub async fn access(&self, id: &str, rejected: Option<&str>) -> Result<String> {
         {
             let s = self.lock();
-            ensure!(s.vault.active == id, "ChatGPT account changed");
+            ensure!(s.vault.active == id, "OpenAI account changed");
             if let Some(t) = s.vault.grant(id)?.access(rejected) {
                 return Ok(t);
             }
@@ -309,7 +347,7 @@ impl Providers {
             let _guard = this.gate.lock().await;
             let mut g = {
                 let s = this.lock();
-                ensure!(s.vault.active == id, "ChatGPT account changed");
+                ensure!(s.vault.active == id, "OpenAI account changed");
                 s.vault.grant(&id)?.clone()
             };
             if let Some(t) = g.access(rejected.as_deref()) {
@@ -319,7 +357,7 @@ impl Providers {
             if let Err(e) = &result {
                 if !matches!(
                     e.to_string().as_str(),
-                    "Sign in with ChatGPT again" | "ChatGPT plan usage not authorized"
+                    "Sign in with OpenAI again" | "OpenAI plan usage not authorized"
                 ) {
                     return result;
                 }
@@ -379,7 +417,7 @@ impl Providers {
         }
         if chat && r.status() == 401 {
             self.invalidate(id, Some(&key)).await?;
-            anyhow::bail!("Sign in with ChatGPT again");
+            anyhow::bail!("Sign in with OpenAI again");
         }
         let rows = parse(r.error_for_status()?.json().await?, chat)?;
         let _guard = self.gate.lock().await;
@@ -406,7 +444,7 @@ impl Providers {
         if !id.is_empty()
             && let Err(e) = self.discover(&id).await
         {
-            errors.push(format!("ChatGPT: {e}"))
+            errors.push(format!("OpenAI: {e}"))
         }
         let mut s = self.lock();
         s.status = errors.join(" · ");
@@ -441,7 +479,7 @@ impl Providers {
                     }
                     v.put(g)
                 })?;
-                ensure!(!disabled, "ChatGPT plan usage not authorized");
+                ensure!(!disabled, "OpenAI plan usage not authorized");
             }
             Request::Provider { action, value } => match action.as_str() {
                 "key" => {
@@ -476,11 +514,11 @@ impl Providers {
                 "switch" => {
                     ensure!(
                         self.lock().vault.grant(&value)?.signed_in(),
-                        "Sign in with ChatGPT again"
+                        "Sign in with OpenAI again"
                     );
                     ensure!(
                         !self.lock().vault.grant(&value)?.needs_consent(),
-                        "ChatGPT plan usage not authorized"
+                        "OpenAI plan usage not authorized"
                     );
                     self.change(|v| v.active = value)?;
                 }
@@ -497,12 +535,15 @@ impl Providers {
                     })?;
                     ensure!(
                         g.revoke(&self.http).await,
-                        "Signed out locally. Revocation not confirmed; check ChatGPT settings."
+                        "Signed out locally. Revocation not confirmed; check OpenAI settings."
                     );
                 }
                 "default" => {
                     self.change(|v| v.preferred = value)?;
                     return Ok(Reply::default());
+                }
+                "channel" | "remove_channel" | "refresh_channel" => {
+                    return self.manage_channel(&action, &value).await;
                 }
                 "refresh" => {
                     let mut s = self.lock();
@@ -522,6 +563,38 @@ impl Providers {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn subscription_alias_replays_only_for_same_account_and_maps_priority() -> Result<()> {
+        let cfg = Config::parse(TEMPLATE)?;
+        let mut m = cfg.models[0].clone();
+        m.api = "chatgpt".into();
+        m.account = "one".into();
+        m.id = "example".into();
+        m.name = canonical("ChatGPT/example", &cfg);
+        assert_eq!(m.name, "OpenAI/example");
+        let entry = Entry {
+            data: json!({"model":"ChatGPT/example","account":"one","provider":"chatgpt"}),
+            ..Default::default()
+        };
+        assert!(m.matches_entry(&entry));
+        m.account = "two".into();
+        assert!(!m.matches_entry(&entry));
+        m.capabilities=parse(json!({"models":[{"slug":"example","visibility":"list","service_tiers":[{"id":"priority"}],"context_window":27000,"max_context_window":99000,"supported_reasoning_levels":["low","high"]}]}),true)?.remove(0);
+        assert!(m.capabilities.reported_maximum);
+        assert!(!m.capabilities.valid_window(99001));
+        assert_eq!(m.capabilities.recommended, Some(27000));
+        m.effort = "high".into();
+        m.fast = true;
+        let body = |m: &Model| model::body(m, "test", "", vec![], vec![]);
+        assert_eq!(body(&m)["service_tier"], "priority");
+        assert_eq!(body(&m)["reasoning"]["effort"], "high");
+        m.fast = false;
+        assert!(body(&m).get("service_tier").is_none());
+        m.fast = true;
+        m.capabilities.priority = false;
+        assert!(body(&m).get("service_tier").is_none());
+        Ok(())
+    }
     #[test]
     fn discovery_and_metadata_precedence() -> Result<()> {
         let rows = parse(

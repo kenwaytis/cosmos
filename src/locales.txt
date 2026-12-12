@@ -7,7 +7,7 @@ Where shall we work?|从哪个项目开始？|要從哪個專案開始？|どの
 Across your workspaces|所有工作区|所有工作區|すべてのワークスペース
 Choose a project to start. Your sessions stay on the machine that runs them.|选择项目开始工作。会话保存在运行它的主机上。|選擇專案開始工作。對話會保存在執行該工作的主機上。|プロジェクトを選んでください。セッションは実行先のホストに保存されます。
 Choose a model|选择模型|選擇模型|モデルを選択
-Connect ChatGPT, DeepSeek or a local model.|登录 ChatGPT、配置 DeepSeek 或使用本地模型。|登入 ChatGPT、設定 DeepSeek 或使用本機模型。|ChatGPT にログインするか、DeepSeek やローカルモデルを設定します。
+Connect OpenAI, DeepSeek or a local model.|登录 OpenAI、配置 DeepSeek 或使用本地模型。|登入 OpenAI、設定 DeepSeek 或使用本機模型。|OpenAI にログインするか、DeepSeek やローカルモデルを設定します。
 Work directly|直接操作|直接操作|そのまま実行
 Tools operate with your OS permissions, without approval prompts.|工具使用你的系统权限执行操作，不会逐次请求批准。|工具會以你的系統權限執行，不會逐次詢問。|ツールは確認を求めず、ユーザーの OS 権限で動作します。
 Keep going|随时回来|隨時回來|いつでも再開
@@ -111,7 +111,7 @@ Ask for a change, or type ! to run a command…|描述你想要的修改，或�
 One prompt, a fresh session in each selected project…|输入任务，在每个所选项目中新建会话…|輸入工作內容，在各選取的專案中新增對話…|選択した各プロジェクトで新規セッションを開始…
 Providers & models|服务商与模型|服務供應商與模型|プロバイダーとモデル
 Credentials and requests stay on this host.|凭据保存在此主机，请求也由它发出。|憑證保存在此主機，要求也由此主機送出。|認証情報の保存とリクエストの送信はこのホストで行います。
-Continue with ChatGPT|使用 ChatGPT 继续|使用 ChatGPT 繼續|ChatGPT で続行
+Continue with OpenAI|使用 OpenAI 继续|使用 OpenAI 繼續|OpenAI で続行
 Waiting for browser…|等待浏览器授权…|等待瀏覽器授權…|ブラウザーでの認証を待っています…
 Signed in. Return to Cosmos.|已登录。请返回 Cosmos。|已登入。請返回 Cosmos。|ログインしました。Cosmos に戻ってください。
 Sign-in failed. Return to Cosmos.|登录失败。请返回 Cosmos。|登入失敗。請返回 Cosmos。|ログインできませんでした。Cosmos に戻ってください。
@@ -156,17 +156,17 @@ enter an existing absolute project directory or ~/path on this host|请输入此
 invalid model URL|模型地址无效|模型網址無效|モデルの URL が無効です
 stream interrupted before finish|响应流提前中断|回應串流提前中斷|応答ストリームが途中で切断されました
 Configure a DeepSeek API key on this host|请为此主机配置 DeepSeek API 密钥|請為此主機設定 DeepSeek API 金鑰|このホストに DeepSeek API キーを設定してください
-Sign in with ChatGPT again|请重新登录 ChatGPT|請重新登入 ChatGPT|ChatGPT に再ログインしてください
+Sign in with OpenAI again|请重新登录 OpenAI|請重新登入 OpenAI|OpenAI に再ログインしてください
 Login expired|登录已超时|登入逾時|ログインの有効期限が切れました
 Missing OAuth code|缺少 OAuth 授权码|缺少 OAuth 授權碼|OAuth 認証コードがありません
-ChatGPT authorization declined|已拒绝 ChatGPT 授权|已拒絕 ChatGPT 授權|ChatGPT の認証が拒否されました
-ChatGPT plan usage not authorized|未授权使用 ChatGPT 订阅|未授權使用 ChatGPT 訂閱|ChatGPT プランの利用が許可されていません
-Signed out locally. Revocation not confirmed; check ChatGPT settings.|本机已注销，未确认远端撤销。请检查 ChatGPT 设置。|本機已登出，未確認遠端撤銷。請檢查 ChatGPT 設定。|ローカルでログアウトしました。失効を確認できません。ChatGPT の設定を確認してください。
+OpenAI authorization declined|已拒绝 OpenAI 授权|已拒絕 OpenAI 授權|OpenAI の認証が拒否されました
+OpenAI plan usage not authorized|未授权使用 OpenAI 订阅|未授權使用 OpenAI 訂閱|OpenAI プランの利用が許可されていません
+Signed out locally. Revocation not confirmed; check OpenAI settings.|本机已注销，未确认远端撤销。请检查 OpenAI 设置。|本機已登出，未確認遠端撤銷。請檢查 OpenAI 設定。|ローカルでログアウトしました。失効を確認できません。OpenAI の設定を確認してください。
 Select a model with image input|请选择支持图片输入的模型|請選擇支援圖片輸入的模型|画像入力対応モデルを選択してください
 Invalid or oversized image|图片无效或过大|圖片無效或過大|画像が無効かサイズが大きすぎます
 Image exceeds 8 MiB|单张图片不能超过 8 MiB|單張圖片不可超過 8 MiB|画像が 8 MiB を超えています
 Unsupported reasoning effort|模型不支持此推理强度|模型不支援此推理強度|サポートされていない推論レベルです
-subscription_sharing_usage_limit_exceeded|已达到 ChatGPT 用量限制，请查看用量，恢复后点击刷新模型。|已達 ChatGPT 用量限制，請查看用量，恢復後重新整理模型。|ChatGPT の利用上限に達しました。使用量を確認し、回復後にモデルを更新してください。
+subscription_sharing_usage_limit_exceeded|已达到 OpenAI 用量限制，请查看用量，恢复后点击刷新模型。|已達 OpenAI 用量限制，請查看用量，恢復後重新整理模型。|OpenAI の利用上限に達しました。使用量を確認し、回復後にモデルを更新してください。
 subscription_sharing_usage_unavailable|订阅额度暂不可用|訂閱額度暫時無法使用|現在プランを利用できません
 connection closed.|连接已关闭。|連線已關閉。|接続が閉じられました。
 Context too large. Shorten the message or switch models.|上下文过长，请缩短消息或切换模型。|上下文過長，請縮短訊息或切換模型。|コンテキストが長すぎます。入力を短くするかモデルを切り替えてください。
@@ -217,8 +217,8 @@ DeepSeek API Key|DeepSeek API 密钥|DeepSeek API 金鑰|DeepSeek API キー
 tokens|令牌|權杖|トークン
 Input|输入|輸入|入力
 Last request|最近一次请求|上次請求|前回のリクエスト
-ChatGPT account changed|ChatGPT 账户已切换|已切換 ChatGPT 帳戶|ChatGPT アカウントが変更されました
-ChatGPT identity mismatch|ChatGPT 账户不匹配|ChatGPT 帳戶不符|ChatGPT アカウントが一致しません
+OpenAI account changed|OpenAI 账户已切换|已切換 OpenAI 帳戶|OpenAI アカウントが変更されました
+OpenAI identity mismatch|OpenAI 账户不匹配|OpenAI 帳戶不符|OpenAI アカウントが一致しません
 Invalid authorization URL|授权地址无效|授權網址無效|認証 URL が無効です
 Invalid callback URL|回调地址无效|回呼網址無效|コールバック URL が無効です
 Invalid OAuth client|OAuth 客户端不匹配|OAuth 用戶端不符|OAuth クライアントが一致しません
@@ -318,3 +318,42 @@ Could not update hosts|无法读取或更新主机配置。请检查本地配置
 Reopen Cosmos to apply connection changes.|重新打开 Cosmos 后，连接更改才会生效。|重新開啟 Cosmos 後，連線變更才會生效。|接続の変更は Cosmos を開き直すと反映されます。
 Pending restart|待重启|待重新啟動|再起動待ち
 Account|账号|帳號|アカウント
+Fast mode|Fast 模式|Fast 模式|Fast モード
+Changes apply next turn|参数更改将在下一轮生效|參數變更將於下一輪生效|変更は次のターンに適用
+Favorites|收藏|收藏|お気に入り
+Channels|渠道|管道|チャンネル
+Reset model parameters|恢复模型默认参数|還原模型預設參數|モデルの既定値に戻す
+Model settings|模型设置|模型設定|モデル設定
+Default effort|默认思考强度|預設思考強度|既定の推論レベル
+Restore automatic parameters|恢复自动参数|還原自動參數|自動設定に戻す
+Auto · tokens, K or M|自动 · 可输入令牌数、K 或 M|自動 · 可輸入令牌數、K 或 M|自動 · トークン数、K、M
+Invalid context length|请输入正整数令牌数，不能超过已确认的上限|請輸入正整數令牌數，不可超過已確認的上限|確認済みの上限以内で正の整数を入力してください
+Context length|上下文长度|上下文長度|コンテキスト長
+Recommended|渠道推荐|管道建議|推奨
+Known maximum|已知上限|已知上限|既知の上限
+In use|当前生效|目前生效|現在の値
+Unknown|未知|未知|不明
+Blank follows discovery. Verify larger windows with your provider.|留空即自动。增大窗口前，请确认渠道支持该长度。|留空即自動。增大視窗前，請確認管道支援該長度。|空欄は自動。拡張前にプロバイダーの対応状況を確認してください。
+Choose another default model first|请先选择其他默认模型|請先選擇其他預設模型|先に別の既定モデルを選択してください
+No models found|未找到模型|找不到模型|モデルが見つかりません
+All models|全部模型|所有模型|すべてのモデル
+Enabled|启用|啟用|有効
+Hidden|隐藏|隱藏|非表示
+Disabled|停用|停用|無効
+Add channel|添加渠道|新增管道|チャンネルを追加
+Edit channel|编辑渠道|編輯管道|チャンネルを編集
+Remove channel|移除渠道|移除管道|チャンネルを削除
+Invalid channel|请检查渠道名称和地址|請檢查管道名稱和位址|チャンネル名と URL を確認してください
+Duplicate channel name|渠道名称已存在|管道名稱已存在|チャンネル名は使用されています
+Channel name|渠道名称|管道名稱|チャンネル名
+Optional API key|API Key（可选）|API Key（選填）|API キー（任意）
+Leave blank to keep the key for the same URL|地址不变时留空保留原密钥|位址不變時留空保留原金鑰|同じ URL で空欄にすると既存のキーを保持
+Requires /models and /chat/completions|需支持 /models 和 /chat/completions|需支援 /models 與 /chat/completions|/models と /chat/completions が必要です
+Verify & save|验证并保存|驗證並儲存|検証して保存
+Existing sessions keep their history.|已有会话记录将保留。|現有對話紀錄將保留。|既存の履歴は保持されます。
+Compatible API or local server|兼容 API 或本地服务|相容 API 或本機服務|互換 API またはローカルサーバー
+All channels|全部渠道|所有管道|すべてのチャンネル
+No key|无密钥|無金鑰|キーなし
+Search models or channels…|搜索模型或渠道…|搜尋模型或管道…|モデルまたはチャンネルを検索…
+After saving|保存后|儲存後|保存後
+Compression budget|压缩预算|壓縮預算|圧縮予算

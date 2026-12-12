@@ -45,14 +45,7 @@ pub fn project(
     manual: bool,
     pressure: u32,
 ) -> Result<Plan> {
-    let cap = match (m.capabilities.context, m.context_chars) {
-        (Some(tokens), Some(bytes)) => tokens
-            .saturating_mul(4)
-            .saturating_div(5)
-            .min(bytes as u64 / 3),
-        (Some(tokens), None) => tokens.saturating_mul(4) / 5,
-        (None, bytes) => bytes.unwrap_or(300000) as u64 / 3,
-    };
+    let cap = m.capabilities.budget_for(m.capabilities.window());
     let overhead = estimate(sys) + estimate(&serde_json::to_string(defs)?);
     let budget = cap.saturating_sub(overhead).max(256) >> pressure;
     let mut tokens = 0;
@@ -64,7 +57,7 @@ pub fn project(
     for e in entries {
         if e.seq > summary_seq
             && e.kind == "assistant"
-            && e.data["model"] == m.name
+            && m.matches_entry(e)
             && let Some(total) = e.data["usage"]["total"].as_u64().filter(|n| *n > 0)
         {
             tokens = total.saturating_sub(overhead);
@@ -167,9 +160,38 @@ pub fn project(
 mod tests {
     use super::*;
     #[test]
+    fn custom_window_changes_projection_but_never_exceeds_a_confirmed_max() -> Result<()> {
+        let mut m = Config::parse(TEMPLATE)?.models.remove(0);
+        let entries = [
+            Entry {
+                kind: "user".into(),
+                text: "a".repeat(8000),
+                ..Default::default()
+            },
+            Entry {
+                kind: "user".into(),
+                text: "last".into(),
+                ..Default::default()
+            },
+        ];
+        m.capabilities.context = Some(2000);
+        m.capabilities.maximum = Some(3000); // bundled metadata alone is not a hard limit
+        assert!(project(&entries, &m, "", &[], false, 0)?.compact);
+        assert_eq!(m.capabilities.usage_percent(1000), Some(50.));
+        m.capabilities.preferences.context = Some(5000);
+        assert_eq!(m.capabilities.usage_percent(1000), Some(20.));
+        assert!(!project(&entries, &m, "", &[], false, 0)?.compact);
+        m.capabilities.reported_maximum = true;
+        assert_eq!(m.capabilities.window(), Some(2000));
+        assert!(project(&entries, &m, "", &[], false, 0)?.compact);
+        m.capabilities.preferences.context = None;
+        assert_eq!(m.capabilities.window(), Some(2000));
+        Ok(())
+    }
+    #[test]
     fn preserves_latest_user_when_compacting() -> Result<()> {
         let mut m = Config::parse(TEMPLATE)?.models.remove(0);
-        m.context_chars = Some(6000);
+        m.capabilities.context_chars = Some(6000);
         let e = [
             ("user", "a".repeat(10000)),
             ("assistant", "ok".into()),
@@ -188,7 +210,7 @@ mod tests {
     #[test]
     fn pressure_does_not_erase_last_message_or_reuse_stale_usage() -> Result<()> {
         let mut m = Config::parse(TEMPLATE)?.models.remove(0);
-        m.context_chars = Some(30000);
+        m.capabilities.context_chars = Some(30000);
         m.capabilities.context = Some(1000000);
         let mut e = vec![
             Entry {

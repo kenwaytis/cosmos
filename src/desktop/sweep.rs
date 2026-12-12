@@ -21,6 +21,10 @@ impl Default for Sweep {
     }
 }
 impl Sweep {
+    pub(super) fn phase(&self, win: &Window, cx: &mut App) -> f32 {
+        self.tick(win, cx);
+        self.epoch.elapsed().as_secs_f32()
+    }
     fn tick(&self, win: &Window, cx: &mut App) {
         let pending = self.pending.clone();
         if pending.replace(true) {

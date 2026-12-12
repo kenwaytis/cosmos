@@ -61,10 +61,7 @@ pub fn history(entries: &[Entry], model: &Model) -> Vec<Value> {
             "user" | "summary" => result.push(message(e, "user", vision)),
             "assistant" => {
                 let mut msg = message(e, "assistant", false);
-                let same = e.data["model"] == model.name
-                    && s(&e.data["account"]) == model.account
-                    && (e.data["provider"].is_null() || e.data["provider"] == model.api)
-                    && (e.data["model_id"].is_null() || e.data["model_id"] == model.id);
+                let same = model.matches_entry(e);
                 if same
                     && matches!(model.api.as_str(), "chatgpt" | "responses")
                     && e.data["output"].as_array().is_some_and(|a| !a.is_empty())
@@ -289,6 +286,7 @@ pub(crate) async fn complete(
                 Some(p.access(&m.account, rejected.as_deref()).await?)
             }
             "deepseek" => Some(p.key()?),
+            _ if m.channel_key.is_some() => m.channel_key.clone(),
             _ => m
                 .key_env
                 .as_ref()
@@ -340,7 +338,7 @@ pub(crate) async fn complete(
                         }
                         p.invalidate(&m.account, key.as_deref()).await?;
                         anyhow::bail!(
-                            "Sign in with ChatGPT again · HTTP {status} {request_id}: {}",
+                            "Sign in with OpenAI again · HTTP {status} {request_id}: {}",
                             clip(&text, 1800)
                         );
                     }

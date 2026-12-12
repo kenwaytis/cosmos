@@ -54,6 +54,8 @@ enum Do {
     ToggleGroup(usize, String),
     ToggleTool(usize),
     Change(String, String),
+    Cursor,
+    Parameter(&'static str, String),
     Extension(String),
     Call(Request),
     Copy(String),
@@ -110,6 +112,7 @@ struct Desk {
     prefs: Prefs,
     archive: bool,
     menu: Menu,
+    model_menu: view::ModelMenu,
     field: Entity<InputState>,
     settings: Settings,
     key: Entity<InputState>,
@@ -159,9 +162,17 @@ impl Desk {
         })
         .detach();
         cx.subscribe_in(&field, win, |desk, _, event, win, cx| match event {
+            InputEvent::PressEnter { .. } if desk.menu == Menu::Model => {
+                if let Some(action) = desk.model_key("enter", cx) {
+                    desk.act(action, win, cx);
+                }
+            }
             InputEvent::PressEnter { .. } => desk.act(Do::Confirm, win, cx),
             InputEvent::Change => {
                 desk.hits.clear();
+                if desk.menu == Menu::Model {
+                    desk.model_cursor(desk.field.read(cx).value().is_empty(), cx);
+                }
                 cx.notify();
             }
             _ => {}
@@ -195,6 +206,7 @@ impl Desk {
             archive: false,
             menu: Menu::Closed,
             field,
+            model_menu: Default::default(),
             settings: Settings::new(win, cx),
             key: cx.new(|cx| {
                 InputState::new(win, cx)
@@ -472,6 +484,7 @@ impl Desk {
                         .sessions
                         .iter()
                         .find(|s| s.path == path && !s.archived)
+                        .filter(|s| self.machines[n].data.models.contains(&s.model))
                         .map(|s| s.model.clone())
                         .unwrap_or_default();
                     let _ = self.links[n].try_send(Intent::Dispatch {
@@ -488,6 +501,14 @@ impl Desk {
                 self.prefs.language = language;
                 self.save_prefs();
                 apply_locale(&self.prefs.language, cx);
+                for (state, title) in [
+                    (&self.settings.base, "http://127.0.0.1:11434/v1"),
+                    (&self.settings.tokens, "Auto · tokens, K or M"),
+                    (&self.settings.channel_name, "Channel name"),
+                    (&self.settings.channel_key, "Optional API key"),
+                ] {
+                    state.update(cx, |i, cx| i.set_placeholder(tr(title), win, cx));
+                }
                 self.settings.query.update(cx, |i, cx| {
                     i.set_placeholder(tr("Search all settings…"), win, cx)
                 });
@@ -507,6 +528,8 @@ impl Desk {
             Do::ProviderHost(n) => {
                 self.reset_key(win, cx);
                 self.settings.scope = n;
+                self.settings.visibility = 0;
+                self.settings.filter.clear();
                 self.settings.top();
                 self.error.clear();
             }
@@ -546,10 +569,18 @@ impl Desk {
             }
             Do::Manage(mut action, mut value) => {
                 let n = self.settings.scope;
-                self.settings.sheet = None;
                 if self.machines[n].pending || !self.machines[n].online {
+                    self.error = tr(if self.machines[n].pending {
+                        "Refreshing…"
+                    } else {
+                        "Offline · request not sent"
+                    })
+                    .into();
+                    self.settings.message.clone_from(&self.error);
+                    cx.notify();
                     return;
                 }
+                self.settings.sheet = None;
                 self.error.clear();
                 if action == "save" {
                     value = self.key.read(cx).value().trim().to_owned();
@@ -673,6 +704,18 @@ impl Desk {
                     self.focus.focus(win, cx);
                 }
                 self.menu = menu.clone();
+                self.model_menu.cancel_drag();
+                if menu == Menu::Effort {
+                    self.focus.focus(win, cx);
+                }
+                if menu == Menu::Model {
+                    self.field.update(cx, |i, cx| {
+                        i.set_placeholder(tr("Search models or channels…"), win, cx);
+                        i.set_value("", win, cx);
+                        i.focus(win, cx);
+                    });
+                    self.model_cursor(true, cx);
+                }
                 self.hits.clear();
                 self.directory = None;
                 if menu == Menu::Dispatch {
@@ -699,6 +742,7 @@ impl Desk {
                 }
                 if matches!(menu, Menu::New | Menu::Rename | Menu::Find) {
                     self.field.update(cx, |f, cx| {
+                        f.set_placeholder("", win, cx);
                         f.set_value(default, win, cx);
                         f.focus(win, cx);
                     });
@@ -723,11 +767,7 @@ impl Desk {
                 }
             }
             Do::Create(n, path) => {
-                let model = self
-                    .current()
-                    .filter(|s| s.path == path && n == self.host)
-                    .map(|s| s.model.clone())
-                    .unwrap_or_default();
+                let model = String::new();
                 let _ = self.links[n].try_send(Intent::Call(Request::New {
                     path,
                     model,
@@ -791,6 +831,19 @@ impl Desk {
                     i.set_value("", win, cx);
                     i.focus(win, cx);
                 });
+            }
+            Do::Cursor => {}
+            Do::Parameter(field, value) => {
+                if field != "model" || self.current().is_none_or(|s| s.model != value) {
+                    self.request(Request::Change {
+                        id: self.id.clone(),
+                        field: field.into(),
+                        value,
+                    });
+                }
+                if field == "model" {
+                    self.act(Do::Open(Menu::Effort), win, cx)
+                }
             }
             Do::Change(field, value) => {
                 self.request(Request::Change {

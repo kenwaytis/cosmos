@@ -9,7 +9,7 @@ mod context;
 pub mod i18n;
 mod providers;
 mod web;
-pub use providers::{AccountInfo, Capability, Catalog};
+pub use providers::{AccountInfo, Capability, Catalog, ChannelInfo, ModelPreferences};
 mod engine;
 mod model;
 mod skills;
@@ -74,6 +74,8 @@ pub struct Model {
     pub capabilities: Capability,
     #[serde(skip)]
     pub account: String,
+    #[serde(skip)]
+    pub channel_key: Option<String>,
     #[serde(skip)]
     pub effort: String,
     #[serde(skip)]
@@ -213,6 +215,8 @@ pub struct Session {
     pub effort: String,
     #[serde(default)]
     pub fast: bool,
+    #[serde(default)]
+    pub custom_parameters: bool,
     #[serde(default)]
     pub usage: Value,
 }
