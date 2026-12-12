@@ -1,0 +1,329 @@
+use crate::*;
+use serde_json::json;
+use std::{path::Path, process::Stdio, sync::Arc};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
+    process::Command,
+    time::{Duration, sleep},
+};
+use tokio_util::sync::CancellationToken;
+
+pub type Progress = Arc<dyn Fn(String) + Send + Sync>;
+const CAP: usize = 48000;
+pub fn definitions(cfg: &Config) -> Vec<Value> {
+    let mut list = vec![];
+    let mut add = |name: &str, description: &str, schema: Value| {
+        list.push(json!({"type":"function","function":{"name":name,"description":description,"parameters":schema}}))
+    };
+    let string = json!({"type":"string"});
+    let int = json!({"type":"integer"});
+    add(
+        "read",
+        "Read UTF-8 text, optionally from a 1-based line offset, or list a directory.",
+        json!({"type":"object","properties":{"path":string,"offset":int,"limit":int},"required":["path"]}),
+    );
+    add(
+        "write",
+        "Create or replace a whole file with UTF-8 text.",
+        json!({"type":"object","properties":{"path":string,"content":string},"required":["path","content"]}),
+    );
+    add(
+        "edit",
+        "Replace exactly one occurrence of old text with new text. Match including whitespace.",
+        json!({"type":"object","properties":{"path":string,"old":string,"new":string},"required":["path","old","new"]}),
+    );
+    add(
+        "shell",
+        "Run a shell command in the project. Default timeout 120 seconds.",
+        json!({"type":"object","properties":{"command":string,"seconds":int},"required":["command"]}),
+    );
+    for e in cfg.extensions.iter().filter(|e| e.slot == "tool") {
+        add(
+            &e.name,
+            &e.description,
+            e.schema
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or(json!({"type":"object","properties":{}})),
+        );
+    }
+    list
+}
+pub fn shell_name() -> &'static str {
+    if cfg!(windows) {
+        "PowerShell"
+    } else {
+        "/bin/sh"
+    }
+}
+async fn pump(mut reader: impl AsyncRead + Unpin, tx: tokio::sync::mpsc::Sender<Vec<u8>>) {
+    let mut buf = [0; 4096];
+    while let Ok(n) = reader.read(&mut buf).await {
+        if n == 0 || tx.send(buf[..n].to_vec()).await.is_err() {
+            break;
+        }
+    }
+}
+/// Bounded tail, but always drain both pipes so a verbose child cannot block.
+pub async fn shell(
+    path: &str,
+    command: &str,
+    input: Option<Value>,
+    seconds: u64,
+    cancel: &CancellationToken,
+    progress: Progress,
+) -> Result<String> {
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = Command::new(
+            if std::env::var_os("PATH")
+                .is_some_and(|v| std::env::split_paths(&v).any(|p| p.join("pwsh.exe").is_file()))
+            {
+                "pwsh.exe"
+            } else {
+                "powershell.exe"
+            },
+        );
+        c.creation_flags(0x08000000).args(["-NoProfile","-NonInteractive","-Command",&format!("[Console]::OutputEncoding=[Console]::InputEncoding=[Text.UTF8Encoding]::new($false); {command}\nif (!$?) {{ if ($LASTEXITCODE) {{exit $LASTEXITCODE}} else {{exit 1}} }}")]);
+        c
+    };
+    #[cfg(unix)]
+    let mut cmd = {
+        let mut c = Command::new("/bin/sh");
+        c.process_group(0).args(["-c", command]);
+        c
+    };
+    let mut child = cmd
+        .current_dir(path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let pid = child.id().context("no process id")?;
+    let mut stdin = child.stdin.take().unwrap();
+    tokio::spawn(async move {
+        if let Some(i) = input {
+            let _ = stdin.write_all(i.to_string().as_bytes()).await;
+        }
+    });
+    let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+    tokio::spawn(pump(child.stdout.take().unwrap(), tx.clone()));
+    tokio::spawn(pump(child.stderr.take().unwrap(), tx));
+    let mut tail = vec![];
+    let mut dropped = 0;
+    let mut last = std::time::Instant::now();
+    let run = async {
+        while let Some(data) = rx.recv().await {
+            tail.extend(data);
+            if tail.len() > CAP {
+                let n = tail.len() - CAP;
+                tail.drain(..n);
+                dropped += n;
+            }
+            if last.elapsed().as_millis() > 90 {
+                progress(String::from_utf8_lossy(&tail[tail.len().saturating_sub(4000)..]).into());
+                last = std::time::Instant::now();
+            }
+        }
+        child.wait().await
+    };
+    let outcome = tokio::select! {s=run=>Ok(s?),_=cancel.cancelled()=>Err("stopped"),_=sleep(Duration::from_secs(seconds))=>Err("timed out")};
+    if let Err(reason) = outcome {
+        #[cfg(windows)]
+        {
+            let _ = Command::new("taskkill.exe")
+                .creation_flags(0x08000000)
+                .args(["/T", "/F", "/PID", &pid.to_string()])
+                .output()
+                .await;
+        }
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGKILL);
+        }
+        let _ = child.kill().await;
+        anyhow::bail!("{reason}: {}", String::from_utf8_lossy(&tail))
+    }
+    let output = String::from_utf8_lossy(&tail);
+    let output = if dropped > 0 {
+        format!("[{dropped} bytes omitted]\n{output}")
+    } else {
+        output.into_owned()
+    };
+    let status = outcome.unwrap();
+    ensure!(status.success(), "{status}\n{output}");
+    Ok(output)
+}
+fn arg<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
+    args[key]
+        .as_str()
+        .with_context(|| format!("expected string: {key}"))
+}
+fn files(root: &str, name: &str, args: &Value) -> Result<String> {
+    let file = arg(args, "path")?;
+    let mut path = Path::new(root).join(file);
+    if path.is_symlink() {
+        path = fs::canonicalize(path)?;
+    }
+    if name == "read" {
+        use std::io::BufRead;
+        let start = args["offset"].as_u64().unwrap_or(1).saturating_sub(1) as usize;
+        let limit = args["limit"].as_u64().unwrap_or(1500) as usize;
+        if path.is_dir() {
+            let mut names = fs::read_dir(path)?
+                .flatten()
+                .map(|f| {
+                    format!(
+                        "{}{}",
+                        f.file_name().to_string_lossy(),
+                        if f.path().is_dir() { "/" } else { "" }
+                    )
+                })
+                .collect::<Vec<_>>();
+            names.sort();
+            return Ok(clip(
+                &names
+                    .into_iter()
+                    .skip(start)
+                    .take(limit)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                CAP,
+            ));
+        }
+        let mut output = String::new();
+        for (i, line) in std::io::BufReader::new(fs::File::open(path)?)
+            .lines()
+            .skip(start)
+            .enumerate()
+        {
+            if i >= limit || output.len() >= CAP {
+                output.push_str(&format!("\n[continue at line {}]", start + i + 1));
+                break;
+            }
+            output.push_str(&clip(&line?, CAP));
+            output.push('\n');
+        }
+        return Ok(output);
+    }
+    let before = if path.try_exists()? {
+        Some(fs::read_to_string(&path)?)
+    } else {
+        None
+    };
+    let after = if name == "write" {
+        arg(args, "content")?.to_owned()
+    } else {
+        let original = before.as_ref().context("file does not exist")?;
+        let old = arg(args, "old")?;
+        let new = arg(args, "new")?;
+        ensure!(
+            !old.is_empty() && original.contains(old) && original.find(old) == original.rfind(old),
+            "old text must match once"
+        );
+        original.replacen(old, new, 1)
+    };
+    let parent = path.parent().context("invalid file")?;
+    fs::create_dir_all(parent)?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    if before.is_some() {
+        temp.as_file()
+            .set_permissions(fs::metadata(&path)?.permissions())?;
+    }
+    std::io::Write::write_all(&mut temp, after.as_bytes())?;
+    temp.as_file().sync_all()?;
+    if let Some(original) = &before {
+        ensure!(
+            fs::read_to_string(&path)? == *original,
+            "concurrent change; read again"
+        );
+        temp.persist(&path)?;
+    } else {
+        temp.persist_noclobber(&path)?;
+    }
+    let prev = before.as_deref().unwrap_or("");
+    let patch = if prev.len() + after.len() < 500_000 {
+        similar::TextDiff::from_lines(prev, &after)
+            .unified_diff()
+            .context_radius(2)
+            .header(file, file)
+            .to_string()
+    } else {
+        String::new()
+    };
+    Ok(format!(
+        "{} bytes written to {file}\n{}",
+        after.len(),
+        clip(&patch, 16000)
+    ))
+}
+pub async fn execute(
+    cfg: &Config,
+    path: &str,
+    name: &str,
+    args: Value,
+    cancel: &CancellationToken,
+    progress: Progress,
+) -> Result<String> {
+    match name {
+        "read" | "write" | "edit" => {
+            let (path, name) = (path.to_owned(), name.to_owned());
+            tokio::task::spawn_blocking(move || {
+                // Serialize Cosmos mutations through the read/check/replace boundary.
+                // External processes may still modify the file after the final check.
+                static WRITES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+                let _guard =
+                    (name != "read").then(|| WRITES.lock().unwrap_or_else(|e| e.into_inner()));
+                files(&path, &name, &args)
+            })
+            .await?
+        }
+        "shell" => {
+            shell(
+                path,
+                arg(&args, "command")?,
+                None,
+                args["seconds"].as_u64().unwrap_or(120),
+                cancel,
+                progress,
+            )
+            .await
+        }
+        _ => {
+            let ext = cfg
+                .extensions
+                .iter()
+                .find(|e| e.slot == "tool" && e.name == name)
+                .context("unknown tool")?;
+            shell(path, &ext.command, Some(args), 120, cancel, progress).await
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn overlapping_match_is_not_unique() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let p = dir.path().to_str().unwrap();
+        files(p, "write", &json!({"path":"sample","content":"aaa"}))?;
+        assert!(files(p, "edit", &json!({"path":"sample","old":"aa","new":"q"})).is_err());
+        assert_eq!(fs::read_to_string(dir.path().join("sample"))?, "aaa");
+        Ok(())
+    }
+    #[test]
+    fn edit_is_exact_and_preserves_content_on_failure() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let p = dir.path().to_str().unwrap();
+        files(p, "write", &json!({"path":"a/b","content":"你好你好\n"}))?;
+        assert!(files(p, "edit", &json!({"path":"a/b","old":"你好","new":""})).is_err());
+        let patch = files(
+            p,
+            "edit",
+            &json!({"path":"a/b","old":"你好你好","new":"再见"}),
+        )?;
+        assert!(patch.contains("+再见"));
+        Ok(())
+    }
+}

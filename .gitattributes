@@ -1,0 +1,4 @@
+# Keep source and embedded text identical across Windows, Linux and macOS.
+* text=auto eol=lf
+*.png binary
+*.ico binary

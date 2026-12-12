@@ -1,0 +1,54 @@
+# ~/.cosmos/config.toml — each machine owns its models, keys and tools.
+# `cosmos reload` applies changes between turns. First model is the default.
+[[models]]
+name = "DeepSeek"
+id = "deepseek-chat"
+url = "https://api.deepseek.com/chat/completions"
+key_env = "DEEPSEEK_API_KEY"
+# extra = { temperature = 0.2 }
+
+[[models]]
+name = "OpenAI"
+id = "gpt-4.1"
+url = "https://api.openai.com/v1/chat/completions"
+key_env = "OPENAI_API_KEY"
+
+[[models]]
+name = "Local"
+id = "qwen3:8b"
+url = "http://127.0.0.1:11434/v1/chat/completions"
+
+# stream_usage = false  # for servers which reject stream_options
+
+# [[models]]
+# name = "Claude"
+# api = "anthropic"
+# url = "https://api.anthropic.com/v1/messages"
+# id = "your-model-id"
+# key_env = "ANTHROPIC_API_KEY"
+
+# Remote hosts are client-side. Use aliases from ~/.ssh/config.
+# [[hosts]]
+# name = "build"
+# ssh = "devbox"
+# binary = ".cargo/bin/cosmos"
+
+# Extensions receive JSON on stdin in the session directory, return text on stdout.
+[[extensions]]
+name = "changes"
+description = "Working tree changes"
+command = "git --no-pager diff --stat HEAD"
+slot = "panel"
+
+[[extensions]]
+name = "review"
+description = "Draft a review request"
+command = "echo 'Review the working tree. Prioritize correctness risks and missing tests. Cite file paths and line numbers. Do not edit files.'"
+slot = "prompt"
+
+# [[extensions]]
+# name = "checks"
+# description = "Run project checks"
+# command = "cargo test --locked"
+# slot = "tool"
+# schema = '{"type":"object","properties":{}}'
