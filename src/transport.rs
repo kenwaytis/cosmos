@@ -1,4 +1,6 @@
 //! One ordered stream per client. SSH only carries frames; it never owns a turn.
+mod release;
+mod ssh;
 use crate::{engine::Engine, *};
 use interprocess::local_socket::{
     ListenerOptions, Name,
@@ -155,10 +157,20 @@ async fn local() -> Result<Stream> {
         home().join("daemon.log").display()
     )
 }
-pub async fn bridge() -> Result<()> {
+pub async fn bridge(managed: bool) -> Result<()> {
     let socket = local().await?;
+    #[cfg(target_os = "linux")]
+    let socket = if managed {
+        ssh::refresh(socket).await?
+    } else {
+        socket
+    };
     let mut input = BufReader::new(tokio::io::stdin()).lines();
     let mut output = tokio::io::stdout();
+    if managed {
+        output.write_all(b"ready\n").await?;
+        output.flush().await?;
+    }
     let mut remote = BufReader::new(&socket).lines();
     while let Some(mut line) = input.next_line().await? {
         line.push('\n');
@@ -184,6 +196,7 @@ pub struct Client {
     input: BufReader<Box<dyn AsyncRead + Send + Unpin>>,
     output: Box<dyn AsyncWrite + Send + Unpin>,
     _ssh: Option<Child>,
+    stderr: Option<tokio::task::JoinHandle<String>>,
 }
 impl Client {
     fn from_local(stream: Stream) -> Self {
@@ -192,6 +205,7 @@ impl Client {
             input: BufReader::new(Box::new(r)),
             output: Box::new(w),
             _ssh: None,
+            stderr: None,
         }
     }
     /// Installer probes must never initialize a profile, spawn a daemon or use SSH.
@@ -204,62 +218,12 @@ impl Client {
             .context("missing local Host PID")?;
         Ok((Self::from_local(stream), pid))
     }
-    pub async fn connect(h: &Host) -> Result<Self> {
-        if h.ssh.is_empty() {
-            return Ok(Self::from_local(local().await?));
-        }
-        let binary = if h.binary.is_empty() {
-            "cosmos"
-        } else {
-            &h.binary
-        };
-        ensure!(
-            binary
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_./-~".contains(&b)),
-            "remote binary must be a simple path"
-        );
-        let mut cmd = Command::new("ssh");
-        #[cfg(windows)]
-        cmd.creation_flags(0x08000000);
-        if let Some(config) = &h.ssh_config {
-            cmd.arg("-F").arg(config);
-        }
-        let mut child = cmd
-            .args([
-                "-T",
-                "-oBatchMode=yes",
-                "-oConnectTimeout=8",
-                "-oServerAliveInterval=15",
-                "-oServerAliveCountMax=2",
-                "--",
-                &h.ssh,
-                binary,
-                "connect",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()?;
-        Ok(Self {
-            input: BufReader::new(Box::new(child.stdout.take().unwrap())),
-            output: Box::new(child.stdin.take().unwrap()),
-            _ssh: Some(child),
-        })
-    }
     pub async fn call(&mut self, req: Request) -> Result<Reply> {
         let reply = timeout(Duration::from_secs(135), async {
             send(&mut self.output, &(VERSION, req)).await?;
             let mut line = String::new();
             if self.input.read_line(&mut line).await? == 0 {
-                if let Some(child) = self._ssh.as_mut()
-                    && let Some(stderr) = child.stderr.take()
-                {
-                    use tokio::io::AsyncReadExt;
-                    stderr.take(4096).read_to_string(&mut line).await?;
-                }
-                anyhow::bail!("connection closed. {line}")
+                anyhow::bail!("connection closed. {}", self.ssh_error().await)
             }
             serde_json::from_str::<Reply>(&line)
                 .context("invalid reply; check remote login banner and protocol version")

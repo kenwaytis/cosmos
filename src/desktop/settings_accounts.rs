@@ -319,10 +319,7 @@ impl Desk {
             row()
                 .gap_2()
                 .child(dot(if online { p.green } else { p.soft }))
-                .child(label(
-                    tr(if online { "online" } else { "Connecting…" }),
-                    p.dim,
-                ))
+                .child(label(self.machines[n].status(), p.dim))
         };
         if local.matches(&["Host", "Reload host", "local"]) {
             local.push(
@@ -366,13 +363,19 @@ impl Desk {
                         .child(label(h.ssh.clone(), p.dim).truncate()),
                 );
                 if let Some(n) = active {
-                    controls = controls.child(status(n)).child(self.button(
-                        ("reload-host", n),
-                        I::RefreshCw,
-                        "",
-                        Do::Setting(Setting::Reload(n)),
-                        cx,
-                    ));
+                    controls = controls.child(status(n));
+                    if !self.machines[n].error.is_empty() {
+                        controls =
+                            controls.child(action(("retry", n), "Retry", Do::Retry(n), p, cx));
+                    } else if self.machines[n].online {
+                        controls = controls.child(self.button(
+                            ("reload-host", n),
+                            I::RefreshCw,
+                            "",
+                            Do::Setting(Setting::Reload(n)),
+                            cx,
+                        ));
+                    }
                 } else {
                     controls = controls.child(label(tr("Pending restart"), p.dim));
                 }
@@ -400,7 +403,8 @@ impl Desk {
                 if let Some(n) = active
                     && !self.machines[n].error.is_empty()
                 {
-                    remote.push(label(clip(&self.machines[n].error, 180), p.red).py_2());
+                    remote
+                        .push(label(clip(&diagnostic(&self.machines[n].error), 360), p.red).py_2());
                 }
             }
             if remote.matches(&["Host", "Add host", "Connect over SSH"]) {
@@ -473,7 +477,11 @@ impl Desk {
                     .child(label(tr("SSH alias or address"), p.dim))
                     .child(Input::new(&self.settings.address))
                     .child(label(
-                        tr("Reopen Cosmos to apply connection changes."),
+                        tr(if index.is_some() {
+                            "Reopen Cosmos to apply connection changes."
+                        } else {
+                            "Cosmos will connect and set up the Host automatically."
+                        }),
                         p.dim,
                     ));
                 (

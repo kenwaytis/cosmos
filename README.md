@@ -4,25 +4,29 @@
 
 **Run coding agents from a native desktop app or the command line, locally or over SSH.** Start a task in the desktop app, close the window, and follow the same session from a terminal. The host runs alongside your checkout and keeps the conversation, tool results and queued work in one append-only JSONL file per session. No cloud coordinator is required.
 
-[Download v0.4.4](https://github.com/kenwaytis/cosmos/releases/tag/v0.4.4) · [中文使用指南](docs/guide.zh.md) · [Architecture](docs/architecture.md) · [Extensions](docs/extensions.md) · [Verification & limits](docs/verification.md)
+[Download v0.4.5](https://github.com/kenwaytis/cosmos/releases/tag/v0.4.5) · [中文使用指南](docs/guide.zh.md) · [Architecture](docs/architecture.md) · [Extensions](docs/extensions.md) · [Verification & limits](docs/verification.md)
 
 | Platform | Download | Contents |
 | --- | --- | --- |
-| Windows x64 | [Setup](https://github.com/kenwaytis/cosmos/releases/download/v0.4.4/cosmos-windows-x64-setup.exe) · [ZIP](https://github.com/kenwaytis/cosmos/releases/download/v0.4.4/cosmos-windows-x64.zip) | Desktop, CLI and host |
-| Linux x86-64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.4.4/cosmos-linux-x86_64-musl.tar.gz) | CLI and headless host (musl) |
-| Linux ARM64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.4.4/cosmos-linux-aarch64-musl.tar.gz) | CLI and headless host (musl) |
+| Windows x64 | [Setup](https://github.com/kenwaytis/cosmos/releases/download/v0.4.5/cosmos-windows-x64-setup.exe) · [ZIP](https://github.com/kenwaytis/cosmos/releases/download/v0.4.5/cosmos-windows-x64.zip) | Desktop, CLI and host |
+| Linux x86-64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.4.5/cosmos-linux-x86_64-musl.tar.gz) | CLI and headless host (musl) |
+| Linux ARM64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.4.5/cosmos-linux-aarch64-musl.tar.gz) | CLI and headless host (musl) |
 
-Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/download/v0.4.4/SHA256SUMS) using PowerShell `Get-FileHash` or Linux `sha256sum`. The packages are unsigned. Windows x64 was tested locally. Both Linux builds were cross-compiled on Windows and have not been run on Linux.
+Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/download/v0.4.5/SHA256SUMS) using PowerShell `Get-FileHash` or Linux `sha256sum`. The packages are unsigned. Windows x64 was tested locally. Both Linux builds were cross-compiled on Windows. The x86-64 Host was exercised on a real Linux machine over SSH; ARM64 was not hardware-tested.
 
 ![Native Conversation Tree showing a different branch without moving Head](docs/conversation-tree.png)
 
 *Windows, sample session. The orange line ends at Head #15. Node #20 is only being previewed.* [Chat timeline](docs/timeline.png) · [Image input](docs/image-session.png) · [Earlier English UI](docs/session.png) · [Diff view](docs/night.png)
 
+## v0.4.5 · Automatic SSH Hosts
+
+Add an SSH alias in **Settings → Hosts & connections**. Cosmos connects immediately, checks the Linux target, deploys a verified user-level Host when needed and reconnects to the same sessions. No remote compiler, GitHub access, PATH edit or sudo required. [Setup and limits](#ssh) · [Native deployment](docs/ssh-deploy.png) · [Remote agent session](docs/ssh-session.png)
+
 ## v0.4.4 · Windows upgrades and uninstall
 
 Run Setup over an existing v0.4.x installation. It checks the local Host before closing Desktop, so you can still answer pending questions. Save unsent text before accepting **Close and continue**. An idle Host exits automatically. Closing Desktop outside Setup still leaves the Host running.
 
-If tasks are running, retry when ready or cancel. **Force upgrade** / **Force uninstall** requires confirmation. It closes Desktop, requests cancellation and gives the verified local Host 10 seconds to exit before terminating it. File writes can be incomplete and child processes may survive. Silent maintenance never consents to closing Desktop or interrupting tasks; it fails instead. If another CLI or profile holds a file, close it and retry. Only the current profile's Host in the target folder is managed. Update SSH Hosts and portable copies separately.
+If tasks are running, retry when ready or cancel. **Force upgrade** / **Force uninstall** requires confirmation. It closes Desktop, requests cancellation and gives the verified local Host 10 seconds to exit before terminating it. File writes can be incomplete and child processes may survive. Silent maintenance never consents to closing Desktop or interrupting tasks; it fails instead. If another CLI or profile holds a file, close it and retry. Only the current profile's Host in the target folder is managed. The installer does not manage SSH Hosts or portable copies.
 
 ## v0.4.2 · Ask User and conversation navigation
 
@@ -99,7 +103,7 @@ Each host authenticates independently. Use **Model center** for the selected mac
 
 ### Configuration and CLI
 
-Open **Settings** with the gear or Ctrl/⌘ + comma. Search across all five pages with Ctrl/⌘ + F while settings are open. Desktop preferences are saved immediately. **Hosts & connections** manages SSH destinations; reopen Cosmos to apply connection changes. **General → Configuration file → Open folder location** opens the local configuration directory in the system file manager. Use an external editor for additional models and extensions. Use `api = "responses"` for an API-key Responses endpoint or `vision = true` for image-capable Chat Completions. The first configured model normally supplies the initial default; the host preference takes precedence. Set `key_env` to an environment variable **name**, never its value. `cosmos reload` rereads TOML; use `cosmos refresh` to rediscover providers. Changing the daemon environment requires an idle `cosmos shutdown` and relaunch. A model is not needed for `!` commands. For manual upgrades (including ZIP and SSH), close old clients and shut down the idle Host before replacing binaries. See [protocol v3](docs/architecture.md#wire-contract-v3).
+Open **Settings** with the gear or Ctrl/⌘ + comma. Search across all five pages with Ctrl/⌘ + F while settings are open. Desktop preferences are saved immediately. **Hosts & connections** manages SSH destinations; new destinations connect on save; reopen Cosmos after edits or removals. **General → Configuration file → Open folder location** opens the local configuration directory in the system file manager. Use an external editor for additional models and extensions. Use `api = "responses"` for an API-key Responses endpoint or `vision = true` for image-capable Chat Completions. The first configured model normally supplies the initial default; the host preference takes precedence. Set `key_env` to an environment variable **name**, never its value. `cosmos reload` rereads TOML; use `cosmos refresh` to rediscover providers. Changing the daemon environment requires an idle `cosmos shutdown` and relaunch. A model is not needed for `!` commands. For manual upgrades (including ZIP and SSH), close old clients and shut down the idle Host before replacing binaries. See [protocol v3](docs/architecture.md#wire-contract-v3).
 
 Use **Model center → Models** to filter by channel or visibility, star a model, set its defaults, or override the automatic context window. A hidden model can still run in an existing conversation; a disabled one cannot. Click the bottom-right model name to adjust the current conversation, or press Ctrl/⌘ + M to search directly. Per-model choices survive switching; **Session actions → Reset model parameters** restores inheritance. Fast requests priority service only when the subscription advertises it. A custom context window changes compression and the usage percentage, not the provider’s actual capacity.
 
@@ -119,13 +123,13 @@ cosmos export SESSION_ID > transcript.md
 
 ## SSH
 
-Never expose `cosmos connect` as an unauthenticated network service. Install the matching `cosmos` binary on the remote machine (for example, in `~/.local/bin`), configure its own models, and verify that `ssh devbox cosmos --version` works non-interactively. Set up the host key and agent/key authentication normally. Add to the **local** config, then reopen the desktop:
+Never expose `cosmos connect` as an unauthenticated network service. Use a trusted host. Verify `ssh -oBatchMode=yes devbox uname -sm` with your normal OpenSSH host keys and agent/key authentication. For Linux x86-64 and ARM64, leave `binary` unset. The client downloads its **own release** from GitHub only on demand, checks SHA256SUMS and streams the Host over SSH to `~/.cosmos/hosts/` (or the remote `COSMOS_HOME/hosts/`). Keep model credentials on the remote computer. Configure in Settings, or append to the **local** config and reopen Desktop:
 
 ```toml
 [[hosts]]
 name = "build"
 ssh = "devbox"                 # ~/.ssh/config alias, including ProxyJump etc.
-# binary = ".cargo/bin/cosmos" # simple path, no shell quoting or spaces
+# binary = ".cargo/bin/cosmos" # optional manual override; disables automatic deployment
 # ssh_config = "/absolute/path/to/config"
 ```
 
@@ -135,7 +139,7 @@ cosmos -H build run -p /srv/work/app --detach 'Run the tests and summarize failu
 cosmos -H build ls
 ```
 
-Cosmos starts a host on demand, not a login service. For logout survival on hosts with process cleanup policies, run `cosmos serve` under a user service manager. See [deployment notes](docs/architecture.md#deployment). SSH does not copy files, credentials or configuration between machines.
+Cosmos starts a host on demand, not a login service. For logout survival on hosts with process cleanup policies, run `cosmos serve` under a user service manager. See [deployment notes](docs/architecture.md#deployment). Deployment transfers only the executable, not projects, credentials or configuration. Busy Hosts are never forced to stop. Use Retry after fixing SSH, permission or connectivity problems.
 
 [Screenshot: dispatching a task to a local project and a loopback SSH host (v0.1)](docs/dispatch.png)
 
@@ -162,6 +166,8 @@ cargo clippy --locked --all-targets -- -D warnings
 - macOS: Xcode command line tools and the macOS SDK. CI is provided but not evidence of a passing native build.
 
 ### Packaging
+
+**Before publication:** cross-build with `cargo zigbuild --locked --release --no-default-features --bin cosmos --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl`. Debug clients use `<target>/<arch>-unknown-linux-musl/release/cosmos` next to `target/debug`. Set `COSMOS_HOST_DIR` to the absolute `target` directory to opt a release client into the same local development flow. Only point it at trusted builds. Unset it to exercise GitHub delivery. Dev and published binaries use distinct remote paths, not distinct user profiles.
 
 With PowerShell 7.4+ and Inno Setup 6, run `./scripts/package.ps1 -Iscc 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'` after the Windows release build. Use `-TargetDir` for an alternate Cargo target. The script includes both Linux musl Hosts when cross-built in the same target tree and writes SHA256SUMS in `dist` under that tree. Tag builds stage a draft GitHub Release after the native matrix passes. Before publishing, test the final packages and upload the complete matching archive set and checksums.
 

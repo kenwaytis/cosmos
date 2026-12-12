@@ -1,0 +1,78 @@
+//! Exercise the actual remote half in Linux CI without a network or SSH keys.
+#![cfg(target_os = "linux")]
+
+use cosmos_agent::{Reply, Request, VERSION};
+use ring::digest::{SHA256, digest};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    process::{Command, Stdio},
+};
+
+#[test]
+fn interrupted_install_and_repair() {
+    let temp = tempfile::tempdir().unwrap();
+    let profile = temp.path().join("private profile");
+    let bin = fs::read(env!("CARGO_BIN_EXE_cosmos")).unwrap();
+    let arch = std::env::consts::ARCH;
+    let version = env!("CARGO_PKG_VERSION");
+    let sha: String = digest(&SHA256, &bin)
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let dir = profile.join(format!("hosts/{arch}/v{version}-{sha}"));
+    let installed = dir.join("cosmos");
+    let attempt = |upload: Option<&[u8]>| {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", include_str!("../src/transport/bootstrap.sh")])
+            .env("HOME", temp.path())
+            .env("COSMOS_HOME", &profile)
+            .env("PATH", "/usr/bin:/bin")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap())
+            .lines()
+            .map(Result::unwrap);
+        let mut stdin = child.stdin.take().unwrap();
+        assert_eq!(lines.next().unwrap(), "cosmos-ssh-1");
+        assert!(lines.next().unwrap().starts_with("Linux "));
+        writeln!(stdin, "{arch} {version} {VERSION} release").unwrap();
+        if let Some(bytes) = upload {
+            assert_eq!(lines.next().unwrap(), "need");
+            writeln!(stdin, "{} {sha}", bin.len()).unwrap();
+            assert_eq!(lines.next().unwrap(), "upload");
+            stdin.write_all(bytes).unwrap();
+            if bytes != bin {
+                drop(stdin);
+                assert_eq!(lines.next().unwrap(), "corrupt");
+                assert!(!child.wait().unwrap().success());
+                assert!(!installed.exists());
+                assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+                return;
+            }
+        }
+        assert_eq!(lines.next().unwrap(), "__managed-connect");
+        assert_eq!(lines.next().unwrap(), "ready");
+        for req in [Request::sync(""), Request::Shutdown] {
+            writeln!(stdin, "{}", serde_json::to_string(&(VERSION, req)).unwrap()).unwrap();
+            let reply: Reply = serde_json::from_str(&lines.next().unwrap()).unwrap();
+            assert!(reply.error.is_empty(), "{}", reply.error);
+        }
+        drop(stdin);
+        assert!(child.wait().unwrap().success());
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(fs::read(&installed).unwrap(), bin);
+    };
+    attempt(Some(&bin[..2048]));
+    attempt(Some(&vec![0; bin.len()]));
+    attempt(Some(&bin));
+    let config = fs::read(profile.join("config.toml")).unwrap();
+    attempt(None);
+    fs::remove_file(&installed).unwrap();
+    fs::write(&installed, b"damaged").unwrap();
+    attempt(Some(&bin));
+    assert_eq!(fs::read(profile.join("config.toml")).unwrap(), config);
+}

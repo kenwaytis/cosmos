@@ -31,6 +31,7 @@ url = "http://127.0.0.1:11434/v1/chat/completions"
 # [[hosts]]
 # name = "build"
 # ssh = "devbox"
+# Omit binary for automatic Linux deployment. Set only for a manual install:
 # binary = ".cargo/bin/cosmos"
 
 # Extensions receive JSON on stdin in the session directory, return text on stdout.

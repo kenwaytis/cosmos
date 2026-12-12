@@ -1,5 +1,12 @@
 # What has been exercised
 
+## SSH deployment · v0.4.5
+
+- Windows OpenSSH → remote Linux x86_64 SSH destination (zsh, no `cosmos` in PATH, no existing profile). On-demand install without sudo; verified binary digest, `ls`, `browse`, and unchanged daemon PID on reconnect. [GPUI during deployment](ssh-deploy.png) and [after reconnect](ssh-session.png) are resized native window captures.
+- DeepSeek Flash on the remote Host used `read` and `write` to uppercase a random verification string. Checked the output independently via SSH. The disposable model environment was stopped after the task. No provider data is bundled.
+- Staged the actual v0.4.4 Linux binary in a managed slot. A running shell task survived the new connection. Once idle, the next connection switched daemon executables. Compared both journals, configuration and project files by SHA-256 and reopened the six-entry agent turn. Broke a real SSH transfer after about 1 MiB; no partial executable was published and retry reproduced the original bytes. Restarted Desktop and verified reattachment.
+- `tests/bootstrap.rs` runs the embedded script with the real CLI under a private Linux profile, including truncated input, wrong hash, handshake, warm attach and corruption repair. `tests/ssh_desktop.py` retains explicit-binary compatibility coverage. ARM64 is cross-built, not hardware-tested. These checks do not cover power failure, every sshd policy, or a signed distribution chain.
+
 ## Windows maintenance · v0.4.4
 
 - `cargo test --locked --no-default-features --test maintenance` on Windows uses isolated executable images and profiles. It checks no profile bootstrap, a mismatched pipe owner plus an unrelated file lock, idle shutdown, busy refusal, graceful cancellation recorded as `stopped`, and the ten-second fallback against a deliberately stalled test pipe server.

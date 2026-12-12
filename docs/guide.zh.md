@@ -6,25 +6,25 @@ Cosmos 把会话留在项目所在的机器上。窗口与 CLI 都只是客户�
 
 - **重试或取消**：本地任务正在执行或等待回答时，先回到桌面处理任务，完成后重试。静默安装和卸载遇到需要确认的情况会返回非零退出码，不会自动强制继续。
 - **强制升级或强制卸载**：确认一次后关闭桌面、请求停止本地任务。若 Host 在 10 秒内未退出，将强制结束已核实的目标 Host。文件写入可能未完成，子进程也可能继续运行。
-- 只处理当前 `COSMOS_HOME` 对应且来自目标目录的本地 Host。其他 CLI 或配置实例仍占用文件时，请关闭它们再重试。便携版和 SSH 主机仍需分别停止空闲 Host 后手动升级。协议 v3 和日志 v2 不变。
+- 只处理当前 `COSMOS_HOME` 对应且来自目标目录的本地 Host。其他 CLI 或配置实例仍占用文件时，请关闭它们再重试。安装程序不处理便携版和 SSH 主机。协议 v3 和日志 v2 不变。
 
 > **从 v0.4.0 之前的版本升级不兼容**：先关闭旧客户端，等任务结束，用旧版本执行 `cosmos shutdown`，逐台备份完整 `COSMOS_HOME`。请同时升级桌面、CLI 和远端 Host。协议 v3 与日志格式 v2 不兼容旧版本，不读取、迁移或删除旧会话。如需查看旧记录，请用旧版和单独的资料副本。
 
 ## 第一次运行
 
-[下载 Cosmos v0.4.4](https://github.com/kenwaytis/cosmos/releases/tag/v0.4.4) · [SHA256 校验值](https://github.com/kenwaytis/cosmos/releases/download/v0.4.4/SHA256SUMS) · [图片输入截图](https://github.com/kenwaytis/cosmos/blob/v0.4.4/docs/image-session.png)
+[下载 Cosmos v0.4.5](https://github.com/kenwaytis/cosmos/releases/tag/v0.4.5) · [SHA256 校验值](https://github.com/kenwaytis/cosmos/releases/download/v0.4.5/SHA256SUMS) · [图片输入截图](https://github.com/kenwaytis/cosmos/blob/v0.4.5/docs/image-session.png)
 
 Windows x64 包含桌面端、命令行和主机。Linux x86-64 和 ARM64 包只包含命令行与无界面主机，在 Windows 上交叉编译，尚未在 Linux 上实机运行。请只在可信项目中使用，工具执行命令和写入文件前不会请求确认。
 
-1. Windows 推荐运行 `cosmos-windows-x64-setup.exe`，默认装到当前用户的 `%LOCALAPPDATA%\Programs\Cosmos`，可修改目录。默认创建开始菜单快捷方式，桌面图标和用户 PATH 可选，重开终端后生效。从 Windows 设置卸载只移除软件，不清理资料或项目。也可使用 ZIP：便携包解压到普通目录，保持 `cosmos.exe` 和 `cosmos-desktop.exe` 在一起。双击后者。源码构建见 [README](https://github.com/kenwaytis/cosmos/tree/v0.4.4#build)。
+1. Windows 推荐运行 `cosmos-windows-x64-setup.exe`，默认装到当前用户的 `%LOCALAPPDATA%\Programs\Cosmos`，可修改目录。默认创建开始菜单快捷方式，桌面图标和用户 PATH 可选，重开终端后生效。从 Windows 设置卸载只移除软件，不清理资料或项目。也可使用 ZIP：便携包解压到普通目录，保持 `cosmos.exe` 和 `cosmos-desktop.exe` 在一起。双击后者。源码构建见 [README](https://github.com/kenwaytis/cosmos/tree/v0.4.5#build)。
 2. 在概览右上角或左下角齿轮打开 **模型中心**，先选本机或 SSH 主机，切到 **渠道**。如需尝试实验性的 OpenAI 登录（Windows 下已用真实会话验证推理和工具调用，未实测令牌续期、撤销或套餐限额），点击 **使用 OpenAI 继续**，在系统浏览器中选择正确的账号和工作区，批准 Cosmos。回到桌面，点 **模型 → 默认模型**。从账号实际可用的模型中选择。OpenAI API Key、OpenAI 订阅和 DeepSeek API 分开计费，不会互相替代。
 3. 要使用 DeepSeek 或让其他模型联网，请在同一主机的 DeepSeek 输入框保存密钥。即时生效。**移除密钥** 后若主机仍有 `DEEPSEEK_API_KEY`，会回退到环境变量。选择 **刷新模型** 可重新发现账号能力；目录基于实际账号，不会把随包元数据当作授权。若登录后尚未授予订阅权限，点账号旁的 **授权使用订阅**。收到订阅限额错误后会暂停该账号的新请求，确认限制解除后点 **刷新模型** 再继续。用量与限额会打开 [OpenAI 用量](https://chatgpt.com/settings/usage)，请确认浏览器里的账号。
 4. **打开文件夹**，选择可信的项目目录，确认输入框下的模型，再发送「这个项目的测试在哪里，如何运行？请不要修改文件。」若已有会话，请直接在输入框下改模型，修改默认值不会覆盖已有会话。输入 `!git status --short` 只在主机执行，不自动送入模型。Shift + Enter 换行。
-5. 点击齿轮或按 Ctrl/⌘ + 逗号打开设置。窗口内按 Ctrl/⌘ + F 搜索所有分类，可直接在结果里调整选项。**常规 → 界面语言** 支持跟随系统、English、简体中文、繁體中文、日本語。立即生效，重启保留。终端可设置 `COSMOS_LANG=zh-CN`、`zh-TW`、`ja` 或 `en`，不会改写对话、程序标识或 JSON。**常规 → 配置文件 → 打开所在目录** 打开本地配置目录。用外部编辑器调整模型和扩展后，在 **主机与连接** 重载对应主机的配置。在这里也可以添加、编辑和移除 SSH 主机；连接变更在重开 Cosmos 后生效，不删除远端文件。`key_env` 只填变量名。修改环境变量后需在主机空闲时执行 `cosmos shutdown` 并从新环境重启。
+5. 点击齿轮或按 Ctrl/⌘ + 逗号打开设置。窗口内按 Ctrl/⌘ + F 搜索所有分类，可直接在结果里调整选项。**常规 → 界面语言** 支持跟随系统、English、简体中文、繁體中文、日本語。立即生效，重启保留。终端可设置 `COSMOS_LANG=zh-CN`、`zh-TW`、`ja` 或 `en`，不会改写对话、程序标识或 JSON。**常规 → 配置文件 → 打开所在目录** 打开本地配置目录。用外部编辑器调整模型和扩展后，在 **主机与连接** 重载对应主机的配置。在这里也可以添加、编辑和移除 SSH 主机；新增后立即连接，编辑和移除在重开 Cosmos 后生效，不删除远端文件。`key_env` 只填变量名。修改环境变量后需在主机空闲时执行 `cosmos shutdown` 并从新环境重启。
 
 无需 API Key 也可以试用命令行：将解压目录加入 `PATH`，在可信工作目录执行 `cosmos new .`，将返回的会话 ID 替换到 `cosmos shell ID 'echo hello'` 与 `cosmos watch ID` 中，依次执行即可查看输出。
 
-[查看 0.2.0 会话时间线截图](https://github.com/kenwaytis/cosmos/blob/v0.4.4/docs/timeline.png)：智能体复现 UTF-16 索引错误，修改代码并重新运行测试。
+[查看 0.2.0 会话时间线截图](https://github.com/kenwaytis/cosmos/blob/v0.4.5/docs/timeline.png)：智能体复现 UTF-16 索引错误，修改代码并重新运行测试。
 
 ### 会话内提问与消息导航
 
@@ -84,7 +84,7 @@ extra = { temperature = 0.2, max_tokens = 8192 }
 
 ## 对话树
 
-[查看原生分支时间轴截图](https://github.com/kenwaytis/cosmos/blob/v0.4.4/docs/conversation-tree.png)
+[查看原生分支时间轴截图](https://github.com/kenwaytis/cosmos/blob/v0.4.5/docs/conversation-tree.png)
 
 - 在会话中按 **Ctrl/⌘ + T** 或点顶部的分叉图标。按写入顺序查看分支，橙色路径指向 Head，浅色底表示正在预览。点击顶部 Head 可定位，Esc 返回聊天。
 - 点击「展开过程」查看工具调用与结果；收起时仍保留失败、分叉点、已命名节点和路径终点。点「全部节点」依次筛选分叉点、失败和已命名节点。搜索框可输入预览文本、名称或 `#编号`。长消息全文请用全局搜索。
@@ -106,7 +106,13 @@ cosmos edit SESSION_ID 1 '修改后的问题'    # 回到原用户消息的父�
 
 ## 远程主机
 
-先在对端安装同版本的 `cosmos`。Linux 主机不需要桌面或 GPUI。确认二进制有执行权限，远端账号可以在非交互 SSH 中执行 `cosmos --version`，并已配置该机器的模型和环境。通过系统 OpenSSH 完成身份与主机密钥验证；Cosmos 使用 BatchMode，不弹密码窗口，也不修改 known_hosts 策略。
+**v0.4.5 起**，先确认 `ssh -oBatchMode=yes lab-alias uname -sm` 可用。在 **设置 → 主机与连接 → 添加主机** 填名称和 SSH 别名，保存后自动连接。使用系统 OpenSSH 和现有主机密钥策略，不弹密码窗口。只连接可信账号。Linux x86_64、ARM64 不需要预装 Cosmos、桌面、Rust 或 sudo；模型和凭据仍需在执行任务的主机上配置。
+
+- 正式客户端按自身版本从 GitHub Releases 下载 Linux musl 包并核对 `SHA256SUMS`，无需远端访问 GitHub。经 SSH 传输后再次校验、试运行，再原子发布到远端 `~/.cosmos/hosts/<架构>/v<版本>-<SHA256>/cosmos`（遵循远端 `COSMOS_HOME`）。匹配时跳过下载和上传。
+- 只请求已识别的旧版受管 Host 在空闲时退出。忙碌时继续使用兼容进程，空闲后下次连接再切换。不覆盖手动安装，不改 PATH。若手动服务的协议不兼容，请等任务完成再自行停止并升级。显式填写 `binary` 表示自行维护，适用于其他平台或自定义路径。
+- 上传中断后点 **重试**，或等待自动重连。检查 SSH 登录、本地 GitHub 连通性、远端私有目录权限（0700）、可用空间、执行权限与 `sha256sum`。开发构建用法见 [README](../README.md#build)。
+
+[部署截图](ssh-deploy.png) · [远程智能体实测](ssh-session.png)
 
 本地配置示例：
 
@@ -114,10 +120,10 @@ cosmos edit SESSION_ID 1 '修改后的问题'    # 回到原用户消息的父�
 [[hosts]]
 name = "lab"
 ssh = "lab-alias"
-binary = ".local/bin/cosmos"
+# binary = ".local/bin/cosmos"  # 可选；设置后不再自动部署
 ```
 
-`ssh` 对应 `~/.ssh/config` 中的 Host，端口、代理跳转、用户和私钥路径都在那里设置。重开客户端后点主机旁的 +，可以在远端浏览目录，也可直接输入 `~/src/project` 或绝对路径。若系统在 SSH 注销后回收所有子进程，需使用常驻的用户服务，参见 [部署说明](architecture.md#deployment)。
+`ssh` 对应 `~/.ssh/config` 中的 Host，端口、代理跳转、用户和私钥路径都在那里设置。手动修改配置后重开客户端。点主机旁的 +，可以在远端浏览目录，也可直接输入 `~/src/project` 或绝对路径。若系统在 SSH 注销后回收所有子进程，需使用常驻的用户服务，参见 [部署说明](architecture.md#deployment)。
 
 ```sh
 cosmos -H lab models
@@ -135,4 +141,4 @@ cosmos -H lab export SESSION_ID > handoff.md
 
 `COSMOS_HOME` 可覆盖默认位置，建议用绝对路径。Unix 上目录须为私有（0700）。每台机器目录中的 `sessions/v2/<id>.jsonl` 保存完整对话树、工具参数、路径变更和队列；`daemon.log` 记录启动和连接错误；`desktop.json` 保存语言、主题、选中会话和阅读游标。备份时先关闭所有客户端并停止无活动任务的主机。不要把运行目录提交进 Git。
 
-连接异常先单独测试 `ssh lab-alias .local/bin/cosmos --version`。若有额外欢迎语输出到标准输出，请把它限制在交互终端中。`cosmos serve` 可前台运行排查；同一目录同时只允许一个主机。请求断线后若不能确认命令是否送达，先查看 `show` 或 `queue`，再决定是否重发。
+连接异常先单独测试 `ssh -oBatchMode=yes lab-alias uname -sm`。若有额外欢迎语输出到标准输出，请把它限制在交互终端中。`cosmos serve` 可前台运行排查；同一目录同时只允许一个主机。请求断线后若不能确认命令是否送达，先查看 `show` 或 `queue`，再决定是否重发。

@@ -420,6 +420,17 @@ impl Desk {
                     new,
                 ) {
                     Ok(hosts) => {
+                        // Appending preserves every live session/draft index. Never
+                        // reuse a name still pointing to an edited or removed host.
+                        if index.is_none()
+                            && let Some(h) = hosts.last()
+                            && !self.hosts.iter().any(|old| old.name == h.name)
+                        {
+                            self.links
+                                .push(self.pool.connect(self.hosts.len(), h.clone()));
+                            self.machines.push(Machine::default());
+                            self.hosts.push(h.clone());
+                        }
                         self.settings.configured = hosts;
                         self.settings.sheet = None;
                         self.settings.message.clear();

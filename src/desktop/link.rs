@@ -8,33 +8,45 @@ use std::time::Duration;
 use tokio::time::sleep;
 
 pub enum Intent {
+    Retry,
     Focus(String),
     Call(Request),
 }
 pub enum Update {
+    Stage(&'static str),
     Sync(Box<Snapshot>),
     Result(Box<Reply>, Request),
     Offline(String),
     Error(String, Option<Request>),
 }
-pub fn connect(hosts: Vec<Host>) -> (Vec<Sender<Intent>>, Receiver<(usize, Update)>) {
-    let (tx, rx) = async_channel::unbounded();
-    let mut senders = vec![];
-    let mut workers = vec![];
-    for (n, h) in hosts.into_iter().enumerate() {
-        let (s, r) = async_channel::unbounded();
-        senders.push(s);
-        workers.push(pump(n, h, r, tx.clone()));
-    }
-    std::thread::spawn(move || {
-        let rt = tokio::runtime::Builder::new_multi_thread()
+pub struct Pool {
+    runtime: tokio::runtime::Runtime,
+    updates: Sender<(usize, Update)>,
+}
+impl Pool {
+    pub fn new() -> (Self, Receiver<(usize, Update)>) {
+        let (updates, rx) = async_channel::unbounded();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .unwrap();
-        rt.block_on(futures_util::future::join_all(workers));
-    });
-    (senders, rx)
+        (Self { runtime, updates }, rx)
+    }
+    pub fn connect(&self, n: usize, host: Host) -> Sender<Intent> {
+        let (tx, rx) = async_channel::unbounded();
+        self.runtime.spawn(pump(n, host, rx, self.updates.clone()));
+        tx
+    }
+}
+fn offline(n: usize, mut req: Request, out: &Sender<(usize, Update)>) {
+    if let Request::Provider { value, .. } = &mut req {
+        *value = String::new();
+    }
+    let _ = out.try_send((
+        n,
+        Update::Error("Offline · request not sent".into(), Some(req)),
+    ));
 }
 async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize, Update)>) {
     let mut focus = String::new();
@@ -43,7 +55,25 @@ async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize,
         if inbox.is_closed() {
             return;
         }
-        let err = match Client::connect(&host).await {
+        // Deployment can take minutes. Never buffer actions (especially
+        // credentials and mutations) to replay once the tunnel is ready.
+        let connecting = Client::connect_with(&host, |stage| {
+            let _ = out.try_send((n, Update::Stage(stage)));
+        });
+        tokio::pin!(connecting);
+        let connected = loop {
+            tokio::select! {
+                biased;
+                intent = inbox.recv() => match intent {
+                    Err(_) => return,
+                    Ok(Intent::Retry) => (),
+                    Ok(Intent::Focus(id)) => focus = id,
+                    Ok(Intent::Call(req)) => offline(n, req, &out),
+                },
+                result = &mut connecting => break result,
+            }
+        };
+        let err = match connected {
             Err(e) => e,
             Ok(mut c) => {
                 let (mut revision, mut after, mut delay) = (0, 0, 0);
@@ -51,6 +81,7 @@ async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize,
                     let req = tokio::select! {
                         biased;
                         event=inbox.recv()=>match event {
+                            Ok(Intent::Retry)=>continue,
                             Ok(Intent::Focus(id))=>{focus=id;revision=0;after=0;delay=0;continue;}
                             // Catalog I/O must not block Stop or live updates. Never
                             // retain a submitted credential in the UI reply queue.
@@ -157,12 +188,12 @@ async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize,
             tokio::select! {
                 _=&mut retry=>break,
                 intent=inbox.recv()=>{
-                    let req=match intent {
+                    match intent {
                         Err(_)=>return,
-                        Ok(Intent::Focus(id))=>{focus=id;continue;},
-                        Ok(Intent::Call(req))=>Some(req),
-                    };
-                    if out.send((n,Update::Error("Offline · request not sent".into(),req))).await.is_err(){return;}
+                        Ok(Intent::Retry)=>{backoff=1;break;},
+                        Ok(Intent::Focus(id))=>focus=id,
+                        Ok(Intent::Call(req))=>offline(n,req,&out),
+                    }
                 }
             }
         }

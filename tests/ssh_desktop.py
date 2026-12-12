@@ -85,7 +85,7 @@ async def smoke(root):
  StrictHostKeyChecking yes
 ''')
     (local / 'config.toml').write_text(
-        config + f'\n[[hosts]]\nname="lab"\nssh="harness"\nssh_config="{cf.as_posix()}"\n')
+        config + f'\n[[hosts]]\nname="lab"\nssh="harness"\nbinary="cosmos"\nssh_config="{cf.as_posix()}"\n')
     gui = None
     try:
         for home in (local, remote):

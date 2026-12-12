@@ -392,3 +392,24 @@ Cancel turn|停止本轮|停止本輪|ターンを停止
 Next question|下一题|下一題|次の質問
 Submit|提交|提交|送信
 Awaiting input|等待回答|等候回答|回答待ち
+Connecting to remote host…|正在连接远程主机…|正在連線至遠端主機…|リモートホストに接続中…
+Checking remote environment…|正在检查远程环境…|正在檢查遠端環境…|リモート環境を確認中…
+Getting Cosmos…|正在获取 Cosmos…|正在取得 Cosmos…|Cosmos を取得中…
+Deploying remote Host…|正在部署远程 Host…|正在部署遠端 Host…|リモート Host を配置中…
+Starting remote Host…|正在启动远程 Host…|正在啟動遠端 Host…|リモート Host を起動中…
+Establishing connection…|正在建立连接…|正在建立連線…|接続を確立中…
+Offline|离线|離線|オフライン
+Retry|重试|重試|再試行
+Cosmos will connect and set up the Host automatically.|保存后将自动连接并部署 Host。|儲存後將自動連線並部署 Host。|保存後、自動的に接続して Host を設定します。
+Cannot connect over SSH; check the address, host key and key login|无法连接 SSH，请检查地址、主机密钥和密钥登录|無法連線 SSH，請檢查位址、主機金鑰和金鑰登入|SSH 接続失敗。アドレス、ホスト鍵、鍵認証を確認してください
+Cannot deploy remote Host; check disk space and permissions|无法部署远程 Host，请检查磁盘空间和权限|無法部署遠端 Host，請檢查磁碟空間和權限|リモート Host を配置できません。空き容量と権限を確認してください
+Cannot start remote Host; check configuration and daemon.log|远程 Host 启动失败，请检查配置和 daemon.log|遠端 Host 啟動失敗，請檢查設定和 daemon.log|リモート Host の起動失敗。設定と daemon.log を確認してください
+Remote Host handshake failed; check the running Host and protocol version|远程 Host 握手失败，请检查运行中的 Host 和协议版本|遠端 Host 交握失敗，請檢查執行中的 Host 和協定版本|リモート Host と通信できません。稼働中の Host とプロトコルを確認してください
+Cannot download Cosmos|无法下载 Cosmos|無法下載 Cosmos|Cosmos をダウンロードできません
+check local GitHub access|请检查本机能否访问 GitHub|請檢查本機能否存取 GitHub|ローカルの GitHub 接続を確認してください
+Unsupported SSH platform (expected Linux x86_64 or ARM64); set hosts.binary for a manual installation|自动部署支持 Linux x86_64 或 ARM64，其他平台请设置 hosts.binary|自動部署支援 Linux x86_64 或 ARM64，其他平台請設定 hosts.binary|自動配置は Linux x86_64 と ARM64 に対応。他の環境では hosts.binary を指定してください
+Remote Host checksum mismatch; retry the transfer|远程 Host 校验失败，请重试传输|遠端 Host 校驗失敗，請重試傳輸|リモート Host の検証失敗。転送を再試行してください
+Host version or protocol mismatch; check execution permissions and build|版本或协议不匹配，请检查执行权限和构建产物|版本或協定不符，請檢查執行權限和組建產物|バージョンまたはプロトコルの不一致。実行権限とビルドを確認してください
+Remote COSMOS_HOME must be private and owned by the SSH user (0700)|远程 COSMOS_HOME 必须归 SSH 用户所有且权限为 0700|遠端 COSMOS_HOME 必須由 SSH 使用者擁有且權限為 0700|リモート COSMOS_HOME を SSH ユーザーの所有にして権限を 0700 に設定してください
+SSH connection closed|SSH 连接已关闭|SSH 連線已關閉|SSH 接続が閉じられました
+Host transfer interrupted; check SSH and retry|传输中断，请检查 SSH 后重试|傳輸中斷，請檢查 SSH 後重試|転送が中断されました。SSH を確認して再試行してください

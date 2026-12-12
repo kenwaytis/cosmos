@@ -4,7 +4,7 @@ A Cosmos workspace is a directory on one host. A session belongs to one workspac
 
 ```text
 GPUI  ──┬─ per-host connection ───── local IPC ───────── cosmos serve ─ JSONL / model / tools
-CLI   ──┘                      └─── ssh -T ─ cosmos connect ─ IPC ─ cosmos serve
+CLI   ──┘                      └─── ssh -T ─ bootstrap / relay ─ IPC ─ cosmos serve
 ```
 
 ## Decisions and references
@@ -81,6 +81,12 @@ The worker stays running. `snapshot.live.question` is set **only** while waiting
 The first valid answer wins under the Host lock. It commits a regular `tool` entry before waking the worker. The next request reuses the same history projection, tool definitions and cache identifiers. A scoped cancellation stops the turn, not a later question; Stop records a cancelled result for the current wait and leaves the queue paused. A disconnected client owns no worker or timeout. A restarted Host follows the interrupted-run rule above; moving Head to a call never reopens it. Unsent answer drafts are window-local only. The navigation rail indexes visible user row offsets during the normal incremental projection. It uses a separate virtual list and logical transcript offsets, not measured pixel totals or a second journal.
 
 ## Deployment
+
+`Client::connect_with` drives the existing OpenSSH child. Without `hosts.binary` it runs the embedded `/bin/sh` bootstrap. A bounded prelude on the same stream probes `uname`, negotiates the compile-time package/protocol pair and checks candidates. A compatible manual install in `~/.local/bin`, `~/.cargo/bin` or the non-interactive PATH can satisfy a release client. An explicit simple `binary` path skips provisioning and uses the original `connect` command. All SSH connections must complete a read-only v3 Sync with the actual daemon before application requests.
+
+Only Linux x86_64/aarch64 musl assets are published. The remote needs ordinary Linux utilities (`stat`, `sha256sum`, `mktemp`, `head -c`, `mv -T`), a private writable executable profile and a clean non-interactive stdout. The client checks the tagged HTTPS archive against its release SHA256SUMS, reads only the regular `cosmos` entry and transfers exactly the announced byte count. The manifest is not a signature; this trusts the publisher, GitHub, SSH destination and OS account. Local development builds are trusted inputs instead. A private same-directory upload is hashed and probed before rename to `$COSMOS_HOME/hosts/<arch>/{v<version>|dev-<version>}-<sha256>/cosmos`. Retries ignore partial files and recheck installed bytes. Old versions are retained, not automatically garbage-collected or launched on protocol failure.
+
+The managed relay checks Linux socket peer credentials and `/proc/<pid>/exe` against the managed directory. It requests a normal idle-only Shutdown for older versions or a changed same-version development build. No process kill, profile migration, downgrade or replacement of a manual service. Busy compatible daemons remain usable until a later connection; incompatible or unidentifiable services may require manual intervention. Per-host Desktop backoff and Retry never resubmit commands. A working deployment is not a login service:
 
 `cosmos serve` runs in the foreground. On-demand launches detach on Windows or start a new Unix session. That is not a guarantee against SSH server job objects, logind cleanup, reboot or power loss. For a long-lived Linux host, install the binary under `~/.local/bin` and consider this user service:
 

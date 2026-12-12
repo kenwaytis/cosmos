@@ -32,6 +32,10 @@ enum Cmd {
     Serve,
     /// Relay NDJSON on standard I/O (used by SSH).
     Connect,
+    #[command(name = "__host-info", hide = true)]
+    HostInfo,
+    #[command(name = "__managed-connect", hide = true)]
+    ManagedConnect,
     Init,
     Hosts,
     Models,
@@ -301,7 +305,11 @@ async fn main() -> Result<()> {
         }
     };
     let args = Args::from_arg_matches(&matches)?;
-    let machine = args.json || matches!(args.command, Some(Cmd::Connect | Cmd::Serve));
+    let machine = args.json
+        || matches!(
+            args.command,
+            Some(Cmd::Connect | Cmd::Serve | Cmd::ManagedConnect)
+        );
     if let Err(e) = execute(args).await {
         if machine {
             return Err(e);
@@ -320,7 +328,12 @@ async fn execute(args: Args) -> Result<()> {
             std::process::exit(status as i32);
         }
         Cmd::Serve => return daemon().await,
-        Cmd::Connect => return bridge().await,
+        Cmd::Connect => return bridge(false).await,
+        Cmd::ManagedConnect => return bridge(true).await,
+        Cmd::HostInfo => {
+            println!("cosmos {} {VERSION}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
         Cmd::Desktop => {
             #[cfg(windows)]
             isolate_stdio();
@@ -354,7 +367,13 @@ async fn execute(args: Args) -> Result<()> {
         .find(|h| h.name == args.host)
         .context("unknown host")?;
     let remote = !h.ssh.is_empty();
-    let mut client = Client::connect(h).await?;
+    let mut client = Client::connect_with(h, |stage| {
+        use std::io::IsTerminal;
+        if !args.json && std::io::stderr().is_terminal() {
+            eprintln!("{}", tr(stage));
+        }
+    })
+    .await?;
     let attach = |files: Vec<std::path::PathBuf>| -> Result<Vec<String>> {
         ensure!(files.len() <= 8, "Invalid or oversized image");
         files

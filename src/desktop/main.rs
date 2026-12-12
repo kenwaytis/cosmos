@@ -72,15 +72,30 @@ enum Do {
     Setting(Setting),
     Browse(String),
     Reload,
+    Retry(usize),
     CloseError,
 }
 #[derive(Default)]
 struct Machine {
     data: Snapshot,
     error: String,
+    stage: &'static str,
     online: bool,
     pending: bool,
     logging_in: bool,
+}
+impl Machine {
+    fn status(&self) -> &'static str {
+        tr(if self.online {
+            "online"
+        } else if !self.error.is_empty() {
+            "Offline"
+        } else if !self.stage.is_empty() {
+            self.stage
+        } else {
+            "Connecting…"
+        })
+    }
 }
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -125,6 +140,7 @@ fn cache_rate(usage: &serde_json::Value) -> String {
 struct Desk {
     hosts: Vec<Host>,
     machines: Vec<Machine>,
+    pool: link::Pool,
     links: Vec<async_channel::Sender<Intent>>,
     host: usize,
     id: String,
@@ -183,7 +199,12 @@ impl Desk {
             }
         })
         .detach();
-        let (links, rx) = link::connect(hosts.clone());
+        let (pool, rx) = link::Pool::new();
+        let links = hosts
+            .iter()
+            .enumerate()
+            .map(|(n, h)| pool.connect(n, h.clone()))
+            .collect();
         let editor = cx.new(|cx| {
             TextareaState::new(win, cx)
                 .auto_grow(2, 10)
@@ -272,6 +293,7 @@ impl Desk {
         Self {
             hosts,
             machines,
+            pool,
             links,
             host,
             id: String::new(),
@@ -337,6 +359,11 @@ impl Desk {
     }
     fn apply(&mut self, n: usize, change: Update, win: &mut Window, cx: &mut Context<Self>) {
         match change {
+            Update::Stage(stage) => {
+                let m = &mut self.machines[n];
+                m.stage = stage;
+                m.error.clear();
+            }
             Update::Sync(d) => {
                 let mut d = *d;
                 let prev = &mut self.machines[n];
@@ -1171,6 +1198,9 @@ impl Desk {
                 } else {
                     self.list.set_follow_mode(FollowMode::Tail)
                 }
+            }
+            Do::Retry(n) => {
+                let _ = self.links[n].try_send(Intent::Retry);
             }
             Do::CloseError => self.error.clear(),
             Do::Browse(path) => {

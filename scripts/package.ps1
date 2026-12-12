@@ -12,7 +12,7 @@ try {
     $files = @(
         'config.example.toml','LICENSE','README.md','RELEASE.md','docs/messages-light.png','docs/messages-dark.png','docs/architecture.md','docs/guide.zh.md',
         'docs/extensions.md','docs/verification.md','docs/LICENSE-LUCIDE','docs/session.png',
-        'docs/conversation-tree.png','docs/image-session.png','docs/timeline.png','docs/dispatch.png','docs/night.png','assets/cosmos.png',
+        'docs/conversation-tree.png','docs/image-session.png','docs/timeline.png','docs/dispatch.png','docs/ssh-deploy.png','docs/ssh-session.png','docs/night.png','assets/cosmos.png',
         'assets/cosmos.svg','assets/cosmos.ico','assets/cosmos.rc','examples/brief.rs','.github/workflows/ci.yml'
     )
     foreach ($file in $files) { if (!(Test-Path $file -PathType Leaf)) { throw "Missing $file" } }

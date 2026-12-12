@@ -298,15 +298,24 @@ impl Desk {
                 tree = tree.child(
                     label(
                         if m.error.is_empty() {
-                            tr("Connecting…").into()
+                            m.status().into()
                         } else {
-                            clip(&diagnostic(&m.error), 170)
+                            clip(&diagnostic(&m.error), 220)
                         },
-                        p.red,
+                        if m.error.is_empty() { p.dim } else { p.red },
                     )
                     .px_2()
                     .pb_2(),
                 );
+            }
+            if !m.error.is_empty() {
+                tree = tree.child(self.button(
+                    ("retry-host", n),
+                    I::RefreshCw,
+                    "Retry",
+                    Do::Retry(n),
+                    cx,
+                ));
             }
             let mut paths = HashSet::new();
             let blank = self
