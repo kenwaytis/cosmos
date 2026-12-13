@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod drafts;
+mod formatter;
 mod link;
 mod login;
 mod questions;
@@ -127,17 +128,9 @@ impl Prefs {
         Ok(())
     }
 }
-fn cache_rate(usage: &serde_json::Value) -> String {
-    usage["input"]
-        .as_u64()
-        .zip(usage["cached"].as_u64())
-        .filter(|&(n, hit)| n > 0 && hit <= n)
-        .map_or_else(
-            || "—".into(),
-            |(n, hit)| format!("{:.1}%", hit as f64 * 100. / n as f64),
-        )
-}
 struct Desk {
+    bar: Entity<view::Bar>,
+    sidebar_view: Entity<view::Sidebar>,
     hosts: Vec<Host>,
     machines: Vec<Machine>,
     pool: link::Pool,
@@ -290,7 +283,15 @@ impl Desk {
         let machines = (0..hosts.len()).map(|_| Machine::default()).collect();
         let focus = cx.focus_handle();
         focus.focus(win, cx);
+        let desk = cx.weak_entity();
+        let sidebar_view = cx.new(|cx| {
+            cx.observe(&desk.upgrade().unwrap(), |_, _, cx| cx.notify())
+                .detach();
+            view::Sidebar(desk)
+        });
         Self {
+            bar: cx.new(|_| view::Bar::default()),
+            sidebar_view,
             hosts,
             machines,
             pool,
@@ -359,6 +360,12 @@ impl Desk {
     }
     fn apply(&mut self, n: usize, change: Update, win: &mut Window, cx: &mut Context<Self>) {
         match change {
+            Update::Metrics(id, data) => {
+                if self.host == n && self.id == id {
+                    self.bar.update(cx, |bar, cx| bar.set(n, id, data, cx));
+                }
+                return;
+            }
             Update::Stage(stage) => {
                 let m = &mut self.machines[n];
                 m.stage = stage;

@@ -12,6 +12,7 @@ mod providers;
 mod web;
 pub use providers::{AccountInfo, Capability, Catalog, ChannelInfo, ModelPreferences};
 mod engine;
+pub mod metrics;
 mod model;
 mod skills;
 mod store;
@@ -446,6 +447,8 @@ impl Request {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Reply {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metrics: Option<Box<metrics::Metrics>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tree_cursor: Option<i64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]

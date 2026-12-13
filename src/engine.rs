@@ -11,6 +11,7 @@ fn redact(entry: &mut Entry) {
     if let Some(data) = entry.data.as_object_mut() {
         data.remove("output");
         data.remove("account");
+        data.remove("anchor");
         // A committed answer and its call nodes occupy consecutive IDs in
         // one atomic append. Provider call IDs alone are not session-unique.
         if entry.kind == "assistant"
@@ -28,15 +29,28 @@ fn redact(entry: &mut Entry) {
 struct Waiting {
     questions: ask::Questions,
     metadata: Value,
-    start: i64,
+    setup_ms: u64,
     resume: tokio::sync::oneshot::Sender<()>,
 }
 struct Run {
+    meter: metrics::Meter,
     waiting: Option<Waiting>,
     cancel: CancellationToken,
     live: Live,
 }
+#[derive(Clone, PartialEq, Eq)]
+struct ProjectionKey {
+    head: i64,
+    route: String,
+    model: String,
+    effort: String,
+    window: Option<u64>,
+    vision: bool,
+    config_epoch: u64,
+}
 struct State {
+    projections: HashMap<String, (ProjectionKey, Option<metrics::ContextMetrics>)>,
+    config_epoch: u64,
     store: Store,
     config: Config,
     runs: HashMap<String, Run>,
@@ -66,8 +80,9 @@ impl State {
         } else {
             "Cancelled by user".to_owned()
         };
+        run.meter.resume();
         let mut data = wait.metadata.clone();
-        data["ms"] = (now() - wait.start).into();
+        data["ms"] = wait.setup_ms.into();
         data["failed"] = cancelled.into();
         data["cancelled"] = cancelled.into();
         self.store.push(id, "tool", &text, data)?;
@@ -132,6 +147,7 @@ impl Engine {
         st.runs.insert(
             id.into(),
             Run {
+                meter: st.store.meter(id).expect("published session"),
                 waiting: None,
                 cancel: cancel.clone(),
                 live: Live::default(),
@@ -146,6 +162,8 @@ impl Engine {
     pub fn start() -> Result<Self> {
         let engine = Self {
             shared: Arc::new(Mutex::new(State {
+                projections: HashMap::new(),
+                config_epoch: 0,
                 store: Store::open()?,
                 config: Config::load()?,
                 runs: HashMap::new(),
@@ -255,8 +273,15 @@ impl Engine {
         {
             let mut r = Reply::default();
             let mut read = None;
+            let mut projection = None;
             {
-                let st = self.lock();
+                let mut st = self.lock();
+                if !id.is_empty() && (revision != st.rev || st.runs.contains_key(&id)) {
+                    r.metrics = Some(Box::new(metrics::Metrics::new(
+                        st.store.meter(&id)?.snapshot(),
+                        st.projections.get(&id).and_then(|(_, c)| *c),
+                    )));
+                }
                 if revision != st.rev {
                     let (catalog, models) = self.providers.available(&st.config);
                     let mut snap = Snapshot {
@@ -287,11 +312,68 @@ impl Engine {
                             read = Some(plan);
                         }
                         snap.queue = st.store.pending(&id)?;
+                        let session = snap
+                            .sessions
+                            .iter()
+                            .find(|s| s.id == id)
+                            .context("unknown session")?;
+                        if let Some(mut m) = models.into_iter().find(|m| m.name == session.model) {
+                            m.effort.clone_from(&session.effort);
+                            m.fast = session.fast;
+                            let key = ProjectionKey {
+                                head: session.head,
+                                route: m.capabilities.route.clone(),
+                                model: m.name.clone(),
+                                effort: m.effort.clone(),
+                                window: m.capabilities.window(),
+                                vision: model::vision(&m),
+                                config_epoch: st.config_epoch,
+                            };
+                            if st
+                                .projections
+                                .get(&id)
+                                .is_none_or(|(old, value)| old != &key || value.is_none())
+                            {
+                                st.projections.insert(id.clone(), (key.clone(), None));
+                                projection = Some((
+                                    key,
+                                    st.store.model_path(&id)?,
+                                    m,
+                                    st.store.initialization(&id)?.message,
+                                    st.config.clone(),
+                                ));
+                            }
+                        } else {
+                            st.projections.remove(&id);
+                            r.metrics.as_mut().unwrap().context = None;
+                        }
+
                         if let Some(run) = st.runs.get(&id) {
                             snap.live = run.live.clone();
                         }
                     }
                     r.snapshot = Some(snap);
+                }
+            }
+            if let Some((key, plan, m, root, cfg)) = projection {
+                let sid = id.clone();
+                let measured = tokio::task::spawn_blocking(move || -> Result<_> {
+                    let entries = plan.load(|_| {})?;
+                    Ok(context::measure(
+                        &entries,
+                        &m,
+                        root,
+                        tools::definitions(&cfg),
+                        &sid,
+                    ))
+                })
+                .await??;
+                r.metrics.as_mut().unwrap().context = Some(measured);
+                // A slower client must not replace a newer projection.
+                if let Some((wanted, slot)) = self.lock().projections.get_mut(&id)
+                    && *wanted == key
+                {
+                    *slot = Some(measured);
                 }
             }
             if let Some(plan) = read {
@@ -643,7 +725,10 @@ impl Engine {
                 r.id = id;
                 r.head = parent;
             }
-            Request::Reload => st.config = Config::load()?,
+            Request::Reload => {
+                st.config = Config::load()?;
+                st.config_epoch += 1;
+            }
             Request::Shutdown => {
                 ensure!(st.runs.is_empty(), "host has active sessions");
                 self.shutdown.cancel();
@@ -687,7 +772,7 @@ impl Engine {
         // Admission and transition to idle share the same lock; a concurrent submit
         // can never be left without an owner between the final pop and exit.
         loop {
-            let item = {
+            let (item, meter) = {
                 let mut st = self.lock();
                 st.rev += 1;
                 if cancel.is_cancelled() {
@@ -696,7 +781,11 @@ impl Engine {
                     return;
                 }
                 match st.store.take(&id, false) {
-                    Ok(Some(item)) => item,
+                    Ok(Some(item)) => {
+                        let meter = st.runs[&id].meter.clone();
+                        meter.begin();
+                        (item, meter)
+                    }
                     Ok(None) => {
                         st.runs.remove(&id);
                         let _ = st.store.state(&id, "idle");
@@ -711,10 +800,22 @@ impl Engine {
                 }
             };
             use futures_util::FutureExt;
-            let outcome = std::panic::AssertUnwindSafe(self.turn(&id, item, &cancel))
-                .catch_unwind()
-                .await
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("turn panicked")));
+            let turn =
+                std::panic::AssertUnwindSafe(self.turn(&id, item, &cancel, &meter)).catch_unwind();
+            tokio::pin!(turn);
+            // Bound crash loss on long operations without per-token or per-Sync writes.
+            let outcome = loop {
+                tokio::select! {
+                    result = &mut turn => break result.unwrap_or_else(|_| Err(anyhow::anyhow!("turn panicked"))),
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(30)) => {
+                        let mut st = self.lock();
+                        if st.runs[&id].waiting.is_none() && let Err(e) = st.store.state(&id,"running") {
+                            eprintln!("metrics checkpoint: {e}");
+                        }
+                    }
+                }
+            };
+            meter.pause();
             let mut st = self.lock();
             st.rev += 1;
             if outcome.is_err() || cancel.is_cancelled() {
@@ -756,7 +857,13 @@ impl Engine {
             }
         }
     }
-    async fn turn(&self, id: &str, item: Pending, cancel: &CancellationToken) -> Result<()> {
+    async fn turn(
+        &self,
+        id: &str,
+        item: Pending,
+        cancel: &CancellationToken,
+        meter: &metrics::Meter,
+    ) -> Result<()> {
         let (cfg, s, model, root) = {
             let st = self.lock();
             let mut s = st.store.get(id)?;
@@ -774,6 +881,7 @@ impl Engine {
             (st.config.clone(), s, model, st.store.initialization(id)?)
         };
         if item.mode == "shell" {
+            let timer = meter.tool();
             let output = tools::shell(
                 &s.path,
                 &item.text,
@@ -783,6 +891,7 @@ impl Engine {
                 self.progress(id, "Shell", None),
             )
             .await?;
+            drop(timer);
             let mut st = self.lock();
             st.store.push(id, "output", &output, Value::Null)?;
             st.runs.get_mut(id).unwrap().live = Live::default();
@@ -808,6 +917,7 @@ impl Engine {
                 })
                 .await?;
                 for e in cfg.extensions.iter().filter(|e| e.slot == "context") {
+                    let _timer = meter.tool();
                     let output = tools::shell(
                         &s.path,
                         &e.command,
@@ -825,9 +935,9 @@ impl Engine {
                 let updates = context::changes(&root, &entries, sources);
                 if !updates.is_empty() {
                     let last = entries.last_mut().context("missing input")?;
-                    self.lock()
-                        .store
-                        .append_context(id, last.id, updates.clone())?;
+                    let mut st = self.lock();
+                    st.store.append_context(id, last.id, updates.clone())?;
+                    st.config_epoch += 1;
                     last.data["context"] = updates.into();
                 }
             }
@@ -839,6 +949,7 @@ impl Engine {
                 "Context too large. Shorten the message or switch models."
             );
             let request = model::body(m, id, plan.messages, if compact { vec![] } else { defs });
+            let anchor = (!compact).then(|| context::anchor(&request));
             let at = now();
             let mut answer = model::Answer::default();
             let update = |a: &model::Answer| {
@@ -854,7 +965,7 @@ impl Engine {
             update(&answer);
             let result = tokio::select! {
                 _=cancel.cancelled()=>Err(anyhow::anyhow!("cancelled")),
-                result = model::complete(&self.providers, m, request, &mut answer, update) => result,
+                result = model::complete(&self.providers, m, request, &mut answer, meter, update) => result,
             };
             if result.is_err() {
                 update(&answer);
@@ -876,7 +987,7 @@ impl Engine {
             }
             let calls = answer.calls_in_order();
             let mut entry = answer.draft(&m.name, compact, at);
-            let meta = json!({"tokens":answer.tokens,"model_id":m.id,"provider":m.api,"account":m.account,"usage":answer.usage});
+            let meta = json!({"anchor":anchor,"tokens":answer.tokens,"model_id":m.id,"provider":m.api,"account":m.account,"usage":answer.usage});
             if let Value::Object(meta) = meta {
                 entry.data.as_object_mut().unwrap().extend(meta);
             }
@@ -943,18 +1054,20 @@ impl Engine {
         questions: ask::Questions,
         cancel: &CancellationToken,
     ) -> Result<()> {
+        let setup = std::time::Instant::now();
         let (resume, done) = tokio::sync::oneshot::channel();
         {
             let mut st = self.lock();
             ensure!(!cancel.is_cancelled(), "cancelled");
             let run = st.runs.get_mut(id).context("not running")?;
             run.live.action = ask::WAITING.into();
+            run.meter.pause();
             run.live.question = Some(node);
             run.live.tools.insert(call.id.clone(), String::new());
             run.waiting = Some(Waiting {
                 questions,
                 metadata: json!({"id":call.id, "name":call.name, "args":call.arguments, "images":[]}),
-                start: now(),
+                setup_ms: setup.elapsed().as_millis() as u64,
                 resume,
             });
             st.rev += 1;
@@ -984,7 +1097,8 @@ impl Engine {
     ) -> Result<()> {
         let id = s.id.as_str();
         ensure!(!cancel.is_cancelled(), "cancelled");
-        let start = now();
+        let timer = self.lock().runs[id].meter.tool();
+        let start = std::time::Instant::now();
         let mut images = vec![];
         let result = if call.name == "ask_user" {
             match ask::Questions::parse(&call.arguments) {
@@ -1017,6 +1131,7 @@ impl Engine {
                 Err(e) => Err(e.into()),
             }
         };
+        drop(timer);
         let failed = result.is_err();
         let text = result.unwrap_or_else(|e| format!("Error: {e:#}"));
         let mut st = self.lock();
@@ -1027,7 +1142,7 @@ impl Engine {
             &text,
             json!({
                 "id":call.id, "name":call.name, "args":call.arguments, "failed":failed,
-                "cancelled":failed && cancel.is_cancelled(), "images":images, "ms":now()-start
+                "cancelled":failed && cancel.is_cancelled(), "images":images, "ms":start.elapsed().as_millis()
             }),
         )?;
         if let Some(r) = st.runs.get_mut(id) {

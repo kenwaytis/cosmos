@@ -2,12 +2,7 @@ use super::super::model_menu::effort_label;
 use super::*;
 
 fn capacity(n: Option<u64>) -> String {
-    match n {
-        None => tr("Unknown").into(),
-        Some(n) if n % 1_000_000 == 0 => format!("{}M", n / 1_000_000),
-        Some(n) if n % 1000 == 0 => format!("{}K", n / 1000),
-        Some(n) => n.to_string(),
-    }
+    n.map_or_else(|| tr("Unknown").into(), crate::formatter::tokens)
 }
 impl Desk {
     pub(super) fn directory_rows(&self, g: &mut Group<'_>, data: &Snapshot, cx: &Context<Self>) {

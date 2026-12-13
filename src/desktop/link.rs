@@ -13,6 +13,7 @@ pub enum Intent {
     Call(Request),
 }
 pub enum Update {
+    Metrics(String, Option<Box<metrics::Metrics>>),
     Stage(&'static str),
     Sync(Box<Snapshot>),
     Result(Box<Reply>, Request),
@@ -76,6 +77,7 @@ async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize,
         let err = match connected {
             Err(e) => e,
             Ok(mut c) => {
+                let mut last_tick = None;
                 let (mut revision, mut after, mut delay) = (0, 0, 0);
                 loop {
                     let req = tokio::select! {
@@ -104,6 +106,26 @@ async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize,
                     match c.call(req.clone()).await {
                         Ok(reply) => {
                             backoff = 1;
+                            // A timer tick is not a new transcript revision. Never send it through merge/list invalidation.
+                            if sync
+                                && !focus.is_empty()
+                                && (reply.snapshot.is_some() || reply.metrics.is_some())
+                                && (revision == 0
+                                    || last_tick.is_none_or(|t: std::time::Instant| {
+                                        t.elapsed() >= Duration::from_millis(200)
+                                    })
+                                    || reply.snapshot.as_ref().is_some_and(|s| {
+                                        s.sessions
+                                            .iter()
+                                            .any(|v| v.id == focus && v.state != "running")
+                                    }))
+                            {
+                                last_tick = Some(std::time::Instant::now());
+                                let _ = out.try_send((
+                                    n,
+                                    Update::Metrics(focus.clone(), reply.metrics.clone()),
+                                ));
+                            }
                             if let Some(snapshot) = reply.snapshot {
                                 delay = if snapshot.sessions.iter().any(|s| s.state == "running") {
                                     50

@@ -413,3 +413,17 @@ Host version or protocol mismatch; check execution permissions and build|版本�
 Remote COSMOS_HOME must be private and owned by the SSH user (0700)|远程 COSMOS_HOME 必须归 SSH 用户所有且权限为 0700|遠端 COSMOS_HOME 必須由 SSH 使用者擁有且權限為 0700|リモート COSMOS_HOME を SSH ユーザーの所有にして権限を 0700 に設定してください
 SSH connection closed|SSH 连接已关闭|SSH 連線已關閉|SSH 接続が閉じられました
 Host transfer interrupted; check SSH and retry|传输中断，请检查 SSH 后重试|傳輸中斷，請檢查 SSH 後重試|転送が中断されました。SSH を確認して再試行してください
+System prompt|系统提示词|系統提示詞|システムプロンプト
+Tool definitions|工具定义|工具定義|ツール定義
+Conversation messages|对话消息|對話訊息|会話メッセージ
+Unclassified|其他|其他|その他
+Session time|会话总耗时|工作階段總耗時|セッション時間
+Model time|模型耗时|模型耗時|モデル時間
+Tool time|工具调用耗时|工具呼叫耗時|ツール時間
+Mean TTFT|平均首 Token 延迟|平均首 Token 延遲|平均 TTFT
+Mean TPS|平均输出速度|平均輸出速度|平均出力速度
+Total tokens|Token 总用量|Token 總用量|合計トークン
+Cache hit rate|缓存命中率|快取命中率|キャッシュヒット率
+Uncached input|未缓存输入|未快取輸入|未キャッシュ入力
+Cache reads|缓存读取|快取讀取|キャッシュ読み取り
+Partial statistics|仅部分统计可用|僅部分統計可用|一部の統計のみ

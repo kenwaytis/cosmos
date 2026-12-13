@@ -82,7 +82,6 @@ impl Desk {
                     .child(grow()),
             );
         }
-        let meta = self.data().catalog.metadata.get(&s.model);
         let count = self
             .blank()
             .map(|d| &d.images)
@@ -152,68 +151,7 @@ impl Desk {
                         cx,
                     )),
             );
-        area = area.child(input).child(
-            row()
-                .pb_3()
-                .px_1()
-                .gap_2()
-                .child(dot(if self.question().is_some() {
-                    p.accent
-                } else {
-                    p.status(&s.state)
-                }))
-                .child(label(
-                    if self.question().is_some() {
-                        tr("Awaiting input")
-                    } else {
-                        tr(&s.state)
-                    }
-                    .to_owned(),
-                    p.dim,
-                ))
-                .child(label(format!("·  {} {}", s.tokens, tr("tokens")), p.soft))
-                .when(s.usage.is_object(), |d| {
-                    d.child(
-                        label(
-                            format!(
-                                "{} {}{}",
-                                tr("Context"),
-                                s.usage["total"],
-                                meta.and_then(|c| Some(format!(
-                                    "/{} · {:.1}%",
-                                    c.window()?,
-                                    c.usage_percent(s.usage["total"].as_u64()?)?
-                                )))
-                                .unwrap_or_default()
-                            ),
-                            p.dim,
-                        )
-                        .truncate(),
-                    )
-                })
-                .child(
-                    label(
-                        format!("·  {} {}", tr("Cached"), cache_rate(&s.usage)),
-                        p.dim,
-                    )
-                    .flex_shrink_0(),
-                )
-                .child(grow())
-                .child(
-                    label(
-                        if busy {
-                            tr("Changes apply next turn")
-                        } else if s.usage.is_object() {
-                            ""
-                        } else {
-                            tr("Shift + Enter for a new line")
-                        },
-                        p.soft,
-                    )
-                    .min_w_0()
-                    .truncate(),
-                ),
-        );
+        area = area.child(input).child(self.bar.clone());
         row()
             .w_full()
             .min_w_0()
@@ -541,6 +479,7 @@ impl Desk {
 impl Render for Desk {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.ink();
+        self.bar.update(cx, |bar, _| bar.configure(self));
         let narrow = win.viewport_size().width < px(900.);
         let mut header = row()
             .h(px(57.))
@@ -669,6 +608,11 @@ impl Render for Desk {
                     return;
                 }
                 let k = &e.keystroke;
+                if k.key == "escape" && s.bar.update(cx, |bar, cx| bar.close(cx)) {
+                    cx.stop_propagation();
+                    w.prevent_default();
+                    return;
+                }
                 let action = if matches!(s.menu, Menu::Settings(_)) {
                     if k.key == "escape" {
                         Some(
@@ -725,7 +669,14 @@ impl Render for Desk {
                 }
             }));
         if !self.prefs.hide_sidebar {
-            root = root.child(self.sidebar(cx));
+            root = root.child(
+                self.sidebar_view.clone().cached(
+                    StyleRefinement::default()
+                        .w(px(254.))
+                        .h_full()
+                        .flex_shrink_0(),
+                ),
+            );
         }
         root = root.child(main);
         if !matches!(self.menu, Menu::Closed | Menu::Tree) {

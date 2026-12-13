@@ -1,4 +1,17 @@
 use super::*;
+#[path = "metrics_bar.rs"]
+mod metrics_bar;
+pub(super) use metrics_bar::Bar;
+
+// Keep the session tree out of metric ticks and popover repaints.
+pub(super) struct Sidebar(pub(super) WeakEntity<Desk>);
+impl Render for Sidebar {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.0
+            .update(cx, |desk, cx| desk.sidebar(cx))
+            .unwrap_or_else(|_| div().into_any_element())
+    }
+}
 use gpui_component::{
     input::{Input, Textarea},
     text::TextView,

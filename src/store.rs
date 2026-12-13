@@ -22,6 +22,8 @@ struct Header {
 }
 #[derive(Serialize, Deserialize)]
 struct Record {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    metrics: Option<metrics::SessionMetrics>,
     seq: i64,
     at: i64,
     event: Event,
@@ -71,6 +73,7 @@ struct Index {
     context: Option<u64>,
 }
 struct Journal {
+    meter: metrics::Meter,
     path: PathBuf,
     session: Session,
     initialization: Initialization,
@@ -125,6 +128,7 @@ impl Journal {
         if let Some((_, event)) = first {
             file.write_all(&encode(&Record {
                 seq: 1,
+                metrics: None,
                 at: now(),
                 event,
             })?)?;
@@ -158,6 +162,7 @@ impl Journal {
             "invalid or unsupported session header"
         );
         let mut log = Self {
+            meter: Default::default(),
             path,
             session,
             initialization,
@@ -192,6 +197,15 @@ impl Journal {
             let offset = log.end;
             let record: Record = serde_json::from_slice(&line)
                 .with_context(|| format!("corrupt record at byte {offset}"))?;
+            // Checkpoints replace counters. Only legacy appends without one need
+            // reconstruction, independent of the current head or branch.
+            if let Some(t) = record.metrics {
+                log.meter.restore(t);
+            } else if let Event::Append { nodes, .. } = &record.event
+                && let Some(e) = nodes.first()
+            {
+                log.meter.legacy(e);
+            }
             log.apply(record)
                 .with_context(|| format!("invalid transition at byte {offset}"))?;
             log.end += line.len() as u64;
@@ -205,6 +219,7 @@ impl Journal {
         );
         let row = Record {
             seq: self.seq + 1,
+            metrics: Some(self.meter.snapshot()),
             at: now(),
             event,
         };
@@ -223,7 +238,7 @@ impl Journal {
         self.poisoned = false;
         Ok(())
     }
-    fn apply(&mut self, Record { seq, at, event }: Record) -> Result<()> {
+    fn apply(&mut self, Record { seq, at, event, .. }: Record) -> Result<()> {
         ensure!(seq == self.seq + 1, "non-contiguous log");
         self.seq = seq;
         let s = &mut self.session;
@@ -265,13 +280,10 @@ impl Journal {
                     } else {
                         clip(&e.text, 120)
                     };
-                    if matches!(e.kind.as_str(), "assistant" | "summary") {
-                        s.tokens = s
-                            .tokens
-                            .saturating_add(e.data["tokens"].as_u64().unwrap_or(0));
-                        if e.data["model"] == s.model {
-                            s.usage = e.data["usage"].clone();
-                        }
+                    if matches!(e.kind.as_str(), "assistant" | "summary")
+                        && e.data["model"] == s.model
+                    {
+                        s.usage = e.data["usage"].clone();
                     }
                     self.nodes.push(Index {
                         at: e.at,
@@ -365,7 +377,9 @@ impl Journal {
                 self.queue.remove(i);
             }
             Event::State(state) => {
-                s.worker = None;
+                if state != "running" {
+                    s.worker = None;
+                }
                 s.state = state;
                 s.updated = at;
             }
@@ -386,6 +400,7 @@ impl Journal {
                 self.overrides = overrides;
             }
         }
+        s.tokens = self.meter.snapshot().usage.total;
         s.queued = self.queue.len() as u32;
         Ok(())
     }
@@ -654,6 +669,9 @@ impl Store {
             let mut log =
                 Journal::load(path.clone()).with_context(|| path.display().to_string())?;
             if log.session.state == "running" {
+                let mut t = log.meter.snapshot();
+                t.partial = true;
+                log.meter.restore(t);
                 log.append(Entry{kind:"error".into(),text:"Host stopped before this turn finished. Check any side effects before resuming.".into(),at:now(),..Default::default()},None,true)?;
             }
             logs.insert(log.session.id.clone(), log);
@@ -778,6 +796,9 @@ impl Store {
         s.effort = c.level(effort.as_deref().unwrap_or_default()).to_owned();
         s.fast = c.priority && fast.unwrap_or(c.preferences.fast);
         Ok(())
+    }
+    pub fn meter(&self, id: &str) -> Result<metrics::Meter> {
+        Ok(self.log(id)?.meter.clone())
     }
     pub fn state(&mut self, id: &str, state: &str) -> Result<()> {
         self.writer(id)?.commit(Event::State(state.into()))

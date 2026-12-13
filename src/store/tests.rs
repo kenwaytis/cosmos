@@ -165,6 +165,7 @@ fn large_session_index_and_delta() -> Result<()> {
     for seq in 1..=5000 {
         f.write_all(&encode(&Record {
             seq,
+            metrics: None,
             at: seq,
             event: Event::Append {
                 take: None,
@@ -233,5 +234,41 @@ fn old_storage_is_not_opened_or_modified() -> Result<()> {
     for path in [&source, &old] {
         assert_eq!(fs::read(path)?, b"old data");
     }
+    Ok(())
+}
+
+#[test]
+fn legacy_usage_and_new_checkpoints_do_not_double_count() -> Result<()> {
+    let (dir, mut store, id) = session()?;
+    store.push(
+        &id,
+        "assistant",
+        "old",
+        json!({"tokens":15,"usage":{"input":12,"cached":8,"output":3}}),
+    )?;
+    let path = store.log(&id)?.path.clone();
+    drop(store);
+    let mut records = fs::read_to_string(&path)?
+        .lines()
+        .map(serde_json::from_str::<Value>)
+        .collect::<serde_json::Result<Vec<_>>>()?;
+    records[1].as_object_mut().unwrap().remove("metrics");
+    fs::write(&path, format!("{}\n{}\n", records[0], records[1]))?;
+    let mut store = Store::at(dir.path())?;
+    let meter = store.meter(&id)?;
+    let t = meter.snapshot();
+    assert!(t.partial);
+    assert_eq!(
+        (t.turns, t.active_us, t.usage.total, t.usage.cached),
+        (0, 0, 15, 8)
+    );
+    store.jump(&id, 0)?;
+    meter.begin();
+    meter.pause();
+    store.state(&id, "idle")?;
+    drop(store);
+    let restored = Store::at(dir.path())?.meter(&id)?.snapshot();
+    assert_eq!(restored, meter.snapshot());
+    assert_eq!(restored.turns, 1);
     Ok(())
 }

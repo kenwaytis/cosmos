@@ -4,19 +4,25 @@
 
 **Run coding agents from a native desktop app or the command line, locally or over SSH.** Start a task in the desktop app, close the window, and follow the same session from a terminal. The host runs alongside your checkout and keeps the conversation, tool results and queued work in one append-only JSONL file per session. No cloud coordinator is required.
 
-[Download v0.4.5](https://github.com/kenwaytis/cosmos/releases/tag/v0.4.5) · [中文使用指南](docs/guide.zh.md) · [Architecture](docs/architecture.md) · [Extensions](docs/extensions.md) · [Verification & limits](docs/verification.md)
+[Download v0.4.6](https://github.com/kenwaytis/cosmos/releases/tag/v0.4.6) · [中文使用指南](docs/guide.zh.md) · [Architecture](docs/architecture.md) · [Extensions](docs/extensions.md) · [Verification & limits](docs/verification.md)
 
 | Platform | Download | Contents |
 | --- | --- | --- |
-| Windows x64 | [Setup](https://github.com/kenwaytis/cosmos/releases/download/v0.4.5/cosmos-windows-x64-setup.exe) · [ZIP](https://github.com/kenwaytis/cosmos/releases/download/v0.4.5/cosmos-windows-x64.zip) | Desktop, CLI and host |
-| Linux x86-64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.4.5/cosmos-linux-x86_64-musl.tar.gz) | CLI and headless host (musl) |
-| Linux ARM64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.4.5/cosmos-linux-aarch64-musl.tar.gz) | CLI and headless host (musl) |
+| Windows x64 | [Setup](https://github.com/kenwaytis/cosmos/releases/download/v0.4.6/cosmos-windows-x64-setup.exe) · [ZIP](https://github.com/kenwaytis/cosmos/releases/download/v0.4.6/cosmos-windows-x64.zip) | Desktop, CLI and host |
+| Linux x86-64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.4.6/cosmos-linux-x86_64-musl.tar.gz) | CLI and headless host (musl) |
+| Linux ARM64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.4.6/cosmos-linux-aarch64-musl.tar.gz) | CLI and headless host (musl) |
 
-Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/download/v0.4.5/SHA256SUMS) using PowerShell `Get-FileHash` or Linux `sha256sum`. The packages are unsigned. Windows x64 was tested locally. Both Linux builds were cross-compiled on Windows. The x86-64 Host was exercised on a real Linux machine over SSH; ARM64 was not hardware-tested.
+Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/download/v0.4.6/SHA256SUMS) using PowerShell `Get-FileHash` or Linux `sha256sum`. The packages are unsigned. Windows x64 was tested locally. Both Linux builds were cross-compiled on Windows. The x86-64 Host was exercised on a real Linux machine over SSH; ARM64 was not hardware-tested.
 
 ![Native Conversation Tree showing a different branch without moving Head](docs/conversation-tree.png)
 
 *Windows, sample session. The orange line ends at Head #15. Node #20 is only being previewed.* [Chat timeline](docs/timeline.png) · [Image input](docs/image-session.png) · [Earlier English UI](docs/session.png) · [Diff view](docs/night.png)
+
+## v0.4.6 · Session Metrics
+
+Click a group below the composer to inspect **[active context](docs/metrics-context.png)**, **[execution time and generation](docs/metrics-performance.png)**, or **[tokens and cache](docs/metrics-usage.png)**. Press Esc, click again or click outside to dismiss. `≈` is an estimate; `—` means unavailable. The Host owns cumulative totals across turns, branches, retries and compaction. The ring follows only the active branch. `cosmos show ID --json` returns the same `metrics` snapshot. See [collection and limits](docs/architecture.md#session-metrics).
+
+![Session metrics](docs/metrics.png)
 
 ## v0.4.5 · Automatic SSH Hosts
 
@@ -44,7 +50,7 @@ The ChatGPT subscription Host now uses the same stable session identifier for HT
 
 ## v0.4.0 · Context Architecture & Experience Refinement
 
-**Everything is history. Append, don't rewrite.** The hidden first user message captures the agent instructions and project environment once. No clock or Cosmos system/developer prompt. Branches and summaries reuse that message. Changed instructions, skills and extension results append to history. The status bar shows the cache hit rate of the latest request only (cached input / total input; — if unavailable).
+**Everything is history. Append, don't rewrite.** The hidden first user message captures the agent instructions and project environment once. No clock or Cosmos system/developer prompt. Branches and summaries reuse that message. Changed instructions, skills and extension results append to history. Settings still shows the last request; the composer now shows the cumulative session hit rate.
 
 Project **+** opens one local draft per Host and project. Switch away to hide its row; click **+** to restore its text and images, even after restarting Desktop. Only the first valid send publishes a session. Copy and Conversation Tree actions sit beneath the message. [Light](docs/messages-light.png) · [Dark](docs/messages-dark.png) · [Release notes](RELEASE.md)
 

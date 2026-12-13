@@ -789,6 +789,13 @@ fn ask_user_serializes_competing_clients_and_preserves_the_turn() {
             .error
             .is_empty()
     );
+    let frozen = || {
+        lab.relay(json!({"op":"sync","id":id,"after":0,"revision":0}))
+            .metrics
+            .unwrap()
+            .session
+    };
+    let wait = frozen();
     let request = |answers: Value| json!({"op":"answer","id":id,"node":3,"answers":answers});
     for wrong in [
         json!([]),
@@ -800,6 +807,7 @@ fn ask_user_serializes_competing_clients_and_preserves_the_turn() {
     }
     wait_question(&lab, &id, 3);
     let answers = json!([{"selected":["Night"]},{"selected":["Y","X"],"custom":"Z"},{"custom":"你好\nworld"}]);
+    assert_eq!(wait, frozen());
     let submit = request(answers.clone());
     thread::scope(|scope| {
         let clients: Vec<_> = (0..2)
@@ -887,4 +895,72 @@ fn ask_user_cancel_and_host_restart_do_not_accept_late_answers() {
     assert_eq!(snap.entries.last().unwrap().kind, "error");
     assert!(snap.live.question.is_none());
     assert!(!lab.relay(late(8)).error.is_empty());
+}
+
+#[test]
+fn metrics_count_every_attempt_not_frames_replays_or_waiting() {
+    let (mut lab, listener) = ask_lab();
+    let id = lab.run(&["run", "start", "--detach"]);
+    let sync = |revision: u64| json!({"op":"sync","id":id,"after":0,"revision":revision});
+    for i in 0..2 {
+        let (mut s, _) = listener.accept().unwrap();
+        let _ = provider_request(&s);
+        write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n:ping\n\ndata: {{\"choices\":[]}}\n\n").unwrap();
+        let r = lab.relay(sync(0));
+        let snapshot = r.snapshot.unwrap();
+        assert_eq!(r.metrics.unwrap().session.ttft_samples, i);
+        let delta = lab.relay(sync(snapshot.revision));
+        assert!(delta.snapshot.is_none());
+        assert!(delta.metrics.is_some());
+        let u = json!({"usage":{"prompt_tokens":100,"prompt_cache_hit_tokens":40,"completion_tokens":10}});
+        let first = json!({"choices":[{"delta":{"reasoning_content":"thought"}}]});
+        write!(s, "data: {first}\n\ndata: {u}\n\ndata: {u}\n\n").unwrap();
+        let start = Instant::now();
+        while lab.relay(sync(0)).metrics.unwrap().session.ttft_samples == i {
+            assert!(start.elapsed() < Duration::from_secs(5));
+        }
+        thread::sleep(Duration::from_millis(40));
+        if i == 1 {
+            let end = json!({"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]});
+            write!(s, "data: {end}\n\ndata: [DONE]\n\n").unwrap();
+        }
+        // EOF on the first attempt triggers retry (including 1s backoff).
+    }
+    lab.run(&["watch", &id]);
+    let metrics = *lab.relay(sync(0)).metrics.unwrap();
+    let t = metrics.session;
+    assert_eq!(t.usage.total, 220);
+    assert_eq!(t.usage.samples, 2);
+    assert_eq!(metrics.hit_rate, Some(40.));
+    assert_eq!(t.ttft_samples, 2);
+    assert!(t.active_us >= t.model_us + 900_000);
+    assert!(t.generation_us >= 10_000);
+    assert_eq!(metrics, *lab.relay(sync(0)).metrics.unwrap());
+    assert!(
+        metrics
+            .context
+            .is_some_and(|c| c.messages > 0 && c.tools > 0 && c.system == 0)
+    );
+    lab.run(&["shutdown"]);
+    lab.server.wait().unwrap();
+    lab.server = Lab::serve(&lab.dir);
+    let restored = *lab.relay(sync(0)).metrics.unwrap();
+    assert_eq!(restored.session.usage, t.usage);
+    assert_eq!(restored.session.active_us, t.active_us);
+    lab.run(&["send", &id, "cancel"]);
+    let (mut s, _) = listener.accept().unwrap();
+    let _ = provider_request(&s);
+    write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {{\"usage\":{{\"prompt_tokens\":3,\"completion_tokens\":1,\"prompt_cache_hit_tokens\":0}}}}\n\n").unwrap();
+    let start = Instant::now();
+    while lab.relay(sync(0)).metrics.unwrap().session.usage.total != 224 {
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+    lab.run(&["stop", &id]);
+    let start = Instant::now();
+    while lab.snapshot(&id).sessions[0].state != "stopped" {
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+    let t = lab.relay(sync(0)).metrics.unwrap().session;
+    assert_eq!(t.usage.total, 224);
+    assert_eq!(t.ttft_samples, 2);
 }

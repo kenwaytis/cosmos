@@ -289,6 +289,7 @@ pub(crate) async fn complete(
     m: &Model,
     b: Value,
     answer: &mut Answer,
+    meter: &crate::metrics::Meter,
     mut changed: impl FnMut(&Answer),
 ) -> Result<()> {
     let mut rejected = None;
@@ -325,7 +326,9 @@ pub(crate) async fn complete(
             req = req.header(k, v);
         }
         let result = async {
-            let r = payload(req, m, &b).send().await?;
+            let req = payload(req, m, &b);
+            let timing = meter.request();
+            let r = req.send().await?;
             let request_id = r
                 .headers()
                 .get("x-request-id")
@@ -336,6 +339,11 @@ pub(crate) async fn complete(
                 let status = r.status();
                 let delay = web::retry_delay(&r, attempt);
                 let mut text = r.text().await?;
+                if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                    let _ = answer.response(&v);
+                    timing.observe(std::time::Instant::now(), 0, &answer.usage, None);
+                }
+                drop(timing);
                 if let Some(k) = &key
                     && !k.is_empty()
                 {
@@ -366,7 +374,8 @@ pub(crate) async fn complete(
                 }
                 anyhow::bail!("HTTP {status} {request_id}: {}", clip(&text, 1800))
             }
-            let decoded = decode(r, m, answer, &mut changed).await;
+            let decoded = decode(r, m, answer, &mut changed, &timing).await;
+            drop(timing);
             if let Err(e) = &decoded
                 && m.api == "chatgpt"
             {
@@ -399,6 +408,7 @@ async fn decode(
     m: &Model,
     a: &mut Answer,
     changed: &mut impl FnMut(&Answer),
+    timing: &crate::metrics::Attempt<'_>,
 ) -> Result<()> {
     let resp = matches!(m.api.as_str(), "chatgpt" | "responses");
     let mut next_publish = tokio::time::Instant::now();
@@ -425,6 +435,7 @@ async fn decode(
             }
             chunk = tokio::time::timeout(Duration::from_secs(180), stream.next()) => chunk?,
         };
+        let received = std::time::Instant::now();
         let eof = chunk.is_none();
         if let Some(chunk) = chunk {
             buf.extend(chunk?);
@@ -448,11 +459,10 @@ async fn decode(
             }
             if !data.is_empty() {
                 let v: Value = serde_json::from_str(data)?;
-                if resp {
-                    a.response(&v)?
-                } else {
-                    a.accept(v)?
-                }
+                let parsed = if resp { a.response(&v) } else { a.accept(v) };
+                let visible = a.visible_tokens(&m.api);
+                timing.observe(received, a.output_weight(), &a.usage, visible);
+                parsed?;
                 if a.done && (resp || m.api == "anthropic") {
                     break 'stream;
                 }

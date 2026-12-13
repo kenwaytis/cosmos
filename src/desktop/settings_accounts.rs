@@ -291,7 +291,10 @@ impl Desk {
                     tr("Output"),
                     u["output"],
                     tr("Cached"),
-                    crate::cache_rate(u)
+                    crate::formatter::percent(cosmos_agent::metrics::cache_rate(
+                        u["input"].as_u64(),
+                        u["cached"].as_u64()
+                    ))
                 ),
                 p.dim,
             ));

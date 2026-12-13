@@ -106,6 +106,142 @@ fn estimate(text: &str) -> u64 {
     let ascii = text.bytes().filter(u8::is_ascii).count();
     (ascii / 3 + (text.len() - ascii) / 2 + 1) as u64
 }
+
+// Only the projected input is fingerprinted. Do not treat billing output (which
+// may include invisible reasoning) as tokens that will be replayed next turn.
+fn messages(body: &Value) -> &[Value] {
+    body["messages"]
+        .as_array()
+        .or_else(|| body["input"].as_array())
+        .map_or(&[], Vec::as_slice)
+}
+fn signature(body: &Value, items: &[Value]) -> String {
+    fingerprint(
+        &serde_json::to_string(&(
+            &body["tools"],
+            &body["system"],
+            &body["instructions"],
+            items,
+        ))
+        .unwrap(),
+    )
+}
+pub fn anchor(body: &Value) -> Value {
+    let items = messages(body);
+    json!({"length":items.len(), "digest":signature(body,items)})
+}
+fn wire_cost(v: &Value) -> u64 {
+    match v {
+        Value::Null => 0,
+        Value::String(s) => estimate(s),
+        Value::Array(a) => a.iter().map(wire_cost).sum(),
+        Value::Object(_)
+            if matches!(
+                v["type"].as_str(),
+                Some("image" | "image_url" | "input_image")
+            ) =>
+        {
+            2048
+        }
+        Value::Object(o) => o
+            .iter()
+            .filter(|(key, _)| key.as_str() != "encrypted_content")
+            .map(|(k, v)| estimate(k) + wire_cost(v) + 1)
+            .sum(),
+        _ => 1,
+    }
+}
+pub fn measure(
+    entries: &[Entry],
+    model: &Model,
+    root: Value,
+    defs: Vec<Value>,
+    id: &str,
+) -> metrics::ContextMetrics {
+    let history = std::iter::once(root)
+        .chain(model::history(entries, model))
+        .collect();
+    let body = model::body(model, id, history, defs);
+    let items = messages(&body);
+    let mut c = metrics::ContextMetrics {
+        window: model.capabilities.window(),
+        estimated: true,
+        system: wire_cost(&body["system"]) + wire_cost(&body["instructions"]),
+        tools: wire_cost(&body["tools"]),
+        ..Default::default()
+    };
+    for item in items {
+        let n = wire_cost(item);
+        if matches!(item["role"].as_str(), Some("system" | "developer")) {
+            c.system += n;
+        } else {
+            c.messages += n;
+        }
+    }
+    let estimated = c.system + c.tools + c.messages;
+    c.used = estimated;
+    // A retained pre-summary answer or changed adapter must never anchor the new path.
+    if let Some(e) = entries.iter().rev().find(|e| e.kind == "assistant")
+        && model.matches_entry(e)
+        && e.data["usage"]["route"] == model.capabilities.route
+        && let Some(input) = e.data["usage"]["input"].as_u64().filter(|&n| n > 0)
+        && let Some(n) = e.data["anchor"]["length"]
+            .as_u64()
+            .map(|n| n as usize)
+            .filter(|&n| n <= items.len())
+        && e.data["anchor"]["digest"] == signature(&body, &items[..n])
+    {
+        let usage = &e.data["usage"];
+        let attribution = &usage["raw"]["attribution"];
+        if let Some(tools) = attribution["request_fields"]["tools"]["input_tokens"]
+            .as_u64()
+            .filter(|&t| t <= input)
+        {
+            c.tools = tools;
+            c.measured_tools = true;
+        }
+        // A complete, unchanged assistant without tool results can use reported
+        // output for the suffix. Never charge hidden reasoning to visible text.
+        let full = entries.last().is_some_and(|last| last.id == e.id)
+            && e.data["cutCalls"].is_null()
+            && e.data["calls"].as_array().is_some_and(Vec::is_empty)
+            && n < items.len();
+        let replayed = match model.api.as_str() {
+            "deepseek" => model.effort != "none" || e.data["reasoning"] == "",
+            "chatgpt" | "responses" => {
+                usage["raw"]["output_tokens_details"]["reasoning_tokens"] == 0
+            }
+            _ => false,
+        };
+        let suffix = usage["output"].as_u64().filter(|_| full && replayed);
+        let extra = suffix.unwrap_or_else(|| items[n..].iter().map(wire_cost).sum());
+        c.used = input.saturating_add(extra);
+        // A usage total is exact for the last call, not necessarily for the next
+        // serialization (chat framing, discarded reasoning, tool placeholders).
+        c.estimated = n != items.len() && suffix.is_none();
+        if let Some(rows) = attribution["items"].as_object()
+            && c.system == 0
+            && let Some(count) = rows
+                .values()
+                .try_fold(0u64, |a, r| a.checked_add(r["input_tokens"].as_u64()?))
+            && count <= input
+        {
+            c.messages = count.saturating_add(extra);
+            c.measured_messages = !c.estimated;
+        } else if suffix.is_some() {
+            c.messages = c
+                .messages
+                .saturating_sub(items[n..].iter().map(wire_cost).sum())
+                .saturating_add(extra);
+        }
+        c.other = c
+            .used
+            .saturating_sub(c.tools.saturating_add(c.system).saturating_add(c.messages));
+    }
+    c.percent = model.capabilities.usage_percent(c.used);
+    c
+}
+
 fn cost(e: &Entry) -> u64 {
     let mut n = estimate(&e.text) + 12;
     for update in e.data["context"].as_array().into_iter().flatten() {

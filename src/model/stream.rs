@@ -8,13 +8,42 @@ pub struct Answer {
     blocks: Vec<Block>,
     call_order: Vec<u64>,
     seen: std::collections::HashSet<(u64, bool, u64)>,
+    weight: u64,
     pub tokens: u64,
     pub items: BTreeMap<u64, Value>,
     pub usage: Value,
     pub limits: BTreeMap<String, String>,
     pub(super) done: bool,
 }
+// Sixth-token units preserve fractions across tiny UTF-8 deltas.
+fn weight(s: &str) -> u64 {
+    3 * s.len() as u64 - s.bytes().filter(u8::is_ascii).count() as u64
+}
 impl Answer {
+    pub(super) fn output_weight(&self) -> u64 {
+        self.weight
+            + self
+                .calls
+                .values()
+                // Arguments can grow to many KB: never rescan their entire prefix on every frame.
+                .map(|c| 2 * (c.name.len() + c.arguments.len()) as u64)
+                .sum::<u64>()
+    }
+    pub(super) fn visible_tokens(&self, api: &str) -> Option<u64> {
+        let n = self.usage["output"].as_u64()?;
+        let raw = &self.usage["raw"];
+        match api {
+            "deepseek" if !self.reasoning.is_empty() => Some(n),
+            "chatgpt" | "responses" if self.reasoning.is_empty() => {
+                n.checked_sub(raw["output_tokens_details"]["reasoning_tokens"].as_u64()?)
+            }
+            "deepseek" | "openai" | "" if self.reasoning.is_empty() => {
+                n.checked_sub(raw["completion_tokens_details"]["reasoning_tokens"].as_u64()?)
+            }
+            // Reasoning summaries are not a transcript of the hidden tokens.
+            _ => None,
+        }
+    }
     fn call(&mut self, index: u64) -> &mut Call {
         self.calls.entry(index).or_insert_with(|| {
             self.blocks.push(Block::Call(self.call_order.len()));
@@ -26,6 +55,7 @@ impl Answer {
         if delta.is_empty() {
             return;
         }
+        self.weight += weight(delta);
         let buf = if thought {
             &mut self.reasoning
         } else {
@@ -59,37 +89,67 @@ impl Answer {
             _ => "Thinking",
         }
     }
+    fn update_usage(&mut self, u: &Value) {
+        let Some(delta) = u.as_object() else { return };
+        if let Some(previous) = self.usage["raw"].as_object() {
+            // Some compatible streams split prompt and completion accounting.
+            // These are running totals, not increments (also true of Messages).
+            let mut raw = previous.clone();
+            raw.extend(
+                delta
+                    .iter()
+                    .filter(|(_, v)| !v.is_null())
+                    .map(|(k, v)| (k.clone(), v.clone())),
+            );
+            self.usage(&Value::Object(raw));
+        } else {
+            self.usage(u);
+        }
+    }
     fn usage(&mut self, u: &Value) {
         if !u.is_object() {
             return;
         }
         let mut input = u["input_tokens"]
             .as_u64()
-            .or_else(|| u["prompt_tokens"].as_u64())
-            .unwrap_or_default();
+            .or_else(|| u["prompt_tokens"].as_u64());
         let output = u["output_tokens"]
             .as_u64()
-            .or_else(|| u["completion_tokens"].as_u64())
-            .unwrap_or_default();
+            .or_else(|| u["completion_tokens"].as_u64());
         let cached = u["input_tokens_details"]["cached_tokens"]
             .as_u64()
             .or_else(|| u["prompt_cache_hit_tokens"].as_u64())
             .or_else(|| u["prompt_tokens_details"]["cached_tokens"].as_u64())
             .or_else(|| u["cache_read_input_tokens"].as_u64());
-        // Messages reports uncached input separately from cache reads and writes.
-        input = input
-            .saturating_add(u["cache_read_input_tokens"].as_u64().unwrap_or_default())
-            .saturating_add(
-                u["cache_creation_input_tokens"]
-                    .as_u64()
-                    .unwrap_or_default(),
-            );
-        self.tokens = u["total_tokens"]
-            .as_u64()
-            .unwrap_or(input.saturating_add(output));
-        self.usage = json!({"input":input,"output":output,"total":self.tokens,"cached":cached,"raw":u,"limits":self.limits});
+        // Only Messages separates cache creation and reads from input_tokens.
+        if u["input_tokens"].is_u64() {
+            input = input.map(|n| {
+                n.saturating_add(u["cache_read_input_tokens"].as_u64().unwrap_or_default())
+                    .saturating_add(
+                        u["cache_creation_input_tokens"]
+                            .as_u64()
+                            .unwrap_or_default(),
+                    )
+            });
+        } else if input.is_none() {
+            input = cached
+                .zip(u["prompt_cache_miss_tokens"].as_u64())
+                .map(|(h, m)| h.saturating_add(m));
+        }
+        let total = input
+            .zip(output)
+            .map(|(i, o)| i.saturating_add(o))
+            .or_else(|| u["total_tokens"].as_u64())
+            .or(input)
+            .or(output);
+        if total.is_none() {
+            return;
+        }
+        self.tokens = total.unwrap_or_default();
+        self.usage = json!({"input":input,"output":output,"total":total,"cached":cached,"raw":u,"limits":self.limits});
     }
     pub(super) fn accept(&mut self, v: Value) -> Result<()> {
+        self.update_usage(&v["usage"]);
         ensure!(
             v["error"].is_null(),
             "provider: {}",
@@ -124,9 +184,6 @@ impl Answer {
                 }
             }
             "message_delta" => {
-                let mut u = self.usage["raw"].clone();
-                u["output_tokens"] = v["usage"]["output_tokens"].clone();
-                self.usage(&u);
                 ensure!(
                     v["delta"]["stop_reason"] != "max_tokens",
                     "provider output limit reached"
@@ -134,7 +191,6 @@ impl Answer {
             }
             "message_stop" => self.done = true,
             _ => {
-                self.usage(&v["usage"]);
                 let c = &v["choices"][0];
                 let d = if c["message"].is_null() {
                     &c["delta"]
@@ -201,6 +257,8 @@ impl Answer {
     pub(super) fn response(&mut self, v: &Value) -> Result<()> {
         let i = v["output_index"].as_u64().unwrap_or_default();
         let r = &v["response"];
+        self.update_usage(&v["usage"]);
+        self.update_usage(&r["usage"]);
         match s(&v["type"]) {
             "response.output_text.delta"
             | "response.refusal.delta"
@@ -231,7 +289,6 @@ impl Answer {
                     "Responses: {}",
                     r["error"]
                 );
-                self.usage(&r["usage"]);
                 if let Some(items) = r["output"].as_array() {
                     for (j, item) in items.iter().enumerate() {
                         self.item(j as u64, item)
@@ -256,6 +313,23 @@ impl Answer {
 mod tests {
     use super::*;
 
+    #[test]
+    fn failure_usage_and_hidden_reasoning_are_not_output_events() -> Result<()> {
+        let mut a = Answer::default();
+        a.accept(json!({"usage":{"prompt_tokens":80,"prompt_cache_hit_tokens":30}}))?;
+        a.accept(json!({"usage":{"completion_tokens":12}}))?;
+        assert_eq!(a.tokens, 92);
+        assert_eq!(a.output_weight(), 0);
+        let mut a = Answer::default();
+        let event = json!({"type":"response.failed","response":{"usage":{"input_tokens":12,"output_tokens":60,"output_tokens_details":{"reasoning_tokens":55}}}});
+        assert!(a.response(&event).is_err());
+        assert_eq!(a.visible_tokens("chatgpt"), Some(5));
+        assert_eq!(a.output_weight(), 0);
+        a.response(&json!({"type":"response.reasoning_summary_text.delta","delta":"abc"}))?;
+        assert_eq!(a.visible_tokens("chatgpt"), None);
+        assert!(a.output_weight() > 0);
+        Ok(())
+    }
     #[test]
     fn cache_counts_describe_only_the_last_request() {
         let mut a = Answer::default();
