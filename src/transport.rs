@@ -1,5 +1,6 @@
 //! One ordered stream per client. SSH only carries frames; it never owns a turn.
 mod release;
+pub use release::available_update;
 mod ssh;
 use crate::{engine::Engine, *};
 use interprocess::local_socket::{
@@ -36,7 +37,7 @@ async fn send(out: &mut (impl AsyncWrite + Unpin), msg: &impl Serialize) -> Resu
 async fn serve_one(socket: Stream, engine: Engine) -> Result<()> {
     let mut lines = BufReader::new(&socket).lines();
     while let Some(line) = lines.next_line().await? {
-        let reply = match serde_json::from_str::<(u32, Request)>(&line) {
+        let mut reply = match serde_json::from_str::<(u32, Request)>(&line) {
             Ok((VERSION, req)) => engine.handle(req).await.unwrap_or_else(|e| Reply {
                 error: format!("{e:#}"),
                 ..Default::default()
@@ -46,6 +47,9 @@ async fn serve_one(socket: Stream, engine: Engine) -> Result<()> {
                 ..Default::default()
             },
         };
+        if reply.snapshot.is_some() {
+            reply.host_version = release::PACKAGE.into();
+        }
         send(&mut &socket, &reply).await?;
         if engine.shutdown.is_cancelled() {
             break;
@@ -219,8 +223,11 @@ impl Client {
         Ok((Self::from_local(stream), pid))
     }
     pub async fn call(&mut self, req: Request) -> Result<Reply> {
+        self.call_protocol(VERSION, req).await
+    }
+    async fn call_protocol(&mut self, protocol: u32, req: Request) -> Result<Reply> {
         let reply = timeout(Duration::from_secs(135), async {
-            send(&mut self.output, &(VERSION, req)).await?;
+            send(&mut self.output, &(protocol, req)).await?;
             let mut line = String::new();
             if self.input.read_line(&mut line).await? == 0 {
                 anyhow::bail!("connection closed. {}", self.ssh_error().await)

@@ -8,6 +8,7 @@ pub mod ask;
 mod auth;
 mod context;
 pub mod i18n;
+pub mod peer;
 mod providers;
 mod web;
 pub use providers::{AccountInfo, Capability, Catalog, ChannelInfo, ModelPreferences};
@@ -20,7 +21,26 @@ mod tools;
 pub mod transport;
 
 pub const TEMPLATE: &str = include_str!("../config.example.toml");
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct AgentInfo {
+    #[serde(default)]
+    pub setup: String,
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub version: String,
+    pub features: Vec<String>,
+    pub routes: Vec<String>,
+    pub status: String,
+}
+impl Snapshot {
+    pub fn agent(&self, model: &str) -> Option<&AgentInfo> {
+        self.agents
+            .iter()
+            .find(|a| a.routes.iter().any(|r| r == model))
+    }
+}
 pub fn home() -> PathBuf {
     std::env::var_os("COSMOS_HOME")
         .map(PathBuf::from)
@@ -107,6 +127,9 @@ pub struct Extension {
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct Config {
+    #[serde(default = "enabled")]
+    pub cell: bool,
+    #[serde(default)]
     pub models: Vec<Model>,
     #[serde(default)]
     pub hosts: Vec<Host>,
@@ -122,11 +145,14 @@ impl Config {
     }
     pub fn parse(text: &str) -> Result<Self> {
         let mut c: Self = toml::from_str(text)?;
-        ensure!(!c.models.is_empty(), "define at least one [[models]]");
+        ensure!(
+            !c.cell || !c.models.is_empty(),
+            "define at least one [[models]]"
+        );
         let mut names = std::collections::HashSet::new();
         for m in &c.models {
             ensure!(
-                names.insert(&m.name) && !m.name.is_empty(),
+                names.insert(&m.name) && !m.name.is_empty() && !m.name.starts_with("agent:"),
                 "invalid/duplicate model {}",
                 m.name
             );
@@ -166,6 +192,10 @@ impl Config {
             "web_search",
             "web_fetch",
             "ask_user",
+            "start_session",
+            "list_sessions",
+            "read_session",
+            "send_message",
         ];
         for e in &c.extensions {
             ensure!(
@@ -306,6 +336,10 @@ pub struct TreeNode {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Snapshot {
     #[serde(default)]
+    pub agents: Vec<AgentInfo>,
+    #[serde(default)]
+    pub links: Vec<String>,
+    #[serde(default)]
     pub reset: bool,
     pub revision: u64,
     pub sessions: Vec<Session>,
@@ -322,6 +356,25 @@ pub struct Snapshot {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
+    Discover,
+    Relay {
+        key: String,
+        packet: Value,
+    },
+    Mailbox {
+        key: String,
+        response: Option<(String, String, String)>,
+    },
+    Link {
+        id: String,
+        peer: String,
+        connected: bool,
+    },
+    Peer {
+        token: String,
+        name: String,
+        arguments: Value,
+    },
     CancelQuestion {
         id: String,
         node: i64,
@@ -447,6 +500,8 @@ impl Request {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Reply {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub host_version: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metrics: Option<Box<metrics::Metrics>>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -97,6 +97,12 @@ async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize,
                                 });
                                 continue;
                             }
+                            Ok(Intent::Call(Request::Discover))=>{
+                                let target=host.clone();let out=out.clone();tokio::spawn(async move{
+                                    let result=async{Client::connect(&target).await?.call(Request::Discover).await}.await;
+                                    if let Err(e)=result{let _=out.send((n,Update::Error(format!("{e:#}"),Some(Request::Discover)))).await;}
+                                });continue;
+                            }
                             Ok(Intent::Call(req))=>req,
                             Err(_)=>return,
                         },

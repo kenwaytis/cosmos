@@ -272,3 +272,82 @@ fn legacy_usage_and_new_checkpoints_do_not_double_count() -> Result<()> {
     assert_eq!(restored.turns, 1);
     Ok(())
 }
+
+#[test]
+fn native_leases_are_single_use_even_after_restart_or_branch_cut() -> Result<()> {
+    let (dir, mut store, id) = session()?;
+    store.push(&id, "user", "root", Value::Null)?;
+    store.push(
+        &id,
+        "assistant",
+        "one",
+        json!({"executor":"pi","native":"p1"}),
+    )?;
+    store.push(
+        &id,
+        "assistant",
+        "two",
+        json!({"executor":"claude","native":"c1"}),
+    )?;
+    drop(store);
+    let mut store = Store::at(dir.path())?;
+    let (native, cursor) = store.cursor(&id, "pi")?.unwrap();
+    assert_eq!(native, "p1");
+    let delta = store.history(&id, cursor)?.load(|_| {})?;
+    assert_eq!(delta.len(), 1);
+    assert_eq!(delta[0].text, "two");
+    store.enqueue(&id, "interrupt".into(), "follow".into(), vec![], None)?;
+    store.admit(&id, false, json!({"executor":"pi"}))?;
+    drop(store);
+    let mut store = Store::at(dir.path())?;
+    assert!(store.cursor(&id, "pi")?.is_none());
+    assert!(store.cursor(&id, "claude")?.is_some());
+    store.jump(&id, 1)?;
+    store.push(
+        &id,
+        "assistant",
+        "other",
+        json!({"executor":"pi","native":"p2"}),
+    )?;
+    store.jump(&id, 3)?;
+    drop(store);
+    let store = Store::at(dir.path())?;
+    assert!(store.cursor(&id, "claude")?.is_none());
+    assert!(store.cursor(&id, "pi")?.is_none());
+    assert_eq!(
+        store.history(&id, 0)?.load(|_| {})?.last().unwrap().text,
+        "two"
+    );
+    Ok(())
+}
+#[test]
+fn peer_receipts_are_atomic_and_not_user_messages() -> Result<()> {
+    let (dir, mut store, id) = session()?;
+    store.push(
+        &id,
+        "assistant",
+        "",
+        json!({"calls":[{"id":"k","name":"read","arguments":"{}"}]}),
+    )?;
+    let envelope = json!({"agent":"pi","from":"other","message_id":"key","message":"review","chain":["other"]});
+    store.enqueue(&id, envelope.to_string(), "peer".into(), vec![], None)?;
+    assert!(store.received(&id, "key", "review")?);
+    store.admit(&id, false, json!({"executor":"cell"}))?;
+    drop(store);
+    let store = Store::at(dir.path())?;
+    assert!(store.received(&id, "key", "review")?);
+    assert!(store.received(&id, "key", "reuse").is_err());
+    let page = store.page(&id, 1, 1)?.load(|_| {})?;
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].kind, "peer");
+    let entries = store.context(&id)?;
+    assert_eq!(entries.last().unwrap().data["source"], envelope);
+    let history = model::history(&entries, &Config::parse(TEMPLATE)?.models[0]);
+    assert!(
+        history.last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("other")
+    );
+    Ok(())
+}

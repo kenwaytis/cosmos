@@ -159,6 +159,21 @@ impl Timeline {
             }
             start = start.saturating_sub(1);
         }
+        // Native tools may span an intervening approval or other tool batch.
+        // Revisit the corresponding call group by id rather than pairing the
+        // result with a stale invocation on an earlier turn.
+        for e in s.entries[self.committed.min(s.entries.len())..]
+            .iter()
+            .filter(|e| e.kind == "tool" && e.data["external"] == true)
+        {
+            if let Some(owner) = s.entries[..start].iter().rposition(|a| {
+                a.data["calls"]
+                    .as_array()
+                    .is_some_and(|calls| calls.iter().any(|c| c["id"] == e.data["id"]))
+            }) {
+                start = start.min(owner);
+            }
+        }
         let first = self.rows.partition_point(|r| r.source < start);
         self.rows.truncate(first);
         self.users
@@ -202,7 +217,9 @@ impl Timeline {
                 }
                 continue;
             }
-            pending.clear();
+            if !e.data["executor"].as_str().is_some_and(|v| v != "cell") {
+                pending.clear();
+            }
             self.tail = Some(source);
             if e.kind == "command" {
                 self.rows.push(Row {

@@ -1,3 +1,5 @@
+mod network;
+mod runtime;
 use crate::{store::Store, tools::Progress, *};
 
 use serde_json::json;
@@ -10,6 +12,8 @@ use tokio_util::sync::CancellationToken;
 fn redact(entry: &mut Entry) {
     if let Some(data) = entry.data.as_object_mut() {
         data.remove("output");
+        data.remove("native");
+        data.remove("native_usage");
         data.remove("account");
         data.remove("anchor");
         // A committed answer and its call nodes occupy consecutive IDs in
@@ -33,6 +37,9 @@ struct Waiting {
     resume: tokio::sync::oneshot::Sender<()>,
 }
 struct Run {
+    token: String,
+    agent: String,
+    chain: Vec<String>,
     meter: metrics::Meter,
     waiting: Option<Waiting>,
     cancel: CancellationToken,
@@ -49,6 +56,8 @@ struct ProjectionKey {
     config_epoch: u64,
 }
 struct State {
+    registry: runtime::Registry,
+    network: network::Network,
     projections: HashMap<String, (ProjectionKey, Option<metrics::ContextMetrics>)>,
     config_epoch: u64,
     store: Store,
@@ -147,6 +156,9 @@ impl Engine {
         st.runs.insert(
             id.into(),
             Run {
+                token: String::new(),
+                agent: String::new(),
+                chain: vec![],
                 meter: st.store.meter(id).expect("published session"),
                 waiting: None,
                 cancel: cancel.clone(),
@@ -160,22 +172,46 @@ impl Engine {
         });
     }
     pub fn start() -> Result<Self> {
+        let config = Config::load()?;
+        let providers = providers::Providers::new(config.cell)?;
         let engine = Self {
             shared: Arc::new(Mutex::new(State {
+                registry: runtime::Registry::new(),
+                network: network::Network::load()?,
                 projections: HashMap::new(),
                 config_epoch: 0,
                 store: Store::open()?,
-                config: Config::load()?,
+                config,
                 runs: HashMap::new(),
                 rev: now() as u64,
             })),
-            providers: providers::Providers::new()?,
+            providers,
             shutdown: CancellationToken::new(),
         };
+        engine.launch_links();
+        // Recover concrete model capability tables before the first resumed turn.
+        let need_discovery = engine
+            .lock()
+            .store
+            .all()?
+            .iter()
+            .any(|s| s.model.starts_with("agent:") && !s.model.ends_with('/'));
+        if need_discovery {
+            let e = engine.clone();
+            tokio::spawn(async move {
+                let registry = runtime::Registry::new().discover().await;
+                let mut st = e.lock();
+                st.registry = registry;
+                st.rev += 1;
+            });
+        }
         let bg = engine.clone();
         tokio::spawn(async move {
             loop {
-                bg.providers.refresh().await;
+                let enabled = bg.lock().config.cell;
+                if enabled {
+                    bg.providers.refresh().await;
+                }
                 bg.lock().rev += 1;
                 tokio::select! {_=bg.shutdown.cancelled()=>break,_=tokio::time::sleep(std::time::Duration::from_secs(1800))=>{}}
             }
@@ -186,10 +222,35 @@ impl Engine {
         self.shared.lock().unwrap_or_else(|e| e.into_inner())
     }
     pub async fn handle(&self, req: Request) -> Result<Reply> {
+        if let Request::Mailbox { key, response } = req {
+            return self.mailbox(key, response).await;
+        }
+        if let Request::Relay { key, packet } = req {
+            return self.relay(key, packet).await;
+        }
+        if let Request::Peer {
+            token,
+            name,
+            arguments,
+        } = req
+        {
+            return self.peer(&token, &name, arguments).await;
+        }
+        if matches!(req, Request::Discover) {
+            let registry = runtime::Registry::new().discover().await;
+            let mut st = self.lock();
+            st.registry = registry;
+            st.rev += 1;
+            return Ok(Reply::default());
+        }
         if matches!(
             req,
             Request::Login { .. } | Request::Callback { .. } | Request::Provider { .. }
         ) {
+            ensure!(
+                self.lock().config.cell,
+                "Cosmos Cell is disabled on this Host"
+            );
             if let Request::Provider { action, value } = &req
                 && action == "preferences"
             {
@@ -276,24 +337,26 @@ impl Engine {
             let mut projection = None;
             {
                 let mut st = self.lock();
-                if !id.is_empty() && (revision != st.rev || st.runs.contains_key(&id)) {
+                if !id.is_empty()
+                    && (revision != st.rev || st.runs.contains_key(&id))
+                    && !st.store.get(&id)?.model.starts_with("agent:")
+                {
                     r.metrics = Some(Box::new(metrics::Metrics::new(
                         st.store.meter(&id)?.snapshot(),
                         st.projections.get(&id).and_then(|(_, c)| *c),
                     )));
                 }
                 if revision != st.rev {
-                    let (catalog, models) = self.providers.available(&st.config);
+                    let (catalog, routes, agents) =
+                        st.registry.catalog(&self.providers, &st.config);
                     let mut snap = Snapshot {
                         catalog,
                         id: id.clone(),
                         revision: st.rev,
                         sessions: st.store.all()?,
-                        models: models
-                            .iter()
-                            .filter(|m| m.capabilities.visible())
-                            .map(|m| m.name.clone())
-                            .collect(),
+                        models: routes,
+                        agents,
+                        links: st.network.links(&id),
                         extensions: st.config.extensions.clone(),
                         root: dirs::home_dir().unwrap_or_default().display().to_string(),
                         ..Default::default()
@@ -312,12 +375,26 @@ impl Engine {
                             read = Some(plan);
                         }
                         snap.queue = st.store.pending(&id)?;
+                        for item in snap.queue.iter_mut().filter(|p| p.mode == "peer") {
+                            let env: Value = serde_json::from_str(&item.text)?;
+                            item.text = format!(
+                                "{} · {}",
+                                env["agent"].as_str().unwrap_or_default(),
+                                env["message"].as_str().unwrap_or_default()
+                            );
+                        }
                         let session = snap
                             .sessions
                             .iter()
                             .find(|s| s.id == id)
                             .context("unknown session")?;
-                        if let Some(mut m) = models.into_iter().find(|m| m.name == session.model) {
+                        if let Some(mut m) = self
+                            .providers
+                            .available(&st.config)
+                            .1
+                            .into_iter()
+                            .find(|m| m.name == session.model)
+                        {
                             m.effort.clone_from(&session.effort);
                             m.fast = session.fast;
                             let key = ProjectionKey {
@@ -345,7 +422,7 @@ impl Engine {
                             }
                         } else {
                             st.projections.remove(&id);
-                            r.metrics.as_mut().unwrap().context = None;
+                            r.metrics = None;
                         }
 
                         if let Some(run) = st.runs.get(&id) {
@@ -415,25 +492,28 @@ impl Engine {
             st.rev += 1;
         }
         match req {
+            Request::Discover
+            | Request::Peer { .. }
+            | Request::Mailbox { .. }
+            | Request::Relay { .. } => unreachable!(),
+            Request::Link {
+                id,
+                peer,
+                connected,
+            } => {
+                st.store.get(&id)?;
+                st.store.get(&peer)?;
+                st.network.link(&id, &peer, connected)?;
+            }
             Request::New { path, model, title } => {
                 let path = project_path(&path)?;
-                let (_, models) = self.providers.available(&st.config);
+                let (_, models, _) = st.registry.catalog(&self.providers, &st.config);
                 let model = if model.is_empty() {
-                    models
-                        .iter()
-                        .find(|m| m.capabilities.visible())
-                        .context("No models found")?
-                        .name
-                        .clone()
+                    models.first().context("No models found")?.clone()
                 } else {
                     model
                 };
-                ensure!(
-                    models
-                        .iter()
-                        .any(|m| m.name == model && m.capabilities.visible()),
-                    "unknown model"
-                );
+                ensure!(models.contains(&model), "unknown model");
                 r.id = st.store.create(
                     &path.display().to_string(),
                     if title.is_empty() {
@@ -469,16 +549,26 @@ impl Engine {
                     matches!(mode.as_str(), "follow" | "steer" | "shell"),
                     "unknown mode"
                 );
-                let (_, models) = self.providers.available(&st.config);
-                let m = models
-                    .iter()
-                    .find(|m| (model.is_empty() || m.name == model) && m.capabilities.visible())
+                let (catalog, models, _) = st.registry.catalog(&self.providers, &st.config);
+                let model = models
+                    .into_iter()
+                    .find(|n| model.is_empty() || n == &model)
                     .context("unknown model")?;
+                let c = catalog
+                    .metadata
+                    .get(&model)
+                    .context("missing model capability")?;
                 if !images.is_empty() {
                     validate_images(&mode, &images)?;
-                    ensure!(model::vision(m), "Select a model with image input");
+                    ensure!(
+                        self.providers
+                            .available(&st.config)
+                            .1
+                            .iter()
+                            .any(|m| m.name == model && model::vision(m)),
+                        "Select a model with image input"
+                    );
                 }
-                let c = &m.capabilities;
                 ensure!(
                     effort.as_ref().is_none_or(|v| c.levels.contains(v)),
                     "Unsupported reasoning effort"
@@ -491,7 +581,7 @@ impl Engine {
                 let session = Session {
                     id: id.clone(),
                     path,
-                    model: m.name.clone(),
+                    model,
                     title: "New session".into(),
                     state: "idle".into(),
                     updated: now(),
@@ -528,6 +618,17 @@ impl Engine {
                     );
                 }
                 let s = st.store.get(&id)?;
+                ensure!(
+                    mode != "compact"
+                        || st
+                            .registry
+                            .catalog(&self.providers, &st.config)
+                            .2
+                            .iter()
+                            .any(|a| a.routes.contains(&s.model)
+                                && a.features.iter().any(|f| f == "compact")),
+                    "Manual compaction unavailable"
+                );
                 ensure!(!s.archived, "restore session first");
                 ensure!(
                     matches!(mode.as_str(), "steer" | "follow" | "compact" | "shell"),
@@ -587,7 +688,7 @@ impl Engine {
                         })?;
                     }
                     "effort" | "fast" | "parameters" | "model" => {
-                        let (cat, _) = self.providers.available(&st.config);
+                        let (cat, _, _) = st.registry.catalog(&self.providers, &st.config);
                         let target = if field == "model" {
                             value.clone()
                         } else {
@@ -726,7 +827,12 @@ impl Engine {
                 r.head = parent;
             }
             Request::Reload => {
-                st.config = Config::load()?;
+                let config = Config::load()?;
+                ensure!(
+                    config.cell == st.config.cell,
+                    "Restart the Host to enable or disable Cosmos Cell"
+                );
+                st.config = config;
                 st.config_epoch += 1;
             }
             Request::Shutdown => {
@@ -772,7 +878,7 @@ impl Engine {
         // Admission and transition to idle share the same lock; a concurrent submit
         // can never be left without an owner between the final pop and exit.
         loop {
-            let (item, meter) = {
+            let (item, meter, selection) = {
                 let mut st = self.lock();
                 st.rev += 1;
                 if cancel.is_cancelled() {
@@ -780,11 +886,25 @@ impl Engine {
                     let _ = st.store.state(&id, "stopped");
                     return;
                 }
-                match st.store.take(&id, false) {
-                    Ok(Some(item)) => {
+                if let Err(e) = st.check_delivery(&id) {
+                    st.runs.remove(&id);
+                    let _ = st.store.state(&id, "stopped");
+                    let _ = st.store.push(&id, "notice", &e.to_string(), Value::Null);
+                    return;
+                }
+                let admitted = st.selection(&self.providers, &id).and_then(|turn| {
+                    let pending = st.store.admit(&id, false, turn.metadata())?;
+                    Ok(pending.map(|p| (p, turn)))
+                });
+                match admitted {
+                    Ok(Some((item, selection))) => {
+                        let run = st.runs.get_mut(&id).unwrap();
+                        run.token = selection.token.clone();
+                        run.agent = selection.agent().into();
+                        run.chain = network::chain(&item);
                         let meter = st.runs[&id].meter.clone();
                         meter.begin();
-                        (item, meter)
+                        (item, meter, selection)
                     }
                     Ok(None) => {
                         st.runs.remove(&id);
@@ -800,8 +920,8 @@ impl Engine {
                 }
             };
             use futures_util::FutureExt;
-            let turn =
-                std::panic::AssertUnwindSafe(self.turn(&id, item, &cancel, &meter)).catch_unwind();
+            let turn = std::panic::AssertUnwindSafe(selection.execute(self, item, &cancel, &meter))
+                .catch_unwind();
             tokio::pin!(turn);
             // Bound crash loss on long operations without per-token or per-Sync writes.
             let outcome = loop {
@@ -857,16 +977,43 @@ impl Engine {
             }
         }
     }
-    async fn turn(
+    async fn host_shell(
         &self,
-        id: &str,
+        s: &Session,
         item: Pending,
         cancel: &CancellationToken,
         meter: &metrics::Meter,
     ) -> Result<()> {
+        let id = &s.id;
+
+        let timer = meter.tool();
+        let output = tools::shell(
+            &s.path,
+            &item.text,
+            None,
+            86400,
+            cancel,
+            self.progress(id, "Shell", None),
+        )
+        .await?;
+        drop(timer);
+        let mut st = self.lock();
+        st.store.push(id, "output", &output, Value::Null)?;
+        st.runs.get_mut(id).unwrap().live = Live::default();
+        st.rev += 1;
+        Ok(())
+    }
+    async fn cell_turn(
+        &self,
+        turn: &runtime::Turn,
+        item: Pending,
+        cancel: &CancellationToken,
+        meter: &metrics::Meter,
+    ) -> Result<()> {
+        let id = &turn.session.id;
         let (cfg, s, model, root) = {
             let st = self.lock();
-            let mut s = st.store.get(id)?;
+            let s = turn.session.clone();
             let mut model = self
                 .providers
                 .available(&st.config)
@@ -874,34 +1021,15 @@ impl Engine {
                 .into_iter()
                 .find(|m| m.name == s.model && !m.capabilities.preferences.disabled);
             if let Some(m) = &mut model {
-                st.store.parameters(&mut s, &m.capabilities)?;
                 m.effort.clone_from(&s.effort);
                 m.fast = s.fast;
             }
             (st.config.clone(), s, model, st.store.initialization(id)?)
         };
-        if item.mode == "shell" {
-            let timer = meter.tool();
-            let output = tools::shell(
-                &s.path,
-                &item.text,
-                None,
-                86400,
-                cancel,
-                self.progress(id, "Shell", None),
-            )
-            .await?;
-            drop(timer);
-            let mut st = self.lock();
-            st.store.push(id, "output", &output, Value::Null)?;
-            st.runs.get_mut(id).unwrap().live = Live::default();
-            st.rev += 1;
-            return Ok(());
-        }
         let model = model.context("model missing; change model or reload configuration")?;
         let m = &model;
         let manual = item.mode == "compact";
-        let mut pending_input = (!manual).then_some(item.text);
+        let mut pending_input = (!manual && item.mode != "peer").then_some(item.text);
         let mut pressure = 0;
         let mut summaries = 0;
         loop {
@@ -987,7 +1115,7 @@ impl Engine {
             }
             let calls = answer.calls_in_order();
             let mut entry = answer.draft(&m.name, compact, at);
-            let meta = json!({"anchor":anchor,"tokens":answer.tokens,"model_id":m.id,"provider":m.api,"account":m.account,"usage":answer.usage});
+            let meta = json!({"executor":"cell","effort":s.effort,"fast":s.fast,"anchor":anchor,"tokens":answer.tokens,"model_id":m.id,"provider":m.api,"account":m.account,"usage":answer.usage});
             if let Value::Object(meta) = meta {
                 entry.data.as_object_mut().unwrap().extend(meta);
             }
@@ -1040,7 +1168,13 @@ impl Engine {
                 remaining = rest;
             }
             if !cancel.is_cancelled() {
-                pending_input = self.lock().store.take(id, true)?.map(|item| item.text);
+                let mut st = self.lock();
+                if st.store.get(id)?.model == s.model {
+                    pending_input = st
+                        .store
+                        .admit(id, true, turn.metadata())?
+                        .map(|item| item.text);
+                }
             }
         }
         Ok(())
@@ -1112,6 +1246,10 @@ impl Engine {
         } else {
             let progress = self.progress(id, &call.name, Some(&call.id));
             match serde_json::from_str::<Value>(&call.arguments) {
+                Ok(args) if crate::peer::is_tool(&call.name) => {
+                    let token = self.lock().runs[id].token.clone();
+                    self.peer(&token, &call.name, args).await.map(|r| r.text)
+                }
                 Ok(args) if matches!(call.name.as_str(), "web_search" | "web_fetch") => {
                     web::run(&self.providers, call.name == "web_search", &args, cancel).await
                 }

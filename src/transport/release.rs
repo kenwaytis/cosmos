@@ -6,6 +6,56 @@ use std::io::Read;
 pub(super) const PACKAGE: &str = env!("CARGO_PKG_VERSION");
 const MAX: u64 = 128 << 20;
 
+#[derive(Deserialize)]
+struct Release {
+    tag_name: String,
+    draft: bool,
+    prerelease: bool,
+}
+
+// Discovery is opt-in and never selects a Host for SSH deployment. Candidates
+// track their own release line until GA; both channels see newer stable builds.
+fn candidate(current: &semver::Version, release: Release) -> Option<semver::Version> {
+    let v = semver::Version::parse(release.tag_name.strip_prefix('v')?).ok()?;
+    if release.draft || release.prerelease == v.pre.is_empty() || !v.cmp_precedence(current).is_gt()
+    {
+        return None;
+    }
+    let same_line = (v.major, v.minor, v.patch) == (current.major, current.minor, current.patch);
+    (v.pre.is_empty() || (!current.pre.is_empty() && same_line)).then_some(v)
+}
+
+pub async fn available_update() -> Result<Option<String>> {
+    let current = semver::Version::parse(PACKAGE)?;
+    let http = reqwest::Client::builder()
+        .https_only(true)
+        .user_agent(concat!("Cosmos/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(20))
+        .build()?;
+    let mut best = None;
+    for page in 1.. {
+        let releases: Vec<Release> = http
+            .get(format!(
+                "https://api.github.com/repos/kenwaytis/cosmos/releases?per_page=100&page={page}"
+            ))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let last = releases.len() < 100;
+        best = releases
+            .into_iter()
+            .filter_map(|r| candidate(&current, r))
+            .chain(best)
+            .max();
+        if last {
+            return Ok(best.map(|v| v.to_string()));
+        }
+    }
+    unreachable!()
+}
+
 pub(super) fn sha256(bytes: &[u8]) -> String {
     digest(&SHA256, bytes)
         .as_ref()
@@ -60,7 +110,8 @@ async fn get(http: &reqwest::Client, file: &str, max: u64) -> Result<Vec<u8>> {
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
-        .map_err(reqwest::Error::without_url)?;
+        .map_err(reqwest::Error::without_url)
+        .with_context(|| format!("Missing or inaccessible release/asset: v{PACKAGE}/{file}"))?;
     let mut bytes = Vec::new();
     while let Some(chunk) = response
         .chunk()
@@ -118,6 +169,35 @@ pub(super) async fn development(arch: &str) -> Result<Option<Vec<u8>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn update_channels_use_semver_not_publication_order() {
+        let allows = |current: &str, tag: &str, prerelease, draft| {
+            candidate(
+                &current.parse().unwrap(),
+                Release {
+                    tag_name: tag.into(),
+                    prerelease,
+                    draft,
+                },
+            )
+            .is_some()
+        };
+        for stage in ["alpha.1", "beta.1", "rc.1"] {
+            let tag = format!("v0.7.0-{stage}");
+            assert!(!allows("0.6.0", &tag, true, false));
+            assert!(!allows("0.6.0", &tag, false, false));
+            assert!(!allows("0.6.0-rc.1", &tag, true, false));
+        }
+        assert!(allows("0.7.0-alpha.1", "v0.7.0-beta.1", true, false));
+        assert!(allows("0.7.0-beta.1", "v0.7.0-rc.1", true, false));
+        assert!(allows("0.6.0-rc.1", "v0.6.0-rc.2", true, false));
+        assert!(allows("0.6.0-rc.2", "v0.6.0-rc.10", true, false));
+        assert!(allows("0.6.0-rc.2", "v0.6.0", false, false));
+        assert!(allows("0.6.0", "v0.7.0", false, false));
+        assert!(!allows("0.6.0", "v0.7.0", false, true));
+        assert!(!allows("0.6.0", "v0.7.0", true, false));
+        assert!(!allows("0.6.0", "v0.6.0+rebuild", false, false));
+    }
     #[test]
     fn only_release_platforms() {
         assert_eq!(platform("Linux arm64").unwrap(), "aarch64");

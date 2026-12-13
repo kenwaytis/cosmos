@@ -121,7 +121,19 @@ impl Desk {
                 row()
                     .gap_1()
                     .min_w_0()
-                    .child(self.button("attach", I::Plus, "", Do::Attach, cx))
+                    .when(
+                        self.data().agent(&s.model).is_none_or(|a| a.id == "cell"),
+                        |d| d.child(self.button("attach", I::Plus, "", Do::Attach, cx)),
+                    )
+                    .when(self.blank().is_none(), |d| {
+                        d.child(self.button(
+                            "links",
+                            I::MessageSquare,
+                            "@",
+                            Do::Open(Menu::Links),
+                            cx,
+                        ))
+                    })
                     .child(self.button("action", I::Command, "", Do::Open(Menu::Actions), cx))
                     .child(grow())
                     .when(busy, |d| {
@@ -135,14 +147,34 @@ impl Desk {
                             )
                             .text_color(p.status.error),
                         )
-                        .child(self.button(
-                            "steer",
-                            I::Zap,
-                            if compact { "" } else { "Steer" },
-                            Do::Send(true),
-                            cx,
-                        ))
+                        .when(
+                            self.data()
+                                .agent(&s.model)
+                                .is_some_and(|a| a.features.iter().any(|f| f == "steer")),
+                            |d| {
+                                d.child(self.button(
+                                    "steer",
+                                    I::Zap,
+                                    if compact { "" } else { "Steer" },
+                                    Do::Send(true),
+                                    cx,
+                                ))
+                            },
+                        )
                     })
+                    .child(self.button(
+                        "agent",
+                        I::Orbit,
+                        if compact {
+                            ""
+                        } else {
+                            self.data()
+                                .agent(&s.model)
+                                .map_or("Agent", |a| a.name.as_str())
+                        },
+                        Do::Open(Menu::Agents),
+                        cx,
+                    ))
                     .child(self.model_button(s, cx))
                     .child(self.primary(
                         "send",
@@ -152,7 +184,30 @@ impl Desk {
                         cx,
                     )),
             );
-        area = area.child(input).child(self.bar.clone());
+        area = area.child(input);
+        if let Some(a) = self.data().agent(&s.model).filter(|a| a.id != "cell") {
+            let u = &s.usage;
+            let mut line = row()
+                .w_full()
+                .justify_center()
+                .gap_3()
+                .child(label(a.name.clone(), p.foreground.secondary));
+            if let Some(scope) = u["scope"].as_str() {
+                line = line.child(label(tr(scope).to_owned(), p.foreground.muted));
+            }
+            for (key, title) in [
+                ("input", "Input"),
+                ("output", "Output"),
+                ("cache", "Cache read"),
+            ] {
+                if let Some(n) = u[key].as_u64() {
+                    line = line.child(label(format!("{} {n}", tr(title)), p.foreground.secondary));
+                }
+            }
+            area = area.child(line.pb_2());
+        } else {
+            area = area.child(self.bar.clone());
+        }
         row()
             .w_full()
             .min_w_0()
@@ -164,6 +219,8 @@ impl Desk {
     fn popup(&self, win: &Window, cx: &Context<Self>) -> AnyElement {
         let p = cx.ink();
         let title = match &self.menu {
+            Menu::Agents => "Agent center",
+            Menu::Links => "Session connections",
             Menu::New => "New session",
             Menu::Dispatch => "Run across projects",
             Menu::Rename => "Rename session",
@@ -183,6 +240,138 @@ impl Desk {
             .p_4();
         let mut choices = Vec::new();
         match self.menu {
+            Menu::Agents => {
+                let data = self.data();
+                content = content
+                    .child(
+                        row()
+                            .gap_2()
+                            .child(glyph(I::Server, 16.))
+                            .child(grow().truncate().child(self.hosts[self.host].name.clone()))
+                            .child(self.button(
+                                "probe-agents",
+                                I::RefreshCw,
+                                "Detect models",
+                                Do::Call(Request::Discover),
+                                cx,
+                            )),
+                    )
+                    .child(label(
+                        tr(if self.current().is_some() {
+                            "Choose the agent for the next turn"
+                        } else {
+                            "Select an installed agent to copy its path"
+                        }),
+                        p.foreground.secondary,
+                    ));
+                for (i, a) in data.agents.iter().enumerate() {
+                    let selected = self.current().is_some_and(|s| a.routes.contains(&s.model));
+                    let cell = col()
+                        .w_full()
+                        .min_w_0()
+                        .gap_1()
+                        .p_3()
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(if selected {
+                            p.accent.text
+                        } else {
+                            p.border.default
+                        })
+                        .child(
+                            row()
+                                .gap_2()
+                                .child(glyph(if selected { I::Check } else { I::Orbit }, 16.))
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(a.name.clone()),
+                                )
+                                .child(label(a.version.clone(), p.foreground.secondary).truncate())
+                                .child(grow())
+                                .when(a.setup.starts_with("https://"), |d| {
+                                    let url = a.setup.clone();
+                                    d.child(
+                                        div()
+                                            .id(("setup-agent", i))
+                                            .cursor_pointer()
+                                            .text_size(px(12.))
+                                            .text_color(p.accent.text)
+                                            .child(tr("Install / update guide"))
+                                            .on_click(move |_, _, cx| {
+                                                cx.stop_propagation();
+                                                cx.open_url(&url)
+                                            }),
+                                    )
+                                }),
+                        )
+                        .child(label(tr(&a.status).to_owned(), p.foreground.secondary).truncate())
+                        .child(label(a.features.join(" · "), p.foreground.muted).truncate())
+                        .when(!a.path.is_empty(), |d| {
+                            let path = if data.root.is_empty() {
+                                a.path.clone()
+                            } else {
+                                a.path
+                                    .strip_prefix(&data.root)
+                                    .map_or_else(|| a.path.clone(), |suffix| format!("~{suffix}"))
+                            };
+                            d.child(label(path, p.foreground.muted).truncate())
+                        });
+                    if let Some(route) = a.routes.first() {
+                        let action = if self.current().is_none() {
+                            Do::Copy(a.path.clone())
+                        } else if selected {
+                            Do::Open(Menu::Model)
+                        } else {
+                            Do::Change("model".into(), route.clone())
+                        };
+                        content = content.child(
+                            click(("agent-choice", i), action, cx)
+                                .w_full()
+                                .flex_shrink_0()
+                                .rounded_lg()
+                                .hover(move |d| d.bg(p.interaction.hover))
+                                .child(cell),
+                        );
+                    } else {
+                        content = content.child(cell.flex_shrink_0());
+                    }
+                }
+            }
+            Menu::Links => {
+                let q = self.field.read(cx).value().trim().to_lowercase();
+                content = content
+                    .child(label(
+                        tr("Linked agents can read and message each other"),
+                        p.foreground.secondary,
+                    ))
+                    .child(Input::new(&self.field));
+                for peer in self.data().sessions.iter().filter(|s| {
+                    s.id != self.id
+                        && !s.archived
+                        && format!("{} {}", s.title, s.id).to_lowercase().contains(&q)
+                }) {
+                    let linked = self.data().links.contains(&peer.id);
+                    choices.push((
+                        if linked { I::X } else { I::Plus },
+                        format!(
+                            "{} · {} · {}",
+                            if linked {
+                                tr("Disconnect")
+                            } else {
+                                tr("Connect")
+                            },
+                            peer.title,
+                            clip(&peer.id, 8)
+                        ),
+                        Do::Call(Request::Link {
+                            id: self.id.clone(),
+                            peer: peer.id.clone(),
+                            connected: !linked,
+                        }),
+                    ));
+                }
+            }
             Menu::New | Menu::Rename | Menu::Find => {
                 let value = self.field.read(cx).value().to_string();
                 if self.menu == Menu::New {
@@ -346,6 +535,7 @@ impl Desk {
                 )));
             }
             Menu::Actions => {
+                choices.push((I::Orbit, "Agent center".into(), Do::Open(Menu::Agents)));
                 if let Some(s) = self.current() {
                     choices.push((
                         I::Boxes,
@@ -390,6 +580,13 @@ impl Desk {
                                 Do::Change("archived".into(), (!s.archived).to_string()),
                             ),
                         ]);
+                    }
+                    if self
+                        .data()
+                        .agent(&s.model)
+                        .is_some_and(|a| !a.features.iter().any(|f| f == "compact"))
+                    {
+                        choices.retain(|(_,_,action)|!matches!(action,Do::Call(Request::Submit{mode,..}) if mode=="compact"));
                     }
                     for e in &self.data().extensions {
                         if matches!(e.slot.as_str(), "panel" | "prompt") {
@@ -577,6 +774,13 @@ impl Render for Desk {
         } else {
             header = header
                 .child(grow().child(tr("Overview")))
+                .child(self.button(
+                    "header-agents",
+                    I::Orbit,
+                    "Agent center",
+                    Do::Open(Menu::Agents),
+                    cx,
+                ))
                 .child(self.button(
                     "header-providers",
                     I::Boxes,

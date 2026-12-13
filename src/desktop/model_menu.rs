@@ -109,6 +109,12 @@ impl Desk {
             .models
             .iter()
             .filter(|name| {
+                self.current().is_none_or(|s| {
+                    data.agent(&s.model)
+                        .is_none_or(|a| a.routes.contains(*name))
+                })
+            })
+            .filter(|name| {
                 let text = if let Some(c) = data.catalog.metadata.get(*name) {
                     format!("{name} {} {} {}", c.provider, c.id, c.display)
                 } else {

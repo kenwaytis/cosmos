@@ -40,4 +40,4 @@ schema = '{"type":"object","properties":{},"additionalProperties":false}'
 
 Test a panel or prompt from a terminal with `cosmos action SESSION_ID project_health`. The included Rust example `cargo build --release --example brief` reads the draft and supplies a structured review request. Install that executable on the host PATH; register with `name = "brief"`, `slot = "prompt"`, `description = "Prepare a review"`, `command = "brief"` under a new `[[extensions]]`.
 
-GUI slots are intentionally declarative. They cannot inject arbitrary GPUI elements, execute a remote shared library in the desktop process, or observe all internal events. External clients that need custom views can consume the [host protocol](architecture.md#wire-contract-v3). This is not a Pi TypeScript or DSH Cordis compatibility layer.
+GUI slots are intentionally declarative. They cannot inject arbitrary GPUI elements, execute a remote shared library in the desktop process, or observe all internal events. External clients that need custom views can consume the [host protocol](architecture.md#wire-contract-v4). This is not a Pi TypeScript or DSH Cordis compatibility layer.

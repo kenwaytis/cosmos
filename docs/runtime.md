@@ -1,0 +1,86 @@
+# Cosmos v0.6.0-rc.1 — Agent Runtime System
+
+**对话属于 Cosmos，执行属于 Agent，协作不专属于任何 Agent。** 这是[预发行候选版](https://github.com/kenwaytis/cosmos/releases/tag/v0.6.0-rc.1)，不是稳定版。二进制和 SSH 协商版本均为 `0.6.0-rc.1`。
+
+## 开始使用
+
+1. 按下文先备份和升级。使用 `cosmos agents` 或打开概览的 **Agent 中心 → 检测模型**。探测在所选 Host 执行，会启动本机原生 CLI；只在可信环境使用。路径、版本和协议成功不等于认证、配额或具体模型可用。安装、更新需按中心的官方指南在**目标机**操作，重启 Host 刷新 PATH。没有自动执行包管理器或改写登录文件的功能。
+2. 输入区的执行器按钮选择下一轮的 Agent；再用旁边的模型按钮选择该 Agent 公开的模型及参数。点击当前执行器也可打开模型选择。原生默认表示未显式指定模型。当前运行中的 Turn 不换执行器。排队的输入在取出时使用当时的选择，不是提交时的快照。外部 Agent 目前使用文本输入，输入 `!` 仍然直接在 Host 运行用户命令。
+3. 模型中心负责 **Cosmos Cell** 的供应商、账户与参数。可在 `config.toml` 顶层设 `cell = false`，无需 `[[models]]`，重启 Host 生效。禁用时不打开 Cell 凭据库、不刷新账户；已有 Cell 对话可以切换到其他 Agent。
+4. 使用输入区 `@` 按钮按标题或 ID 搜索同一 Host 上的会话，点击建立或解除双向连接。连接将允许双方读取对方当前路径及收件，**不是仅引用一条消息**。命令行 `cosmos link A B` / `cosmos link A B --remove`。Agent 创建的会话同样可从侧栏进入、回答审批、排队、取消或停止。
+
+[浅色对话](runtime/conversation.png) · [深色对话与统计](runtime/dark.png) · [Agent 中心](runtime/agent-center.png) · [连接](runtime/dark-links.png) · [Cove + 自定义强调色](runtime/cove-links.png)
+
+## 数据与执行路径
+
+```text
+GPUI / CLI ──协议 4── 本机 IPC 或 SSH relay ── Host Engine
+  Snapshot / Live / Entry      │  admission → Turn → completion
+                               ├─ Registry / Adapter → Cell | Pi | Codex | Claude
+                               ├─ Store → JSONL v2 树、队列、原生游标、收件凭据
+                               └─ Network → direct links / SSH grant / reverse mailbox
+```
+
+- `src/lib.rs` 暴露 AgentInfo、能力目录、请求和通用快照；Desktop 不处理具体 CLI 协议。`src/engine.rs` 负责排他 Worker、队列、审批与停止；`src/engine/runtime.rs` 负责发现、能力、冻结 Turn 和统一分派。Cell 是进程内路径，原有模型、缓存、工具、压缩和提问由 `cell_turn` 调用。`src/engine/runtime/drivers.rs` 的结构化事件归一为 draft、assistant/call、tool、question、notice、error 等，不采集终端、ANSI 或私有思维链。新增执行器需要扩展静态注册表和适配器，不提供动态加载任意驱动的 ABI。
+- `src/store.rs` 保留原有 JSONL 树、分支游标、原子助手/工具组及增量投影。选择模型使用独立路由 `agent:pi/`、`agent:codex/`、`agent:claude/`，斜杠之后可以是发现的模型 ID；Cell 路由沿用原名。每轮输入在出队的同一条 Append 中记录 `executor/model/effort/fast`，外部回复保留已报告的 `actual_model`、用量及成功完成时的私有原生标识。不可用数据不推算。原始 native 标识和用量包不发往 Desktop。
+- 成功回复建立一次性 `(executor → native, seq)` 恢复点；同执行器下次出队即消费它，崩溃或停止后不会错误重用可能已有副作用的会话。其他执行器的游标独立。切回时只交接游标后新增可见历史；Pi 文件缺失直接新建，其他恢复异常会报告失败，下次输入重新交接，不自动重试可能已有副作用的执行。**跳转、编辑和分叉清除全部原生游标**，包括跳回旧分支：宁可重建上下文，也不从另一条路径延续。Host 重启按日志重建相同规则。失败的部分输出不进入交接。
+- 交接仅选择当前祖先路径的公开文本和工具结果，不创建历史原生工具调用。预算参考发现的上下文容量和当前输入字节量；未知窗口采用保守的 32 KiB 启发式基数而非声称知道真实剩余 token。短历史完整，超长历史保留首个需求和近期片段，按索引跳过旧正文并提示可用 `read_session`。非语义总结，不自动生成 Git 状态、迁移附件或恢复未提交文件。Cell 使用自己的分支上下文与摘要机制。分叉不会回滚文件；并行写入请自行准备独立 worktree。
+
+| 执行器 | 实际路径 | 重要差异 |
+|---|---|---|
+| Cosmos Cell | Rust 原有模型循环 | 图像、工具、提问、手动压缩、工具边界 steer 和 Cell 指标。|
+| Pi | `--mode rpc`，原生 `--session` 文件 | 模型、思考档、工具、文本型扩展交互、手动压缩、abort；临时 `-e` 扩展提供通信工具。不是完整 TUI 扩展宿主。|
+| Codex | `app-server` stdio | initialize、model/list、account/read、thread/start/resume、turn/start/interrupt、Items、命令/文件/权限、简单 MCP 单次批准与问答；按模型声明提供 effort 和 Fast。未知审批不放行。|
+| Claude Code | 双向 Stream JSON + control request | `--resume`、部分文本流、工具结果、can_use_tool、基础 AskUserQuestion、interrupt、MCP、原生模型别名与 effort。保留原生第三方配置。参考 SDK 的控制响应格式，不另装 SDK、Python 或 Node 应用层。|
+
+外部 CLI 按轮启动并恢复原生存储，**不是**每会话常驻进程池。停止先发协议中断，随后关闭 stdin、限时等待并回收直接子进程；不能保证所有第三方扩展孙进程都退出。外部 `steer` 和协作收件使用下一轮队列，不在运行中直接注入。外部指标仅显示原生最后请求或最后一轮上报值：各家 input 是否包含缓存定义不同，不能相加比较。未做统一外部缓存比率、推理摘要、结构化补丁审阅或完整复杂审批表单。审批只处理原生 CLI 发出的请求，不替代其已有信任配置。
+
+## 通信与授权
+
+`src/peer.rs` 定义四个工具及轻量 stdio MCP 前端（Claude / Codex）。Pi 使用 `src/peer.mjs`，Cell 直接调用。`src/engine/network.rs` 根据每轮随机能力标识查找发送方，拒绝过期能力，不能用工具参数指定发送人。连接保存在 Host 的 `links.json`，不做图遍历。授权边界是 Host API，不是操作系统沙箱：能任意执行同用户命令或读主目录的 Agent 仍可访问该用户资源。不要向不可信任务提供此权限。连接会分享可见工具结果，注意其中可能包含的敏感内容。
+
+- `list_sessions`：自己、直接相连的会话、状态、可用执行器与路由、授权的远端。设置 `host` 可查询对应授权端点。
+- `read_session(session?, after?, limit?)`：默认自己，当前活动分支的公开条目；按节点 ID 翻页，每页 1–50 条，单条有截断。不提供任意原生日志或私有推理。
+- `start_session(agent, model?, message, key, wait?, host?)`：本地在当前工作区建立独立会话并连接；远程必须指定已授权的预留端点。`send_message(session, message, key, wait?, host?)`：向已有端点收件队列提交。保留 `from/agent/message_id/host/chain`，树上是 `peer`，不是可编辑的用户消息。原生只接收用户文本的协议使用明确标记的协作信封。
+- 每次逻辑操作使用唯一的 `key`，重试复用同一 key。收件凭据随 Enqueue 回放；同键不同消息会拒绝。`wait` 为秒，0 异步，最长 110；等待目标空闲后，取消息节点后至下次输入前的最后文本回复。停止发送者取消等待，不撤销对方已收到的任务。超时或断线后先查状态，必要时用原键重试。目标正在运行则排队；重启后未完成的队列需 `cosmos resume ID`，不重复执行已经取出的工具。撤权会阻止下一次待投递消息出队；不追回已交付历史。
+- 本地等待边只在等待期间存在，检测循环；因果链防重复传播，深度保护 12 跳，按因果来源限制 60 秒内突发创建 12 个会话。不是总工具调用上限。没有跨机全局等待图，不保证任意分布式死锁检测。没有中央监督者、隐式主从或工作流 DSL。
+
+### 连接两台 Host
+
+只在相互信任的系统账户上使用。SSH 账户本身有远端用户权限。Desktop 的 `[[hosts]]` **不授予** Agent 权限。`src/engine/network/ssh.rs` 使用显式的会话对和单独的随机授权值。以下步骤由操作者执行，不能把密钥放进对话、Git 或日志。
+
+1. 在主动端 Host `config.toml` 中配置 `[[hosts]]`，如 `name="arch"`、`ssh="user@machine"`。Linux x86_64 和 ARM64 留空 `binary` 即可自动部署同版 Host；手动安装时指定 `binary="/absolute/path/to/cosmos"` 并自行同步升级。确认非交互 SSH 的 PATH 能找到远端 Agent；必要时用一个仅设置 PATH 并 `exec` 的包装脚本。验证 `cosmos -H arch agents`。不要复制登录文件。
+2. 为会话 A、B 选取已有 ID（12 或 32 位十六进制），或在 B 预留一个全新随机 32 位十六进制 ID 用于远端创建。每一对生成独立的随机授权值（至少 32 个随机字节编码成十六进制），经已有安全通道分别写入两端私有 `COSMOS_HOME/peer-hosts.json`，文件仅限本人读写。示例占位符不能直接使用。
+
+主动端 A：
+```json
+[{"session":"A_ID","host":"arch","peer":"B_ID","key":"PAIR_SECRET","dial":true}]
+```
+被动端 B：
+```json
+[{"session":"B_ID","host":"windows","peer":"A_ID","key":"PAIR_SECRET","create_in":"/absolute/trusted/repo"}]
+```
+
+3. B 的 `create_in` 仅在允许 A 在指定目录创建 B 时提供；不给此字段则只能联系既有 B。每个 `(session, host)` 只允许一个端点，不自动允许新会话访问其他 Host。拨号端约每 5 秒检查连接；反向请求通过 SSH 长轮询信箱返回，不要求 Windows 监听公网或向目标机分发 SSH 密钥。两端 Host 可以脱离 GUI 运行。每对仅一个反向在途请求；信箱在内存中，远端持久收件之前的网络失败需要调用者重试。
+4. 查看和撤销请直接编辑两端授权文件并移除相应条目（空数组 `[]`）；每次授权检查重读，目标正在执行的操作不会自动停止。该文件尚无专用 GUI 编辑器。受信任 Host 操作者始终可管理本机全部会话。
+
+## 升级与回退
+
+先备份各机整个 `COSMOS_HOME`，退出桌面，待工作完成后用旧程序 `cosmos shutdown`，统一升级 Desktop、CLI、Host 到协议 **v4**。v3 帧会明确拒绝。日志延续 v2，无批量重写；老记录没有 executor 的按原有 Cell 历史处理。新字段和 `peer` 节点不能保证旧程序按新语义执行，勿对新写入的目录降级运行，回退请用备份副本。原有尾部恢复和异常日志保护继续使用。手工模型名现保留 `agent:` 前缀，扩展名不能与四个通信工具重复；冲突时报配置错误，需人工更名。切换 `cell`、安装 CLI 或改 PATH 后重启 Host。原生会话仍在各工具各自目录，Cosmos 备份不等于原生备份。
+
+## 设计参照
+
+- [Mira 会话](https://mirasim.ai/docs/sessions) 与 [原生 CLI](https://mirasim.ai/writing/claude-code-codex-opencode-gui)：参考可见会话、自由选择和平行队列。未获得其私有源码或完成竞品实机验证。
+- [T3 Code 交接预算](https://github.com/pingdotgg/t3code/blob/9c07e7f3/packages/provider-core/src/server/handoffBudget.ts)、[Codex Adapter](https://github.com/pingdotgg/t3code/blob/9c07e7f3/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts)：参考原生身份和恢复边界；没有照搬固定 token 上限或整套服务层。
+- [Orca 切换源码](https://github.com/stablyai/orca/blob/280cd5c1/src/renderer/src/components/native-chat/session/options/structured/use-native-chat-harness-switch.ts)、[worktree 模型](https://orca.dev/docs/model/worktrees)：区分下一轮选择与当前执行，文件隔离独立于对话树。
+- [Pi RPC](https://github.com/earendil-works/pi/blob/e029fe4c2/packages/coding-agent/src/modes/rpc/rpc-types.ts)、[Claude SDK 控制层](https://github.com/anthropics/claude-agent-sdk-python/blob/fbab8c5/src/claude_agent_sdk/_internal/query.py)、[Codex](https://github.com/openai/codex/tree/main/codex-rs/app-server)：后者以本机 `codex app-server generate-json-schema` 生成的协议和实际回调为准。
+## RC1 开发期间的验收记录（改为正式预发行版本号前，非全矩阵通过）
+
+- Windows x64，Pi 1.10.0、Codex 0.177.4、Claude Code 2.1.346。独立 Git 目录和独立 Cosmos 配置；复用该机已有模型登录。四个执行器分别使用 read / Read / commandExecution 读取临时 marker 文件并第二轮复述。Codex 未登录时实际返回 401，登录后重试；拒绝命令未读取文件，只批准单次限定路径的 Get-Content 后读取成功。Claude 原生配置返回 `deepseek-flash`，无需另建 Cell 供应商。Pi 原生配置另有一个无关 MCP 服务启动告警，事件保留，未阻止 RPC 测试。
+- 四种执行器均实际停止并保留另一条输入，`resume` 后四次都收到 `RESUMED`。Cell → Codex → Claude → Pi → Cell 同会话保留随机 marker；另测运行中从 Cell 切换、排队 Codex，回复身份顺序正确。Pi → Claude → Pi 保留原单词和新代码；日志中观察到 Pi、Claude、Codex 各自在多轮复用相同原生标识。约 46,000 字符的 shell 输出后切到 Claude 仍能回答首轮 `JASMINE`。没有对所有模型窗口极限、原生压缩和失效恢复做破坏性验证。
+- 同一 ROOT 节点后建立 Pi 的 ZEBRA 兄弟分支，分别跳回 ROOT 用 Pi、Claude、Codex 回答，均只答 ROOT。13 个节点的树能跳回 ZEBRA。重启 Host 后混合回复身份仍在；重启 GPUI 能打开原会话。单元测试覆盖原生租约、宕机重放与分叉清除。未对每个适配器进行每一种崩溃点注入。
+- Cell → Codex 创建收到 PEAR；Codex → Claude 经单次 MCP 审批收到 JADE；Claude → 已连接 Pi 经单次审批收到 TULIP。Pi 读未连接会话被拒。Cell 等待用户回答时，Pi 来信保留 1 条队列，回答 BLUE 后出现独立 `peer` 节点并继续运行；这次 Cell 再答 BLUE，未遵照同伴要求改答 SKY。只认定顺序投递通过，不保证 Agent 会服从另一个 Agent。循环等待与突发限流由自动化测试覆盖，未实机压测大规模递归。
+- 实际 Windows ↔ Arch Linux x86_64，两个 Host 都 `cell=false`，没有连接 Desktop。通过独立 SSH 目录部署。Windows Pi 建立 Linux Pi 并收到 PLUM，Linux Pi 反向请求得到 VIOLET。撤销授权后发送被拒；重新授权、重复同一键两次均得到 DAISY，接收日志只出现一次。只中断测试专用 SSH 信箱进程后自动重连，Linux 成功分页读取获授权的 Windows 历史。Linux Codex 0.147.0 可建会话但原生令牌刷新失败，未在目标机重登；Linux Claude 仅探测。未实测长时网络分区或机器断电。
+- 真实 GPUI 查看浅色/深色及 Cove + 个人强调色；操作 Agent 中心、Claude 模型/思考档入口、连接和解除，观察混合历史和状态栏。截图来自该测试工作区。Windows 原生主题探针通过；非全部窗口尺寸、语言和主题的逐项人工验收。轻载时一次 Windows 工作集快照：Desktop 约 81 MiB，Host 约 22 MiB，不含外部子进程；非峰值、无吞吐或延迟基准。
+- `cargo test --locked`：87 通过，1 个原生测试默认忽略；单独 `cargo test --locked --bin cosmos-desktop` 28 通过，另以 `native_windows_keep -- --ignored --test-threads=1` 运行该探针通过。`cargo clippy --locked --all-targets -- -D warnings`、Windows release、Linux x86_64 和 aarch64 musl Host 交叉构建通过。Linux x86_64 包中二进制实际运行过；ARM64 仅构建，macOS 未构建。安装器未覆盖安装到用户系统。正式预发行构建结果另见 [Actions](https://github.com/kenwaytis/cosmos/actions/workflows/ci.yml)。
+- 重跑最小实机切换测试：对已配置的专用 `COSMOS_HOME` 执行 `python scripts/runtime-smoke.py <cosmos可执行文件> <可信测试工作区> --routes <Cell路由> agent:codex/ agent:claude/ agent:pi/ <Cell路由>`。需要登录、会产生模型费用和真实会话；脚本不自动授予工具权限。最终候选的 5 轮和兄弟分支检查均通过。

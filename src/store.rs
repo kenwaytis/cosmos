@@ -62,6 +62,7 @@ enum Event {
     },
 }
 struct Index {
+    text_bytes: usize,
     at: i64,
     label: String,
     parent: i64,
@@ -84,6 +85,9 @@ struct Journal {
     nodes: Vec<Index>,
     seq: i64,
     end: u64,
+    // A native cursor is a single-use lease, not a property of an ancestor.
+    receipts: BTreeMap<String, String>,
+    native: BTreeMap<String, (String, i64)>,
     poisoned: bool,
 }
 fn encode(row: &impl Serialize) -> Result<Vec<u8>> {
@@ -173,6 +177,8 @@ impl Journal {
             queue: vec![],
             queue_high: 0,
             nodes: vec![],
+            receipts: BTreeMap::new(),
+            native: BTreeMap::new(),
             poisoned: false,
         };
         loop {
@@ -269,6 +275,16 @@ impl Journal {
                         e.id == self.nodes.len() as i64 + 1 && e.parent == s.head,
                         "invalid node or parent"
                     );
+                    if let Some(agent) = e.data["executor"].as_str() {
+                        if position == 0 && take.is_some() && e.kind != "command" {
+                            self.native.remove(agent);
+                        }
+                        if e.kind == "assistant"
+                            && let Some(native) = e.data["native"].as_str()
+                        {
+                            self.native.insert(agent.into(), (native.into(), seq));
+                        }
+                    }
                     let preview = if e.kind == "call" {
                         format!(
                             "{} {}",
@@ -286,6 +302,7 @@ impl Journal {
                         s.usage = e.data["usage"].clone();
                     }
                     self.nodes.push(Index {
+                        text_bytes: e.text.len(),
                         at: e.at,
                         label: String::new(),
                         parent: e.parent,
@@ -332,6 +349,7 @@ impl Journal {
                         && s.state != "running",
                     "invalid Head transition"
                 );
+                self.native.clear();
                 s.head = id;
                 s.branch = seq;
                 s.last = seq;
@@ -351,6 +369,7 @@ impl Journal {
                             && s.state != "running",
                         "invalid edit"
                     );
+                    self.native.clear();
                     s.head = id;
                     s.branch = seq;
                     s.last = seq;
@@ -365,6 +384,15 @@ impl Journal {
                 }
                 ensure!(item.id > self.queue_high, "duplicate queue key");
                 self.queue_high = item.id;
+                if item.mode == "peer" {
+                    let v: Value = serde_json::from_str(&item.text)?;
+                    self.receipts.insert(
+                        v["message_id"].as_str().context("missing id")?.into(),
+                        crate::context::fingerprint(
+                            v["message"].as_str().context("missing message")?,
+                        ),
+                    );
+                }
                 self.queue.push((item, images));
                 self.queue.sort_by_key(|(p, _)| (p.mode != "steer", p.id));
             }
@@ -506,7 +534,7 @@ impl Journal {
         ids.retain(|&id| {
             matches!(
                 self.node(id).kind.as_str(),
-                "user" | "assistant" | "call" | "summary" | "tool"
+                "user" | "peer" | "assistant" | "call" | "summary" | "tool"
             )
         });
         if let Some(i) = ids.iter().rposition(|&id| self.node(id).kind == "summary") {
@@ -899,6 +927,9 @@ impl Store {
             start,
         })
     }
+    pub fn next_pending(&self, id: &str) -> Result<Option<&Pending>> {
+        Ok(self.log(id)?.queue.first().map(|(p, _)| p))
+    }
     pub fn pending(&self, id: &str) -> Result<Vec<Pending>> {
         Ok(self.log(id)?.queue.iter().map(|(p, _)| p.clone()).collect())
     }
@@ -907,7 +938,97 @@ impl Store {
         ensure!(l.queue.iter().any(|(p, _)| p.id == key), "already started");
         l.commit(Event::Drop(key))
     }
+    pub fn received(&self, id: &str, key: &str, msg: &str) -> Result<bool> {
+        let Some(hash) = self.log(id)?.receipts.get(key) else {
+            return Ok(false);
+        };
+        ensure!(
+            *hash == crate::context::fingerprint(msg),
+            "Key reused for different message"
+        );
+        Ok(true)
+    }
+    pub fn cursor(&self, id: &str, agent: &str) -> Result<Option<(String, i64)>> {
+        Ok(self.log(id)?.native.get(agent).cloned())
+    }
+    // Page over visible owners, retaining any contiguous call nodes needed to
+    // reconstruct the owner. Never decode the rest of a long journal.
+    pub fn page(&self, id: &str, after: i64, limit: usize) -> Result<ReadPlan> {
+        let l = self.log(id)?;
+        let mut count = 0;
+        let path = l
+            .path_to(l.session.head, 0)
+            .into_iter()
+            .filter(|n| {
+                *n > after
+                    && matches!(
+                        l.node(*n).kind.as_str(),
+                        "user"
+                            | "peer"
+                            | "assistant"
+                            | "tool"
+                            | "summary"
+                            | "output"
+                            | "error"
+                            | "call"
+                    )
+            })
+            .skip_while(|n| l.node(*n).kind == "call")
+            .take_while(|n| {
+                if l.node(*n).kind != "call" {
+                    count += 1;
+                }
+                count <= limit
+            })
+            .collect();
+        Ok(l.plan(path))
+    }
+    /// Only fetch public owners; multi-megabyte private attachments and
+    /// discarded tool results must not scale with the size of a long branch.
+    /// The running input is supplied separately and never replayed here.
+    pub fn handoff(&self, id: &str, after: i64, budget: usize) -> Result<(ReadPlan, bool)> {
+        let l = self.log(id)?;
+        let head = l.node(l.session.head);
+        let mut ids = l.path_to(head.parent, after);
+        ids.retain(|id| {
+            l.node(*id).text_bytes > 0
+                && matches!(
+                    l.node(*id).kind.as_str(),
+                    "user" | "assistant" | "summary" | "peer" | "tool" | "output" | "error"
+                )
+        });
+        let first = ids.iter().copied().find(|n| l.node(*n).kind == "user");
+        let mut left = budget.saturating_mul(2);
+        let mut omitted = false;
+        ids.reverse();
+        ids.retain(|id| {
+            if Some(*id) == first {
+                return true;
+            }
+            if left == 0 {
+                omitted = true;
+                return false;
+            }
+            left = left.saturating_sub(l.node(*id).text_bytes.min(budget / 4) + 24);
+            true
+        });
+        ids.reverse();
+        Ok((l.plan(ids), omitted))
+    }
+    pub fn history(&self, id: &str, after: i64) -> Result<ReadPlan> {
+        let l = self.log(id)?;
+        Ok(l.plan(l.path_to(l.session.head, after)))
+    }
+    #[cfg(test)]
     pub fn take(&mut self, id: &str, steer_only: bool) -> Result<Option<Pending>> {
+        self.admit(id, steer_only, Value::Null)
+    }
+    pub fn admit(
+        &mut self,
+        id: &str,
+        steer_only: bool,
+        mut data: Value,
+    ) -> Result<Option<Pending>> {
         let l = self.writer(id)?;
         let Some((p, images)) = l
             .queue
@@ -922,15 +1043,26 @@ impl Store {
             "compact" => "notice",
             _ => "user",
         };
-        let data = if images.is_empty() {
-            Value::Null
+        if !images.is_empty() {
+            data["images"] = json!(images);
+        }
+        let kind = if p.mode == "peer" {
+            data["source"] = serde_json::from_str::<Value>(&p.text)?;
+            "peer"
         } else {
-            json!({"images":images})
+            kind
         };
         l.append(
             Entry {
                 kind: kind.into(),
-                text: p.text.clone(),
+                text: if kind == "peer" {
+                    data["source"]["message"]
+                        .as_str()
+                        .context("missing peer message")?
+                        .into()
+                } else {
+                    p.text.clone()
+                },
                 data,
                 at: now(),
                 ..Default::default()

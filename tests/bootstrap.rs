@@ -60,6 +60,9 @@ fn interrupted_install_and_repair() {
             writeln!(stdin, "{}", serde_json::to_string(&(VERSION, req)).unwrap()).unwrap();
             let reply: Reply = serde_json::from_str(&lines.next().unwrap()).unwrap();
             assert!(reply.error.is_empty(), "{}", reply.error);
+            if reply.snapshot.is_some() {
+                assert_eq!(reply.host_version, version);
+            }
         }
         drop(stdin);
         assert!(child.wait().unwrap().success());

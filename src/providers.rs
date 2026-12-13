@@ -178,10 +178,14 @@ pub struct Providers {
     pub http: Client,
 }
 impl Providers {
-    pub fn new() -> Result<Self> {
+    pub fn new(cell: bool) -> Result<Self> {
         Ok(Self {
             state: Arc::new(Mutex::new(State {
-                vault: Vault::load()?,
+                vault: if cell {
+                    Vault::load()?
+                } else {
+                    Vault::default()
+                },
                 ..Default::default()
             })),
             gate: Default::default(),
@@ -211,6 +215,9 @@ impl Providers {
             .context("Configure a DeepSeek API key on this host")
     }
     pub fn available(&self, cfg: &Config) -> (Catalog, Vec<Model>) {
+        if !cfg.cell {
+            return (Catalog::default(), vec![]);
+        }
         let state = self.lock();
         let v = &state.vault;
         let mut cat = Catalog {

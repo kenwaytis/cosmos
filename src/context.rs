@@ -315,12 +315,15 @@ pub fn project(
             if recent > budget / 3 || retained_bytes > 20 * 1024 * 1024 {
                 break;
             }
-            if matches!(e.kind.as_str(), "assistant" | "user") {
+            if matches!(e.kind.as_str(), "assistant" | "user" | "peer") {
                 cut = i;
             }
         }
         // Never summarize away an unanswered prompt, especially an image.
-        if let Some(last) = entries.last().filter(|e| e.kind == "user") {
+        if let Some(last) = entries
+            .last()
+            .filter(|e| matches!(e.kind.as_str(), "user" | "peer"))
+        {
             ensure!(
                 cost(last) < budget
                     && entries.len() > 1

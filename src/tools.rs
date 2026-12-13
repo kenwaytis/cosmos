@@ -59,6 +59,13 @@ pub fn definitions(cfg: &Config) -> Vec<Value> {
             }}}
         }}),
     );
+    for tool in peer::tools() {
+        add(
+            tool["name"].as_str().unwrap(),
+            tool["description"].as_str().unwrap(),
+            tool["inputSchema"].clone(),
+        );
+    }
     for e in cfg.extensions.iter().filter(|e| e.slot == "tool") {
         add(
             &e.name,

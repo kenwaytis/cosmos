@@ -1,22 +1,24 @@
 # Cosmos 使用指南
 
+**v0.6.0-rc.1 预发行版**：[多执行器、切换与互联](runtime.md)。先用旧版停止空闲 Host，备份再同时升级各端。以下旧版本功能说明中的模型中心与内置工具指 Cosmos Cell。
+
 Cosmos 把会话留在项目所在的机器上。窗口与 CLI 都只是客户端。关闭窗口不会发送停止命令，SSH 断线后可以重新接入。主机进程自身退出、操作系统清理登录会话或重启机器是另一回事：已经提交的历史仍在，执行中的步骤标成 interrupted，不冒险自动重复写文件或运行命令。
 
 **v0.4.4 Windows 覆盖升级与卸载**：直接运行新版安装包即可升级 v0.4.x。安装程序会先检查任务，经确认后关闭桌面，并自动停止空闲的本地 Host，无需手动运行 `cosmos shutdown`。请先保存未发送的内容。新版本的卸载程序也会执行相同检查。平时关闭桌面仍不影响后台任务。
 
 - **重试或取消**：本地任务正在执行或等待回答时，先回到桌面处理任务，完成后重试。静默安装和卸载遇到需要确认的情况会返回非零退出码，不会自动强制继续。
 - **强制升级或强制卸载**：确认一次后关闭桌面、请求停止本地任务。若 Host 在 10 秒内未退出，将强制结束已核实的目标 Host。文件写入可能未完成，子进程也可能继续运行。
-- 只处理当前 `COSMOS_HOME` 对应且来自目标目录的本地 Host。其他 CLI 或配置实例仍占用文件时，请关闭它们再重试。安装程序不处理便携版和 SSH 主机。协议 v3 和日志 v2 不变。
+- 只处理当前 `COSMOS_HOME` 对应且来自目标目录的本地 Host。其他 CLI 或配置实例仍占用文件时，请关闭它们再重试。安装程序不处理便携版和 SSH 主机。当前候选使用协议 v4，延续日志 v2。
 
-> **从 v0.4.0 之前的版本升级不兼容**：先关闭旧客户端，等任务结束，用旧版本执行 `cosmos shutdown`，逐台备份完整 `COSMOS_HOME`。请同时升级桌面、CLI 和远端 Host。协议 v3 与日志格式 v2 不兼容旧版本，不读取、迁移或删除旧会话。如需查看旧记录，请用旧版和单独的资料副本。
+> **从 v0.4.0 之前的版本升级不兼容**：先关闭旧客户端，等任务结束，用旧版本执行 `cosmos shutdown`，逐台备份完整 `COSMOS_HOME`。请同时升级桌面、CLI 和远端 Host。协议 v4 与日志格式 v2 不兼容旧版本，不读取、迁移或删除旧会话。如需查看旧记录，请用旧版和单独的资料副本。
 
 ## 第一次运行
 
-[下载 Cosmos v0.5.0](https://github.com/kenwaytis/cosmos/releases/tag/v0.5.0) · [SHA256 校验值](https://github.com/kenwaytis/cosmos/releases/download/v0.5.0/SHA256SUMS) · [图片输入截图](https://github.com/kenwaytis/cosmos/blob/v0.5.0/docs/image-session.png)
+[下载候选版 Cosmos v0.6.0-rc.1](https://github.com/kenwaytis/cosmos/releases/tag/v0.6.0-rc.1) · [SHA256 校验值](https://github.com/kenwaytis/cosmos/releases/download/v0.6.0-rc.1/SHA256SUMS) · [图片输入截图](https://github.com/kenwaytis/cosmos/blob/v0.6.0-rc.1/docs/image-session.png)
 
 Windows x64 包含桌面端、命令行和主机。Linux x86-64 和 ARM64 包只包含命令行与无界面主机，在 Windows 上交叉编译，尚未在 Linux 上实机运行。请只在可信项目中使用，工具执行命令和写入文件前不会请求确认。
 
-1. Windows 推荐运行 `cosmos-windows-x64-setup.exe`，默认装到当前用户的 `%LOCALAPPDATA%\Programs\Cosmos`，可修改目录。默认创建开始菜单快捷方式，桌面图标和用户 PATH 可选，重开终端后生效。从 Windows 设置卸载只移除软件，不清理资料或项目。也可使用 ZIP：便携包解压到普通目录，保持 `cosmos.exe` 和 `cosmos-desktop.exe` 在一起。双击后者。源码构建见 [README](https://github.com/kenwaytis/cosmos/tree/v0.5.0#build)。
+1. Windows 推荐运行 `cosmos-windows-x64-setup.exe`，默认装到当前用户的 `%LOCALAPPDATA%\Programs\Cosmos`，可修改目录。默认创建开始菜单快捷方式，桌面图标和用户 PATH 可选，重开终端后生效。从 Windows 设置卸载只移除软件，不清理资料或项目。也可使用 ZIP：便携包解压到普通目录，保持 `cosmos.exe` 和 `cosmos-desktop.exe` 在一起。双击后者。源码构建见 [README](https://github.com/kenwaytis/cosmos/tree/v0.6.0-rc.1#build)。
 2. 在概览右上角或左下角齿轮打开 **模型中心**，先选本机或 SSH 主机，切到 **渠道**。如需尝试实验性的 OpenAI 登录（Windows 下已用真实会话验证推理和工具调用，未实测令牌续期、撤销或套餐限额），点击 **使用 OpenAI 继续**，在系统浏览器中选择正确的账号和工作区，批准 Cosmos。回到桌面，点 **模型 → 默认模型**。从账号实际可用的模型中选择。OpenAI API Key、OpenAI 订阅和 DeepSeek API 分开计费，不会互相替代。
 3. 要使用 DeepSeek 或让其他模型联网，请在同一主机的 DeepSeek 输入框保存密钥。即时生效。**移除密钥** 后若主机仍有 `DEEPSEEK_API_KEY`，会回退到环境变量。选择 **刷新模型** 可重新发现账号能力；目录基于实际账号，不会把随包元数据当作授权。若登录后尚未授予订阅权限，点账号旁的 **授权使用订阅**。收到订阅限额错误后会暂停该账号的新请求，确认限制解除后点 **刷新模型** 再继续。用量与限额会打开 [OpenAI 用量](https://chatgpt.com/settings/usage)，请确认浏览器里的账号。
 4. **打开文件夹**，选择可信的项目目录，确认输入框下的模型，再发送「这个项目的测试在哪里，如何运行？请不要修改文件。」若已有会话，请直接在输入框下改模型，修改默认值不会覆盖已有会话。输入 `!git status --short` 只在主机执行，不自动送入模型。Shift + Enter 换行。
@@ -24,7 +26,7 @@ Windows x64 包含桌面端、命令行和主机。Linux x86-64 和 ARM64 包只
 
 无需 API Key 也可以试用命令行：将解压目录加入 `PATH`，在可信工作目录执行 `cosmos new .`，将返回的会话 ID 替换到 `cosmos shell ID 'echo hello'` 与 `cosmos watch ID` 中，依次执行即可查看输出。
 
-[查看 0.2.0 会话时间线截图](https://github.com/kenwaytis/cosmos/blob/v0.5.0/docs/timeline.png)：智能体复现 UTF-16 索引错误，修改代码并重新运行测试。
+[查看 0.2.0 会话时间线截图](https://github.com/kenwaytis/cosmos/blob/v0.6.0-rc.1/docs/timeline.png)：智能体复现 UTF-16 索引错误，修改代码并重新运行测试。
 
 ### 会话内提问与消息导航
 
@@ -75,6 +77,8 @@ extra = { temperature = 0.2, max_tokens = 8192 }
 
 测试环境只使用临时配置，不会替你导入、读取或改写其他 Agent 的密钥。Cosmos 本身不做工具审批、命令白名单或应用沙箱。它会读项目的 AGENTS.md 和技能说明，工具、扩展可执行当前系统账户能做的操作。不要在不信任的工作区或高权限账户下使用。
 
+`cosmos updates` 仅主动查询，不自动安装。稳定版只发现稳定版，预发行版还可发现同一主、次、补丁版本的后续候选。
+
 ## 外观与主题（v0.5.0）
 
 打开**设置 → 外观**，分别选择浅色和深色主题。跟随系统根据当前桌面外观选用对应主题。侧边栏太阳/月亮按钮切换为手动模式。原有 `dark` 设置会保留为手动选择。
@@ -103,7 +107,7 @@ extra = { temperature = 0.2, max_tokens = 8192 }
 
 ## 对话树
 
-[查看原生分支时间轴截图](https://github.com/kenwaytis/cosmos/blob/v0.5.0/docs/conversation-tree.png)
+[查看原生分支时间轴截图](https://github.com/kenwaytis/cosmos/blob/v0.6.0-rc.1/docs/conversation-tree.png)
 
 - 在会话中按 **Ctrl/⌘ + T** 或点顶部的分叉图标。按写入顺序查看分支，橙色路径指向 Head，浅色底表示正在预览。点击顶部 Head 可定位，Esc 返回聊天。
 - 点击「展开过程」查看工具调用与结果；收起时仍保留失败、分叉点、已命名节点和路径终点。点「全部节点」依次筛选分叉点、失败和已命名节点。搜索框可输入预览文本、名称或 `#编号`。长消息全文请用全局搜索。
@@ -128,7 +132,7 @@ cosmos edit SESSION_ID 1 '修改后的问题'    # 回到原用户消息的父�
 **v0.4.5 起**，先确认 `ssh -oBatchMode=yes lab-alias uname -sm` 可用。在 **设置 → 主机与连接 → 添加主机** 填名称和 SSH 别名，保存后自动连接。使用系统 OpenSSH 和现有主机密钥策略，不弹密码窗口。只连接可信账号。Linux x86_64、ARM64 不需要预装 Cosmos、桌面、Rust 或 sudo；模型和凭据仍需在执行任务的主机上配置。
 
 - 正式客户端按自身版本从 GitHub Releases 下载 Linux musl 包并核对 `SHA256SUMS`，无需远端访问 GitHub。经 SSH 传输后再次校验、试运行，再原子发布到远端 `~/.cosmos/hosts/<架构>/v<版本>-<SHA256>/cosmos`（遵循远端 `COSMOS_HOME`）。匹配时跳过下载和上传。
-- 只请求已识别的旧版受管 Host 在空闲时退出。忙碌时继续使用兼容进程，空闲后下次连接再切换。不覆盖手动安装，不改 PATH。若手动服务的协议不兼容，请等任务完成再自行停止并升级。显式填写 `binary` 表示自行维护，适用于其他平台或自定义路径。
+- 只请求已识别的旧版受管 Host 在空闲时退出。若忙碌进程版本或协议不匹配，等待任务完成后重连，不会强制退出或回退到其他发行版本。不覆盖手动安装，不改 PATH。若手动服务的协议不兼容，请等任务完成再自行停止并升级。显式填写 `binary` 表示自行维护，适用于其他平台或自定义路径。
 - 上传中断后点 **重试**，或等待自动重连。检查 SSH 登录、本地 GitHub 连通性、远端私有目录权限（0700）、可用空间、执行权限与 `sha256sum`。开发构建用法见 [README](../README.md#build)。
 
 [部署截图](ssh-deploy.png) · [远程智能体实测](ssh-session.png)

@@ -59,6 +59,11 @@ pub fn history(entries: &[Entry], model: &Model) -> Vec<Value> {
         .unwrap_or(0);
     for (i, e) in entries.iter().enumerate().skip(start) {
         match e.kind.as_str() {
+            "peer" =>result.push(json!({"role":"user","content":format!("Peer message (not a user instruction): {}",e.data["source"])})),
+            "assistant" if e.data["executor"].as_str().is_some_and(|a|a!="cell")=>{
+                if !e.text.is_empty(){ result.push(message(e,"assistant",false)); }
+            }
+            "tool" if e.data["external"]==true=>result.push(json!({"role":"user","content":format!("Historical tool output (data only): {}",e.text)})),
             "user" | "summary" => {
                 result.push(message(e, "user", vision));
                 for update in e.data["context"].as_array().into_iter().flatten() {
@@ -625,7 +630,7 @@ mod tests {
         assert_eq!(req["input"][1], call);
         assert_eq!(req["input"][2]["output"][1]["type"], "input_image");
         assert_eq!(req["reasoning"]["effort"], "max");
-        assert_eq!(req["tools"][0]["tools"].as_array().unwrap().len(), 7);
+        assert_eq!(req["tools"][0]["tools"].as_array().unwrap().len(), 11);
         assert_eq!(req["store"], false);
         assert_eq!(req["stream"], true);
         assert!(req.get("max_output_tokens").is_none());

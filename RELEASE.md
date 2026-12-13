@@ -1,15 +1,34 @@
-# Cosmos v0.5.0 — Color Themes
+# Agent Runtime System
 
-- 桌面端新增 12 套内置配色，支持跟随系统、分别指定浅色与深色主题、即时预览和独立强调色。原有浅深偏好会自动保留。
-- 「设置 → 外观」可导入、复制、打开本地主题目录。支持 UTF-8 JSON、按需覆盖、自动热重载及错误恢复，不需重启或修改远程主机。
-- 主会话、输入、Markdown、Diff、提问、工具、对话树、指标和设置共用一份语义配色。主题仅改变颜色，不修改字体和布局。沿用协议 v3 与会话日志 v2。
+**Cosmos 0.6.0-rc.1 is a Release Candidate, not a stable release.** Try it in a separate profile or back up every Host first. For production use, stay on [the latest stable release](https://github.com/kenwaytis/cosmos/releases/latest).
 
-[实机主题画廊](https://github.com/kenwaytis/cosmos/blob/v0.5.0/docs/themes/gallery.png) · [制作和分享](https://github.com/kenwaytis/cosmos/blob/v0.5.0/docs/themes.md) · [JSON Schema](https://github.com/kenwaytis/cosmos/blob/v0.5.0/docs/theme-v1.schema.json)
+Cosmos has grown from a single coding agent into a multi-agent development environment. Start a task with one agent, ask another to review it, then return to the first without copying a transcript between tools. Cosmos owns the conversation; each agent keeps its own execution environment.
 
-## 下载与安装
+## Working with agents
 
-- Windows x64：`cosmos-windows-x64-setup.exe` 为当前用户安装 Desktop、CLI 和 Host；`cosmos-windows-x64.zip` 为便携版。
-- Linux：`cosmos-linux-x86_64-musl.tar.gz`、`cosmos-linux-aarch64-musl.tar.gz` 包含 CLI 与无界面 Host。本次仅交叉构建，未实机运行。
-- 发布文件未签名。下载后用 `Get-FileHash` 或 `sha256sum` 对照 `SHA256SUMS`。仅连接可信账号，文件和命令工具可直接产生副作用。
+- **Four native executors.** Use the built-in Cosmos Cell, Pi over RPC, Codex via its app-server, or Claude Code over bidirectional Stream JSON. Open **Agent Center** on the selected Host to check installed tools and discover models. Choose the executor and model for the next turn in the composer. The current turn continues unchanged.
+- **One conversation, independent branches.** Switch agents within a session. When possible, Cosmos resumes the agent's native session and hands over only the new visible context. Editing, jumping or forking clears resume points so a sibling branch's conversation doesn't follow you. This does **not** roll back files: use separate worktrees for independent edits.
+- **Direct communication.** Use **@** to link sessions. Agents can read a linked session's active branch, send messages, wait for replies or start a separate session without a central coordinator. A link grants two-way access to visible history, including tool output. Only link trusted sessions.
+- **Cross-Host collaboration.** Configure explicit session-pair grants to let agents on different Hosts collaborate over SSH. Adding an SSH destination by itself grants no agent access. The Host keeps working when you close Desktop.
+- **One workspace.** Follow streaming replies, tool activity, supported approvals, questions, queued inputs and stops in the same timeline. Session metrics and the conversation tree remain available across switches. Settings → Appearance includes the 12 built-in themes introduced in 0.5, separate light/dark preferences, accent colors and live reloading of local JSON themes.
 
-[中文指南](https://github.com/kenwaytis/cosmos/blob/v0.5.0/docs/guide.zh.md) · [部署截图](https://github.com/kenwaytis/cosmos/blob/v0.5.0/docs/ssh-deploy.png) · [远程任务截图](https://github.com/kenwaytis/cosmos/blob/v0.5.0/docs/ssh-session.png) · [Verification](https://github.com/kenwaytis/cosmos/blob/v0.5.0/docs/verification.md)
+[Agent Center](https://github.com/kenwaytis/cosmos/blob/v0.6.0-rc.1/docs/runtime/agent-center.png) · [Conversation](https://github.com/kenwaytis/cosmos/blob/v0.6.0-rc.1/docs/runtime/conversation.png) · [Runtime and SSH grants (中文)](https://github.com/kenwaytis/cosmos/blob/v0.6.0-rc.1/docs/runtime.md) · [Theme guide](https://github.com/kenwaytis/cosmos/blob/v0.6.0-rc.1/docs/themes.md)
+
+## Upgrade Desktop and Hosts together
+
+1. Finish active tasks, save drafts and close all clients. On **each machine**, stop idle Hosts with the **old** `cosmos shutdown`. Back up the entire `COSMOS_HOME` (default `~/.cosmos`), including configuration, credentials and sessions. Protect these backups. Back up external agents' native stores separately.
+2. Install **0.6.0-rc.1** on both sides. Host Protocol **v4** is incompatible with v3. The session journal stays at v2; older turns are treated as Cell history. To roll back, restore the backup rather than pointing old binaries at a profile written by the RC.
+3. For managed Linux SSH Hosts, leave `hosts.binary` unset. Desktop checks the installed Host and, if needed, downloads the matching archive and `SHA256SUMS` from **this tag**, not Latest. It installs only the executable. Busy Hosts are not forcibly stopped. If you use a manual binary or service, upgrade and restart it yourself. Reconnect and check Agent Center on the target machine.
+4. `cosmos updates` checks for newer candidates in this release line or a stable successor. It never installs an update. Stable builds ignore prereleases.
+
+## Downloads and validation
+
+- **Windows x64:** run the per-user setup or extract the ZIP and keep both executables together.
+- **Linux x86_64 / ARM64:** the musl archives contain the headless `cosmos` CLI and Host.
+- **macOS Apple silicon:** extract the archive, keep the binaries together and run `./cosmos-desktop`. This is a command-line distribution, not a notarized app bundle.
+
+Verify your download against `SHA256SUMS` with `Get-FileHash`, `sha256sum` or `shasum -a 256`. The packages have no publisher signature. Windows x64 Desktop and Linux x86_64 Host have been exercised on real systems. CI builds and tests do not establish interactive macOS Desktop or physical Linux ARM64 deployment compatibility; those remain unverified.
+
+## Known limitations
+
+External CLIs start per turn, not as permanent workers. Native Steer is incomplete: mid-turn input for external agents is queued for the next turn. External input is text-only; complex approval forms, metrics and interruption behavior vary by tool. Native resume is not guaranteed after a failure, and long handoffs can omit older text. Install, update and authenticate external agents yourself on the execution Host; discovery is not proof of account access. Cross-Host grants require editing `peer-hosts.json` on both sides; there is no grant editor yet. Only use trusted accounts and projects: agent tools can change files and execute commands.

@@ -79,11 +79,16 @@ impl Client {
         }
         progress(HANDSHAKE);
         // A real, read-only round trip through the relay to the daemon, before
-        // the first potentially mutating request. Also works with older v3 peers.
+        // the first potentially mutating request. Check the daemon, not just the relay.
         let reply = timeout(Duration::from_secs(25), client.call(Request::sync("")))
             .await
             .context("Remote Host handshake timed out")?
-            .context("Remote Host handshake failed; check the running Host and protocol version")?;
+            .with_context(|| format!("Remote Host handshake failed; expected Cosmos v{PACKAGE} protocol {VERSION}. Wait for active tasks, then stop any older Host with its own `cosmos shutdown` and retry"))?;
+        ensure!(
+            reply.host_version == PACKAGE,
+            "Remote Host version mismatch: expected v{PACKAGE}, got '{}'. Wait for tasks to finish, stop the old Host and reconnect.",
+            reply.host_version
+        );
         ensure!(
             reply.snapshot.is_some(),
             "Missing Host snapshot during handshake"
@@ -148,7 +153,7 @@ impl Client {
                 progress(FETCH);
                 let bytes = match dev {
                     Some(bytes) => bytes,
-                    None => download(arch).await.with_context(|| format!("Cannot download Cosmos v{PACKAGE} for Linux {arch}; check local GitHub access"))?,
+                    None => download(arch).await.with_context(|| format!("Cannot install Cosmos v{PACKAGE} for Linux {arch} from GitHub; no fallback release will be used"))?,
                 };
                 progress(DEPLOY);
                 timeout(Duration::from_secs(180), self.upload(&bytes))
@@ -222,7 +227,16 @@ pub(super) async fn refresh(socket: Stream) -> Result<Stream> {
         return Ok(socket);
     }
     let mut client = Client::from_local(socket);
-    match client.call(Request::Shutdown).await {
+    let mut result = client.call(Request::Shutdown).await;
+    // v3 has the same idle-only Shutdown. Retry only a definite protocol
+    // rejection from an older managed peer, never a busy or lost reply.
+    if let Err(e) = &result
+        && e.downcast_ref::<Rejected>()
+            .is_some_and(|r| r.0.starts_with("Protocol mismatch."))
+    {
+        result = client.call_protocol(3, Request::Shutdown).await;
+    }
+    match result {
         Ok(_) => {
             drop(client);
             // Shutdown acknowledges before dropping the socket and lock.
@@ -257,6 +271,11 @@ mod tests {
                 .join(format!("{v}-{}", "a".repeat(64)))
                 .join("cosmos")
         };
+        let rc = bin("v0.6.0-rc.1");
+        assert!(upgrade(&bin("v0.5.0"), &rc, &root));
+        assert!(upgrade(&rc, &bin("v0.6.0-rc.2"), &root));
+        assert!(upgrade(&rc, &bin("v0.6.0"), &root));
+        assert!(!upgrade(&bin("v0.6.0"), &rc, &root));
         let current = bin("v0.4.10");
         assert!(upgrade(&bin("v0.4.9"), &current, &root));
         assert!(upgrade(&bin("dev-0.4.10"), &current, &root));

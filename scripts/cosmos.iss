@@ -3,7 +3,10 @@
 AppId=kenwaytis.Cosmos
 AppName=Cosmos
 AppVersion={#Version}
-VersionInfoVersion={#Version}.0
+VersionInfoVersion={#NumericVersion}
+VersionInfoProductVersion={#NumericVersion}
+VersionInfoTextVersion={#Version}
+VersionInfoProductTextVersion={#Version}
 AppPublisher=Cosmos
 AppPublisherURL=https://github.com/kenwaytis/cosmos
 DefaultDirName={localappdata}\Programs\Cosmos

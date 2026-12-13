@@ -32,6 +32,8 @@ enum Menu {
     Rename,
     Model,
     Effort,
+    Agents,
+    Links,
     Actions,
     Settings(Page),
     Panel(String),
@@ -1044,7 +1046,10 @@ impl Desk {
                         path: default.clone(),
                     });
                 }
-                if matches!(menu, Menu::New | Menu::Rename | Menu::Find | Menu::Tree) {
+                if matches!(
+                    menu,
+                    Menu::New | Menu::Rename | Menu::Find | Menu::Tree | Menu::Links
+                ) {
                     self.field.update(cx, |f, cx| {
                         f.set_placeholder(
                             if menu == Menu::Tree {
@@ -1188,6 +1193,7 @@ impl Desk {
                     input: self.editor.read(cx).value().to_string(),
                 });
             }
+            Do::Call(Request::Discover) => self.request(Request::Discover),
             Do::Call(req) => {
                 self.request(req);
                 self.menu = Menu::Closed;
@@ -1310,7 +1316,7 @@ fn main() {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_min_size: Some(size(px(680.), px(500.))),
                     titlebar: Some(TitlebarOptions {
-                        title: Some("Cosmos".into()),
+                        title: Some(concat!("Cosmos ", env!("CARGO_PKG_VERSION")).into()),
                         ..Default::default()
                     }),
                     ..Default::default()

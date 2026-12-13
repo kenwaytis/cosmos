@@ -38,6 +38,7 @@ for dir in "$root/$prefix-"*; do
     bin=$dir/cosmos
     [ -f "$bin" ] || continue
     digest=${dir##*-}
+    [ "$dir" = "$root/$prefix-$digest" ] || continue
     [ "$source" = release ] || [ "$source" = "$digest" ] || continue
     if checksum "$bin" "$digest" && probe "$bin"; then start "$bin" __managed-connect; fi
 done

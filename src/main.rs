@@ -22,6 +22,19 @@ struct Args {
 }
 #[derive(Clone, Subcommand)]
 enum Cmd {
+    #[command(hide = true)]
+    PeerMcp,
+    #[command(hide = true)]
+    PeerTool,
+    /// Check GitHub for a newer compatible release without installing it.
+    Updates,
+    Agents,
+    Link {
+        id: String,
+        peer: String,
+        #[arg(long)]
+        remove: bool,
+    },
     #[cfg(windows)]
     #[command(name = "__maintenance", hide = true)]
     Maintenance {
@@ -327,9 +340,25 @@ async fn execute(args: Args) -> Result<()> {
             let status = maintenance::prepare(action, &directory).await?;
             std::process::exit(status as i32);
         }
+        Cmd::PeerMcp => return peer::serve(false).await,
+        Cmd::PeerTool => return peer::serve(true).await,
         Cmd::Serve => return daemon().await,
         Cmd::Connect => return bridge(false).await,
         Cmd::ManagedConnect => return bridge(true).await,
+        Cmd::Updates => {
+            let update = available_update().await?;
+            if args.json {
+                println!(
+                    "{}",
+                    serde_json::json!({"current":env!("CARGO_PKG_VERSION"), "update":update})
+                );
+            } else if let Some(v) = update {
+                println!("Cosmos v{v}: https://github.com/kenwaytis/cosmos/releases/tag/v{v}");
+            } else {
+                println!("No newer release on this channel.");
+            }
+            return Ok(());
+        }
         Cmd::HostInfo => {
             println!("cosmos {} {VERSION}", env!("CARGO_PKG_VERSION"));
             return Ok(());
@@ -382,6 +411,21 @@ async fn execute(args: Args) -> Result<()> {
             .collect()
     };
     let req = match cmd.clone() {
+        Cmd::Agents => {
+            client.call(Request::Discover).await?;
+            let snap = client
+                .call(Request::sync(""))
+                .await?
+                .snapshot
+                .context("missing catalog")?;
+            println!("{}", serde_json::to_string_pretty(&snap.agents)?);
+            return Ok(());
+        }
+        Cmd::Link { id, peer, remove } => Request::Link {
+            id,
+            peer,
+            connected: !remove,
+        },
         Cmd::Run {
             prompt,
             path: p,

@@ -242,7 +242,7 @@ fn provider_stream_tool_result_and_usage() {
         for i in 0..5 {
             let (mut stream, _) = listener.accept().unwrap();
             let body = provider_request(&stream);
-            assert_eq!(body["tools"].as_array().unwrap().len(), 7);
+            assert_eq!(body["tools"].as_array().unwrap().len(), 11);
             let msg = if i == 0 {
                 let calls = [
                     ("write",json!({"path":"check.txt","content":"你好"})),
@@ -692,7 +692,8 @@ fn initialization_and_changes_are_branch_local_and_replayable() {
     let snapshot = lab.snapshot(id);
     assert_eq!(snapshot.sessions[0].title, "/review first");
     assert_eq!(snapshot.entries.len(), 2);
-    assert!(snapshot.entries[0].data.is_null());
+    assert_eq!(snapshot.entries[0].data["executor"], "cell");
+    assert!(snapshot.entries[0].data.get("context").is_none());
     fs::write(path.join("AGENTS.md"), "changed-agents").unwrap();
     lab.server.kill().unwrap();
     lab.server.wait().unwrap();

@@ -367,6 +367,7 @@ impl Desk {
         let kind = e.kind.as_str();
         let user = kind == "user";
         let (name, color) = match kind {
+            "peer" => ("Agent", p.status.info),
             "user" => ("You", p.foreground.primary),
             "assistant" => (e.data["model"].as_str().unwrap_or("Agent"), p.accent.text),
             "summary" => ("Context summary", p.accent.text),
@@ -399,7 +400,26 @@ impl Desk {
                     .text_size(px(13.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(single_line(&if kind == "assistant" {
-                        model_title(self.data(), name)
+                        let model = e.data["actual_model"]
+                            .as_str()
+                            .filter(|v| !v.is_empty())
+                            .map(str::to_string)
+                            .unwrap_or_else(|| model_title(self.data(), name));
+                        if let Some(agent) = self
+                            .data()
+                            .agent(name)
+                            .filter(|a| !model.starts_with(&a.name))
+                        {
+                            format!("{} · {model}", agent.name)
+                        } else {
+                            model
+                        }
+                    } else if kind == "peer" {
+                        format!(
+                            "{} · {}",
+                            e.data["source"]["agent"].as_str().unwrap_or("Agent"),
+                            clip(e.data["source"]["from"].as_str().unwrap_or_default(), 8)
+                        )
                     } else {
                         tr(name).into()
                     })),

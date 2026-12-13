@@ -450,3 +450,17 @@ Theme file error|主题文件错误|主題檔案錯誤|テーマファイルエ�
 Installed|已安装|已安裝|インストール済み
 Choose a theme to preview it and edit its accent. Copy to edit the JSON.|点击主题可预览和修改强调色。点击复制图标可创建可编辑的 JSON 文件。|點選主題可預覽和修改強調色。點選複製圖示可建立可編輯的 JSON 檔案。|テーマを選んでプレビューし、アクセントカラーを変更できます。コピーすると JSON を編集できます。
 Copy to theme folder|复制到主题文件夹|複製到主題資料夾|テーマフォルダーにコピー
+Agent center|Agent 中心|Agent 中心|エージェントセンター
+Choose the agent for the next turn|为下一轮选择执行器|為下一輪選擇執行器|次のターンのエージェントを選択
+Detect models|检测模型|偵測模型|モデルを検出
+Session connections|会话连接|工作階段連線|セッション接続
+Linked agents can read and message each other|连接后双方可互读历史和发送消息|連線後雙方可互讀歷史和傳送訊息|接続した相手は履歴を読み、メッセージを送信できます
+Last turn|上一轮|上一輪|前回のターン
+Cache read|缓存读取|快取讀取|キャッシュ読み取り
+Connect|连接|連線|接続
+Disconnect|解除连接|解除連線|切断
+Built in|内置|內建|組み込み
+Native config · not checked|使用原生配置 · 未检测|使用原生設定 · 未偵測|ネイティブ設定 · 未確認
+Select an installed agent to copy its path|点按已安装的执行器复制路径|點選已安裝的執行器複製路徑|インストール済みのエージェントを選んでパスをコピー
+peer|协作消息|協作訊息|エージェントのメッセージ
+Install / update guide|安装与更新指南|安裝與更新指南|インストール・更新方法
