@@ -18,67 +18,6 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName as I;
 
-#[derive(Clone, Copy)]
-struct Ink {
-    paper: u32,
-    sidebar: u32,
-    card: u32,
-    fg: u32,
-    dim: u32,
-    soft: u32,
-    line: u32,
-    hover: u32,
-    selected: u32,
-    accent: u32,
-    button: u32,
-    green: u32,
-    red: u32,
-}
-impl Ink {
-    fn palette(dark: bool) -> Self {
-        if dark {
-            Self {
-                paper: 0x191b20,
-                sidebar: 0x14161b,
-                card: 0x20232a,
-                fg: 0xe4e5e9,
-                dim: 0xa5a9b3,
-                soft: 0x898e9b,
-                line: 0x323640,
-                hover: 0x2b2f39,
-                selected: 0x41302a,
-                accent: 0xf29970,
-                button: 0xba5834,
-                green: 0x66c7a4,
-                red: 0xff827c,
-            }
-        } else {
-            Self {
-                paper: 0xfdfcf9,
-                sidebar: 0xf3f2ed,
-                card: 0xffffff,
-                fg: 0x292c2c,
-                dim: 0x666963,
-                soft: 0x81847d,
-                line: 0xe5e4de,
-                hover: 0xecebe5,
-                selected: 0xf7e5d8,
-                accent: 0xa74525,
-                button: 0xba512d,
-                green: 0x258262,
-                red: 0xbb3735,
-            }
-        }
-    }
-    fn status(self, s: &str) -> u32 {
-        match s {
-            "running" => self.green,
-            "failed" | "interrupted" => self.red,
-            "stopped" => self.accent,
-            _ => self.soft,
-        }
-    }
-}
 fn row() -> Div {
     div().flex().flex_row().items_center()
 }
@@ -101,18 +40,11 @@ fn mark(sz: f32) -> impl IntoElement {
 fn glyph(i: I, sz: f32) -> impl IntoElement {
     row().flex_shrink_0().text_size(px(sz)).child(i)
 }
-fn dot(color: u32) -> Div {
-    div()
-        .size(px(7.))
-        .rounded_full()
-        .bg(rgb(color))
-        .flex_shrink_0()
+fn dot(color: Hsla) -> Div {
+    div().size(px(7.)).rounded_full().bg(color).flex_shrink_0()
 }
-fn label(s: impl Into<SharedString>, color: u32) -> Div {
-    div()
-        .text_size(px(12.))
-        .text_color(rgb(color))
-        .child(s.into())
+fn label(s: impl Into<SharedString>, color: Hsla) -> Div {
+    div().text_size(px(12.)).text_color(color).child(s.into())
 }
 fn model_title(data: &Snapshot, name: &str) -> String {
     data.catalog.metadata.get(name).map_or_else(
@@ -120,7 +52,7 @@ fn model_title(data: &Snapshot, name: &str) -> String {
         |c| format!("{} · {}", c.provider, c.display),
     )
 }
-fn model_lines(data: &Snapshot, name: &str, p: Ink) -> Div {
+fn model_lines(data: &Snapshot, name: &str, p: &Ink) -> Div {
     let mut lines = col().min_w_0().flex_1();
     if let Some(c) = data.catalog.metadata.get(name) {
         let n = |v: Option<u64>| v.map_or("—".into(), |n| n.to_string());
@@ -139,7 +71,7 @@ fn model_lines(data: &Snapshot, name: &str, p: Ink) -> Div {
                         n(c.output),
                         if c.vision { tr("Image") } else { "" }
                     ),
-                    p.dim,
+                    p.foreground.secondary,
                 )
                 .truncate(),
             );
@@ -184,6 +116,7 @@ fn age(ms: i64) -> String {
 fn click(id: impl Into<ElementId>, action: Do, cx: &Context<Desk>) -> Stateful<Div> {
     row()
         .id(id)
+        .active(|d| d.bg(cx.ink().interaction.pressed))
         .cursor_pointer()
         .on_click(cx.listener(move |desk, _, win, cx| {
             cx.stop_propagation();
@@ -191,9 +124,6 @@ fn click(id: impl Into<ElementId>, action: Do, cx: &Context<Desk>) -> Stateful<D
         }))
 }
 impl Desk {
-    fn ink(&self) -> Ink {
-        Ink::palette(self.prefs.dark)
-    }
     fn button(
         &self,
         id: impl Into<ElementId>,
@@ -202,7 +132,7 @@ impl Desk {
         action: Do,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let p = self.ink();
+        let p = cx.ink();
         let tip = match icon {
             I::Plus if matches!(action, Do::Attach) => "Attach image",
             I::Plus => "New session",
@@ -216,6 +146,7 @@ impl Desk {
             I::Square => "Stop",
             I::Zap if matches!(action, Do::Send(true)) => "Steer",
             I::SlidersHorizontal if matches!(action, Do::Open(Menu::Effort)) => "Reasoning",
+            I::Copy if matches!(action, Do::Colors(ColorAction::Copy(_))) => "Copy to theme folder",
             I::Copy => "Copy",
             I::GitFork => "Conversation Tree",
             I::ArrowDown => "Jump to latest",
@@ -233,9 +164,9 @@ impl Desk {
             .px_2()
             .gap_2()
             .rounded_md()
-            .text_color(rgb(p.dim))
+            .text_color(p.foreground.secondary)
             .text_size(px(13.))
-            .hover(move |d| d.bg(rgb(p.hover)).text_color(rgb(p.fg)))
+            .hover(move |d| d.bg(p.interaction.hover).text_color(p.foreground.primary))
             .child(glyph(icon, 15.))
             .when(!text.is_empty(), |d| {
                 d.child(div().min_w_0().truncate().child(tr(text).to_owned()))
@@ -249,7 +180,7 @@ impl Desk {
         action: Do,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let p = self.ink();
+        let p = cx.ink();
         click(id, action, cx)
             .h(px(32.))
             .px_3()
@@ -257,9 +188,10 @@ impl Desk {
             .rounded_lg()
             .text_size(px(13.))
             .font_weight(FontWeight::MEDIUM)
-            .bg(rgb(p.button))
-            .text_color(rgb(0xffffff))
-            .hover(|d| d.bg(rgb(0xa64626)))
+            .bg(p.accent.fill)
+            .text_color(p.accent.on_fill)
+            .hover(|d| d.bg(p.accent.fill_hover))
+            .active(|d| d.bg(p.accent.fill_pressed))
             .child(glyph(icon, 16.))
             .when(!text.is_empty(), |d| d.child(tr(text).to_owned()))
     }
@@ -267,7 +199,7 @@ impl Desk {
         s.archived == self.archive || (!self.archive && self.prefs.include_archived)
     }
     fn sidebar(&self, cx: &Context<Self>) -> AnyElement {
-        let p = self.ink();
+        let p = cx.ink();
         let mut tree = col()
             .id("tree")
             .overflow_y_scroll()
@@ -290,7 +222,11 @@ impl Desk {
                     .mt_3()
                     .gap_1()
                     .pl_2()
-                    .child(dot(if m.online { p.green } else { p.soft }))
+                    .child(dot(if m.online {
+                        p.status.success
+                    } else {
+                        p.foreground.muted
+                    }))
                     .child(
                         grow()
                             .pl_1()
@@ -303,7 +239,10 @@ impl Desk {
                             }),
                     )
                     .when(active > 0, |d| {
-                        d.child(label(format!("{active} {}", tr("running")), p.green))
+                        d.child(label(
+                            format!("{active} {}", tr("running")),
+                            p.status.running,
+                        ))
                     })
                     .child(self.button(("plus", n), I::Plus, "", Do::HostNew(n), cx)),
             );
@@ -315,7 +254,11 @@ impl Desk {
                         } else {
                             clip(&diagnostic(&m.error), 220)
                         },
-                        if m.error.is_empty() { p.dim } else { p.red },
+                        if m.error.is_empty() {
+                            p.foreground.secondary
+                        } else {
+                            p.status.error
+                        },
                     )
                     .px_2()
                     .pb_2(),
@@ -356,8 +299,8 @@ impl Desk {
                         .rounded_md()
                         .gap_2()
                         .text_size(px(13.))
-                        .text_color(rgb(p.dim))
-                        .hover(move |d| d.bg(rgb(p.hover)))
+                        .text_color(p.foreground.secondary)
+                        .hover(move |d| d.bg(p.interaction.hover))
                         .child(glyph(if folded { I::Folder } else { I::FolderOpen }, 15.))
                         .child(
                             grow()
@@ -387,14 +330,18 @@ impl Desk {
                         .seen
                         .get(&item.id)
                         .is_some_and(|k| *k < item.last);
-                    let color = if selected { p.accent } else { p.fg };
+                    let color = if selected {
+                        p.interaction.selected_foreground
+                    } else {
+                        p.foreground.primary
+                    };
                     let indicator = if item.activity == cosmos_agent::ask::WAITING {
-                        dot(p.accent).into_any_element()
+                        dot(p.status.waiting).into_any_element()
                     } else if item.state == "running" || item.state == "failed" || unseen {
                         dot(if unseen && item.state == "idle" {
-                            p.accent
+                            p.accent.text
                         } else {
-                            p.status(&item.state)
+                            p.session(&item.state)
                         })
                         .into_any_element()
                     } else {
@@ -423,16 +370,20 @@ impl Desk {
                         .rounded_md()
                         .gap_2()
                         .text_size(px(13.))
-                        .text_color(rgb(color))
+                        .text_color(color)
                         .when(selected, |d| {
-                            d.bg(rgb(p.selected)).font_weight(FontWeight::MEDIUM)
+                            d.bg(p.interaction.selected).font_weight(FontWeight::MEDIUM)
                         })
-                        .when(!selected, |d| d.hover(move |e| e.bg(rgb(p.hover))))
+                        .when(!selected, |d| d.hover(move |e| e.bg(p.interaction.hover)))
                         .child(
                             row()
                                 .w(px(14.))
                                 .justify_center()
-                                .text_color(rgb(if selected { p.accent } else { p.soft }))
+                                .text_color(if selected {
+                                    p.interaction.selected_foreground
+                                } else {
+                                    p.foreground.muted
+                                })
                                 .child(indicator),
                         )
                         .child(grow().truncate().child(session_title(&item.title)))
@@ -445,7 +396,11 @@ impl Desk {
                                 } else {
                                     age(item.updated)
                                 },
-                                if selected { p.accent } else { p.soft },
+                                if selected {
+                                    p.interaction.selected_foreground
+                                } else {
+                                    p.foreground.muted
+                                },
                             )
                             .text_size(px(11.)),
                         ),
@@ -457,9 +412,9 @@ impl Desk {
             .w(px(254.))
             .h_full()
             .flex_shrink_0()
-            .bg(rgb(p.sidebar))
+            .bg(p.surface.base)
             .border_r_1()
-            .border_color(rgb(p.line))
+            .border_color(p.border.default)
             .child(
                 row()
                     .h(px(62.))
@@ -486,7 +441,7 @@ impl Desk {
                     .child(
                         self.button("index", I::LayoutGrid, "", Do::Home, cx)
                             .border_1()
-                            .border_color(rgb(p.line)),
+                            .border_color(p.border.default),
                     ),
             )
             .child(tree)
@@ -495,7 +450,7 @@ impl Desk {
                     .p_3()
                     .gap_1()
                     .border_t_1()
-                    .border_color(rgb(p.line))
+                    .border_color(p.border.default)
                     .child(self.button(
                         "archive",
                         I::Archive,
@@ -506,7 +461,11 @@ impl Desk {
                     .child(grow())
                     .child(self.button(
                         "theme",
-                        if self.prefs.dark { I::Sun } else { I::Moon },
+                        if theme::active(cx).appearance == Appearance::Dark {
+                            I::Sun
+                        } else {
+                            I::Moon
+                        },
                         "",
                         Do::ToggleTheme,
                         cx,
@@ -522,7 +481,7 @@ impl Desk {
             .into_any_element()
     }
     fn overview(&self, cx: &Context<Self>) -> AnyElement {
-        let p = self.ink();
+        let p = cx.ink();
         let mut all: Vec<_> = self
             .machines
             .iter()
@@ -538,9 +497,9 @@ impl Desk {
         all.sort_by_key(|(_, s)| (s.state != "running", !s.pinned, -s.updated));
         let live = all.iter().filter(|(_, s)| s.state == "running").count();
         let mut content=col().max_w(px(760.)).w_full().gap_2().pb_12().pt(px(62.))
-            .child(row().gap_2().child(mark(26.)).child(label(tr("COSMOS   /   OVERVIEW"),p.accent).font_weight(FontWeight::SEMIBOLD)))
+            .child(row().gap_2().child(mark(26.)).child(label(tr("COSMOS   /   OVERVIEW"),p.accent.text).font_weight(FontWeight::SEMIBOLD)))
             .child(div().mt_3().text_size(px(31.)).font_weight(FontWeight::MEDIUM).child(if all.is_empty(){tr("Where shall we work?")}else{tr("Across your workspaces")}))
-            .child(div().text_size(px(15.)).text_color(rgb(p.dim)).child(if all.is_empty(){tr("Choose a project to start. Your sessions stay on the machine that runs them.").into()}else{{let online=self.machines.iter().filter(|m|m.online).count();format!("{online} {}   /   {live} {}   /   {} {}",tr("online"),tr("running"),all.len(),tr("sessions"))}}))
+            .child(div().text_size(px(15.)).text_color(p.foreground.secondary).child(if all.is_empty(){tr("Choose a project to start. Your sessions stay on the machine that runs them.").into()}else{{let online=self.machines.iter().filter(|m|m.online).count();format!("{online} {}   /   {live} {}   /   {} {}",tr("online"),tr("running"),all.len(),tr("sessions"))}}))
             .child(row().mt_4().mb_8().gap_2().flex_wrap().when(!all.is_empty(),|d|d.child(self.primary("batch",I::Layers,"Run across projects",Do::Open(Menu::Dispatch),cx))).child(self.button("open",I::FolderOpen,"Open folder",Do::Pick,cx)).child(self.button("ssh",I::Server,"Connect over SSH",Do::Open(Menu::Settings(Page::Hosts)),cx)));
         if all.is_empty() {
             for (i, (icon, title, body)) in [
@@ -577,14 +536,14 @@ impl Desk {
                     .gap_4()
                     .py_4()
                     .border_t_1()
-                    .border_color(rgb(p.line))
-                    .child(div().text_color(rgb(p.accent)).child(glyph(icon, 18.)))
+                    .border_color(p.border.default)
+                    .child(div().text_color(p.accent.text).child(glyph(icon, 18.)))
                     .child(
                         col()
                             .gap_1()
                             .flex_1()
                             .child(div().font_weight(FontWeight::MEDIUM).child(tr(title)))
-                            .child(label(tr(body), p.dim).text_size(px(13.))),
+                            .child(label(tr(body), p.foreground.secondary).text_size(px(13.))),
                     )
                     .child(glyph(I::ChevronRight, 14.)),
                 );
@@ -599,13 +558,13 @@ impl Desk {
                     )
                     .rounded_lg()
                     .border_1()
-                    .border_color(rgb(p.line))
-                    .bg(rgb(p.card))
+                    .border_color(p.border.default)
+                    .bg(p.surface.elevated)
                     .px_4()
                     .py_3()
                     .gap_3()
-                    .hover(move |d| d.bg(rgb(p.hover)))
-                    .child(dot(p.status(&s.state)))
+                    .hover(move |d| d.bg(p.interaction.hover))
+                    .child(dot(p.session(&s.state)))
                     .child(
                         col()
                             .flex_1()
@@ -628,18 +587,29 @@ impl Desk {
                                     leaf(&s.path),
                                     model_title(&self.machines[n].data, &s.model)
                                 ),
-                                p.dim,
+                                p.foreground.secondary,
                             )),
                     )
                     .when(!s.activity.is_empty(), |d| {
                         d.child(
-                            label(activity(&s.activity), p.green)
-                                .truncate()
-                                .max_w(relative(0.32)),
+                            label(
+                                activity(&s.activity),
+                                if s.activity == cosmos_agent::ask::WAITING {
+                                    p.status.waiting
+                                } else {
+                                    p.status.running
+                                },
+                            )
+                            .truncate()
+                            .max_w(relative(0.32)),
                         )
                     })
-                    .child(label(tr(&s.state).to_owned(), p.status(&s.state)))
-                    .child(label(age(s.updated), p.soft).w(px(44.)).text_right()),
+                    .child(label(tr(&s.state).to_owned(), p.session(&s.state)))
+                    .child(
+                        label(age(s.updated), p.foreground.muted)
+                            .w(px(44.))
+                            .text_right(),
+                    ),
                 );
             }
         }

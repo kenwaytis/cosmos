@@ -66,7 +66,7 @@ pub(crate) enum Setting {
     Tools,
     Follow,
     Startup(bool),
-    Theme(bool),
+    Theme(Mode),
     Search,
     Clear,
     Back,
@@ -77,6 +77,9 @@ pub(crate) enum Setting {
 }
 pub(crate) struct Settings {
     pub query: Entity<InputState>,
+    pub accent: Entity<InputState>,
+    pub theme_message: String,
+    pub theme_scroll: ScrollHandle,
     pub channels: bool,
     pub filter: String,
     pub visibility: usize,
@@ -113,8 +116,18 @@ impl Settings {
             }
         })
         .detach();
+        let accent = cx.new(|cx| InputState::new(win, cx).placeholder("#RRGGBB"));
+        cx.subscribe(&accent, |d, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                d.accent_changed(cx)
+            }
+        })
+        .detach();
         Self {
             query,
+            accent,
+            theme_message: String::new(),
+            theme_scroll: ScrollHandle::new(),
             visibility: 0,
             channels: false,
             filter: String::new(),
@@ -145,6 +158,7 @@ impl Settings {
     pub fn composing(&self, cx: &App) -> bool {
         [
             &self.query,
+            &self.accent,
             &self.tokens,
             &self.channel_key,
             &self.channel_name,
@@ -303,11 +317,9 @@ impl Desk {
                 self.prefs.manual_scroll = !self.prefs.manual_scroll;
                 self.list.set_follow_mode(self.prefs.follow_mode());
             }
-            Setting::Theme(dark) => {
-                if self.prefs.dark != dark {
-                    self.act(Do::ToggleTheme, w, cx);
-                }
-                return;
+            Setting::Theme(mode) => {
+                self.prefs.theme.mode = mode;
+                theme::commit(&self.prefs.theme, cx);
             }
             Setting::Search => {
                 self.settings.query.update(cx, |i, cx| i.focus(w, cx));
@@ -587,7 +599,7 @@ mod tests {
             r#"{"dark":true,"language":"zh-CN","session":"last","seen":{"last":8}}"#,
         )
         .unwrap();
-        assert!(p.dark && !p.hide_sidebar && !p.start_overview);
+        assert!(p.theme.mode == crate::Mode::Dark && !p.hide_sidebar && !p.start_overview);
         assert!(!p.include_archived && !p.expand_tools);
         assert_eq!(p.follow_mode(), FollowMode::Tail);
         assert_eq!(p.seen[&p.session], 8);

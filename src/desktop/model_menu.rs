@@ -34,38 +34,6 @@ pub(super) fn effort_label(id: &str) -> String {
         }
     }
 }
-fn tone(id: &str, index: usize, n: usize, dark: bool) -> Hsla {
-    let hue = match id {
-        "none" | "off" => 210.,
-        "minimal" => 177.,
-        "low" => 154.,
-        "medium" => 215.,
-        "high" => 264.,
-        "xhigh" => 326.,
-        "max" => 12.,
-        "ultra" => 37.,
-        _ => (154. + 218. * index as f32 / n.saturating_sub(1).max(1) as f32) % 360.,
-    };
-    let light = if dark {
-        0.74
-    } else if (130.0..190.0).contains(&hue) {
-        0.31
-    } else if (210.0..=290.0).contains(&hue) {
-        0.47
-    } else {
-        0.41
-    };
-    hsla(
-        hue / 360.,
-        if matches!(id, "none" | "off") {
-            0.1
-        } else {
-            0.66
-        },
-        light,
-        1.,
-    )
-}
 fn level(c: &Capability, s: &Session) -> usize {
     let id = c.level(&s.effort);
     c.levels.iter().position(|l| l == id).unwrap_or(0)
@@ -80,7 +48,7 @@ fn details(data: &Snapshot, s: &Session) -> Capability {
             ..Default::default()
         })
 }
-fn model_row(c: &Capability, index: usize, opened: bool, inside: bool, dark: bool, p: Ink) -> Div {
+fn model_row(c: &Capability, index: usize, opened: bool, inside: bool, p: &Ink) -> Div {
     // Fixed slots: even Medium → Max never moves the name or the arrow.
     let mut line = row()
         .justify_center()
@@ -97,7 +65,7 @@ fn model_row(c: &Capability, index: usize, opened: bool, inside: bool, dark: boo
                 .child(timeline::single_line(&c.display)),
         );
     if let Some(id) = c.levels.get(index) {
-        let color = tone(id, index, c.levels.len(), dark);
+        let color = p.effort.tone(id, index, c.levels.len());
         if !inside {
             // 2px row gap + 3px margin on each side, independent of text width.
             line = line.child(
@@ -122,7 +90,7 @@ fn model_row(c: &Capability, index: usize, opened: bool, inside: bool, dark: boo
                 .child(effort_label(id)),
         );
     }
-    line.child(div().text_color(rgb(p.dim)).child(glyph(
+    line.child(div().text_color(p.foreground.secondary).child(glyph(
         if inside {
             I::ChevronRight
         } else if opened {
@@ -226,7 +194,7 @@ impl Desk {
     }
     pub(super) fn model_button(&self, s: &Session, cx: &Context<Self>) -> Div {
         let anchor = self.model_menu.anchor.clone();
-        let p = self.ink();
+        let p = cx.ink();
         let c = details(self.data(), s);
         let opened = matches!(self.menu, Menu::Model | Menu::Effort);
         let tip = format!("{} · {}", c.provider, c.display);
@@ -247,23 +215,16 @@ impl Desk {
                     .tooltip(move |w, cx| {
                         gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
                     })
-                    .when(opened, |d| d.bg(rgb(p.hover)))
-                    .hover(move |d| d.bg(rgb(p.hover)))
-                    .child(model_row(
-                        &c,
-                        level(&c, s),
-                        opened,
-                        false,
-                        self.prefs.dark,
-                        p,
-                    )),
+                    .when(opened, |d| d.bg(p.interaction.hover))
+                    .hover(move |d| d.bg(p.interaction.hover))
+                    .child(model_row(&c, level(&c, s), opened, false, p)),
             )
     }
     pub(super) fn model_popup(&self, win: &Window, cx: &Context<Self>) -> AnyElement {
         let Some(s) = self.current() else {
             return div().into_any_element();
         };
-        let p = self.ink();
+        let p = cx.ink();
         let c = details(self.data(), s);
         let anchor = self.model_menu.anchor.get();
         let below =
@@ -282,9 +243,9 @@ impl Desk {
             .rounded(px(16.))
             .occlude()
             .p_3()
-            .bg(rgb(p.card))
+            .bg(p.surface.elevated)
             .border_1()
-            .border_color(rgb(p.line))
+            .border_color(p.border.default)
             .shadow_lg()
             .text_size(px(13.))
             .line_height(px(20.));
@@ -298,7 +259,7 @@ impl Desk {
             let mut last = None;
             let rows = self.model_results(cx);
             if rows.is_empty() {
-                list = list.child(label(tr("No models found"), p.dim).py_2())
+                list = list.child(label(tr("No models found"), p.foreground.secondary).py_2())
             }
             for (i, name) in rows.into_iter().enumerate() {
                 let meta = self.data().catalog.metadata.get(&name);
@@ -308,7 +269,7 @@ impl Desk {
                 let mut item = col().flex_shrink_0().w_full();
                 if last != Some(group) {
                     item = item.child(
-                        label(group.to_string(), p.dim)
+                        label(group.to_string(), p.foreground.secondary)
                             .text_size(px(11.))
                             .px_2()
                             .pt_1(),
@@ -324,8 +285,8 @@ impl Desk {
                         .min_h(px(33.))
                         .gap_2()
                         .rounded_lg()
-                        .when(i == self.model_menu.cursor, |d| d.bg(rgb(p.hover)))
-                        .hover(move |d| d.bg(rgb(p.hover)))
+                        .when(i == self.model_menu.cursor, |d| d.bg(p.interaction.hover))
+                        .hover(move |d| d.bg(p.interaction.hover))
                         .child(
                             div()
                                 .w(px(13.))
@@ -338,7 +299,7 @@ impl Desk {
                                 .child(div().truncate().child(display))
                                 .when(fav, |d| {
                                     d.child(
-                                        label(provider.to_owned(), p.dim)
+                                        label(provider.to_owned(), p.foreground.secondary)
                                             .text_size(px(11.))
                                             .truncate(),
                                     )
@@ -354,7 +315,7 @@ impl Desk {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(tr("Choose a model")),
                 )
-                .child(Input::new(&self.field).cleanable(true))
+                .child(Input::new(&self.field).bg(p.surface.input).cleanable(true))
                 .child(list);
         } else {
             if c.priority {
@@ -368,7 +329,7 @@ impl Desk {
                         .h(px(34.))
                         .px_2()
                         .rounded_md()
-                        .hover(move |d| d.bg(rgb(p.hover)))
+                        .hover(move |d| d.bg(p.interaction.hover))
                         .child(grow().child(tr("Fast mode")))
                         .child(
                             row()
@@ -376,18 +337,26 @@ impl Desk {
                                 .h(px(20.))
                                 .rounded_full()
                                 .p(px(2.))
-                                .bg(rgb(if s.fast { p.fg } else { p.line }))
+                                .bg(if s.fast {
+                                    p.accent.fill
+                                } else {
+                                    p.border.strong
+                                })
                                 .when(s.fast, |d| d.justify_end())
                                 .child(
                                     div()
                                         .size(px(16.))
                                         .rounded_full()
-                                        .bg(rgb(p.card))
+                                        .bg(if s.fast {
+                                            p.accent.on_fill
+                                        } else {
+                                            p.surface.elevated
+                                        })
                                         .shadow_sm(),
                                 ),
                         ),
                     )
-                    .child(div().my_3().h(px(1.)).bg(rgb(p.line)));
+                    .child(div().my_3().h(px(1.)).bg(p.border.default));
             }
             let i = self
                 .model_menu
@@ -399,8 +368,8 @@ impl Desk {
                     .justify_center()
                     .rounded_lg()
                     .py_1()
-                    .hover(move |d| d.bg(rgb(p.hover)))
-                    .child(model_row(&c, i, true, true, self.prefs.dark, p)),
+                    .hover(move |d| d.bg(p.interaction.hover))
+                    .child(model_row(&c, i, true, true, p)),
             );
             if c.levels.len() > 1 {
                 card = card.child(self.effort_rail(&c, i, cx));
@@ -438,10 +407,10 @@ impl Desk {
             .into_any_element()
     }
     fn effort_rail(&self, c: &Capability, index: usize, cx: &Context<Self>) -> impl IntoElement {
-        let p = self.ink();
+        let p = cx.ink();
         let count = c.levels.len();
         let id = &c.levels[index];
-        let color = tone(id, index, count, self.prefs.dark);
+        let color = p.effort.tone(id, index, count);
         let u = index as f32 / (count - 1) as f32;
         let particles = if u < 0.45 || matches!(id.as_str(), "none" | "off") {
             0
@@ -500,6 +469,7 @@ impl Desk {
                         } else {
                             0.
                         };
+                        let p = cx.ink();
                         let rect = |x, y, w, h| {
                             Bounds::new(b.origin + point(px(x), px(y)), size(px(w), px(h)))
                         };
@@ -507,12 +477,12 @@ impl Desk {
                         let span = (width - 34.).max(0.);
                         let x = span * u;
                         win.paint_quad(
-                            fill(b, rgb(p.hover))
+                            fill(b, p.interaction.hover)
                                 .corner_radii(px(15.))
                                 .border_widths(px(1.))
-                                .border_color(rgb(p.line)),
+                                .border_color(p.border.default),
                         );
-                        let white = rgb(0xffffff);
+                        let white = Rgba::from(p.effort.shine);
                         for r in 1..=5 {
                             let radius = r as f32;
                             win.paint_quad(
@@ -555,7 +525,7 @@ impl Desk {
                             win.paint_quad(
                                 fill(
                                     rect(15.5 + span * k as f32 / (count - 1) as f32, 13.5, 3., 3.),
-                                    rgb(p.dim),
+                                    p.foreground.secondary,
                                 )
                                 .corner_radii(px(1.5)),
                             );

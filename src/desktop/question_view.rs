@@ -9,8 +9,8 @@ impl Desk {
         tool: &Tool<'_>,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        let p = self.ink();
-        let mut body = self.details().gap_1();
+        let p = cx.ink();
+        let mut body = self.details(cx).gap_1();
         let node = tool.call_node?;
         if tool.phase != Phase::Asking {
             let input = Questions::parse(tool.raw?).ok()?;
@@ -23,7 +23,12 @@ impl Desk {
                 vec![]
             };
             for (n, q) in input.questions.into_iter().enumerate() {
-                body = body.child(div().mt_1().text_color(rgb(p.fg)).child(q.question));
+                body = body.child(
+                    div()
+                        .mt_1()
+                        .text_color(p.foreground.primary)
+                        .child(q.question),
+                );
                 let answer = answers.get(n);
                 for o in q.options {
                     let chosen = answer.is_some_and(|a| a.selected.contains(&o.label));
@@ -31,19 +36,21 @@ impl Desk {
                         row()
                             .items_start()
                             .gap_2()
-                            .text_color(rgb(if chosen { p.accent } else { p.dim }))
+                            .text_color(if chosen {
+                                p.accent.text
+                            } else {
+                                p.foreground.secondary
+                            })
                             .child(if chosen { "✓" } else { "·" })
-                            .child(
-                                grow().child(o.label).when_some(o.description, |d, text| {
-                                    d.child(label(text, p.soft))
-                                }),
-                            ),
+                            .child(grow().child(o.label).when_some(o.description, |d, text| {
+                                d.child(label(text, p.foreground.muted))
+                            })),
                     );
                 }
                 if let Some(a) = answer
                     && !a.custom.is_empty()
                 {
-                    body = body.child(div().text_color(rgb(p.accent)).child(a.custom.clone()));
+                    body = body.child(div().text_color(p.accent.text).child(a.custom.clone()));
                 }
             }
             return Some(body.child(row().child(grow()).child(self.button(
@@ -72,7 +79,7 @@ impl Desk {
                         act(Action::Page((n + total - 1) % total)),
                         cx,
                     ))
-                    .child(label(format!("{} / {total}", n + 1), p.fg))
+                    .child(label(format!("{} / {total}", n + 1), p.foreground.primary))
                     .child(self.button(
                         "ask-next",
                         I::ChevronDown,
@@ -83,17 +90,17 @@ impl Desk {
                     .child(grow())
                     .child(label(
                         format!("{} {answered}/{total}", tr("Answered")),
-                        p.soft,
+                        p.foreground.muted,
                     )),
             );
         }
         body = body.child(
             div()
-                .text_color(rgb(p.fg))
+                .text_color(p.foreground.primary)
                 .font_weight(FontWeight::MEDIUM)
                 .child(q.question.clone())
                 .when(q.multi_select && !q.options.is_empty(), |v| {
-                    v.child(label(tr("Choose one or more"), p.soft))
+                    v.child(label(tr("Choose one or more"), p.foreground.muted))
                 }),
         );
         if !q.options.is_empty() {
@@ -105,14 +112,18 @@ impl Desk {
                     .justify_center()
                     .flex_shrink_0()
                     .border_1()
-                    .border_color(rgb(if selected { p.accent } else { p.soft }))
+                    .border_color(if selected {
+                        p.interaction.selected_foreground
+                    } else {
+                        p.foreground.muted
+                    })
                     .when(q.multi_select, |v| v.rounded_sm())
                     .when(!q.multi_select, |v| v.rounded_full());
                 if selected {
                     mark = if q.multi_select {
                         mark.child(glyph(I::Check, 12.))
                     } else {
-                        mark.child(dot(p.accent))
+                        mark.child(dot(p.accent.text))
                     };
                 }
                 let title = opt.map_or_else(|| tr("Other").to_owned(), |o| o.label.clone());
@@ -123,22 +134,30 @@ impl Desk {
                         .px_2()
                         .py_1()
                         .rounded_md()
-                        .text_color(rgb(if selected { p.accent } else { p.fg }))
-                        .when(selected, |v| v.bg(rgb(p.selected)))
-                        .hover(move |v| v.bg(rgb(p.hover)))
+                        .text_color(if selected {
+                            p.interaction.selected_foreground
+                        } else {
+                            p.foreground.primary
+                        })
+                        .when(selected, |v| v.bg(p.interaction.selected))
+                        .when(!selected, |v| v.hover(|v| v.bg(p.interaction.hover)))
                         .child(mark)
                         .child(
                             grow()
                                 .child(title)
                                 .when_some(opt.and_then(|o| o.description.clone()), |v, text| {
-                                    v.child(label(text, p.soft))
+                                    v.child(label(text, p.foreground.muted))
                                 }),
                         ),
                 );
             }
         }
         if d.custom {
-            body = body.child(Textarea::new(&d.text).disabled(editor.sending));
+            body = body.child(
+                Textarea::new(&d.text)
+                    .bg(p.surface.input)
+                    .disabled(editor.sending),
+            );
         }
         let enabled = self.machines[self.host].online && !editor.sending;
         let mut controls = row()
@@ -146,7 +165,7 @@ impl Desk {
             .gap_1()
             .child(
                 self.button("ask-cancel", I::X, "Cancel turn", act(Action::Cancel), cx)
-                    .when(!enabled, |v| v.opacity(0.5)),
+                    .when(!enabled, |v| v.text_color(p.foreground.disabled)),
             )
             .child(grow());
         if total != answered && total > 1 {

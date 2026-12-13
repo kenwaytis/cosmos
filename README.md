@@ -4,19 +4,27 @@
 
 **Run coding agents from a native desktop app or the command line, locally or over SSH.** Start a task in the desktop app, close the window, and follow the same session from a terminal. The host runs alongside your checkout and keeps the conversation, tool results and queued work in one append-only JSONL file per session. No cloud coordinator is required.
 
-[Download v0.4.6](https://github.com/kenwaytis/cosmos/releases/tag/v0.4.6) · [中文使用指南](docs/guide.zh.md) · [Architecture](docs/architecture.md) · [Extensions](docs/extensions.md) · [Verification & limits](docs/verification.md)
+[Download v0.5.0](https://github.com/kenwaytis/cosmos/releases/tag/v0.5.0) · [中文使用指南](docs/guide.zh.md) · [Architecture](docs/architecture.md) · [Extensions](docs/extensions.md) · [Verification & limits](docs/verification.md)
 
 | Platform | Download | Contents |
 | --- | --- | --- |
-| Windows x64 | [Setup](https://github.com/kenwaytis/cosmos/releases/download/v0.4.6/cosmos-windows-x64-setup.exe) · [ZIP](https://github.com/kenwaytis/cosmos/releases/download/v0.4.6/cosmos-windows-x64.zip) | Desktop, CLI and host |
-| Linux x86-64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.4.6/cosmos-linux-x86_64-musl.tar.gz) | CLI and headless host (musl) |
-| Linux ARM64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.4.6/cosmos-linux-aarch64-musl.tar.gz) | CLI and headless host (musl) |
+| Windows x64 | [Setup](https://github.com/kenwaytis/cosmos/releases/download/v0.5.0/cosmos-windows-x64-setup.exe) · [ZIP](https://github.com/kenwaytis/cosmos/releases/download/v0.5.0/cosmos-windows-x64.zip) | Desktop, CLI and host |
+| Linux x86-64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.5.0/cosmos-linux-x86_64-musl.tar.gz) | CLI and headless host (musl) |
+| Linux ARM64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.5.0/cosmos-linux-aarch64-musl.tar.gz) | CLI and headless host (musl) |
 
-Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/download/v0.4.6/SHA256SUMS) using PowerShell `Get-FileHash` or Linux `sha256sum`. The packages are unsigned. Windows x64 was tested locally. Both Linux builds were cross-compiled on Windows. The x86-64 Host was exercised on a real Linux machine over SSH; ARM64 was not hardware-tested.
+Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/download/v0.5.0/SHA256SUMS) using PowerShell `Get-FileHash` or Linux `sha256sum`. The packages are unsigned. Windows x64 was tested locally. Both Linux builds were cross-compiled on Windows. Neither Linux build was hardware-tested for this release.
 
 ![Native Conversation Tree showing a different branch without moving Head](docs/conversation-tree.png)
 
 *Windows, sample session. The orange line ends at Head #15. Node #20 is only being previewed.* [Chat timeline](docs/timeline.png) · [Image input](docs/image-session.png) · [Earlier English UI](docs/session.png) · [Diff view](docs/night.png)
+
+## v0.5.0 · Color themes
+
+Open **Settings → Appearance** to choose separate light and dark themes or follow the system. Click a theme to preview it on the current workspace, use ↑/↓ to browse, Enter to save just that slot, or Esc to cancel. **Save & use now** also switches to the corresponding manual mode. Each slot has an optional personal accent. The sidebar sun/moon shortcut switches manual modes.
+
+[All twelve native previews](docs/themes/gallery.png) · [Theme authoring & token reference](docs/themes.md) · [JSON Schema](docs/theme-v1.schema.json) · [Windows verification](docs/verification.md#color-themes)
+
+Import a UTF-8 JSON file or copy a theme from Settings. Edit the copy in `~/.cosmos/themes/` (`COSMOS_HOME/themes/` when overridden). Desktop reloads valid changes and keeps the last good palette during invalid edits. No theme is sent to your Host.
 
 ## v0.4.6 · Session Metrics
 

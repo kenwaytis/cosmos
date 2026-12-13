@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "parchment",
+  "name": "Parchment",
+  "appearance": "light",
+  "colors": {
+    "surface.base": "#ECE0C5",
+    "surface.canvas": "#FBF3DC",
+    "surface.subtle": "#F1E5CA",
+    "surface.input": "#FFF9E9",
+    "surface.elevated": "#FFFBF0",
+    "foreground.primary": "#423524",
+    "foreground.secondary": "#624E33",
+    "border.default": "#D9CAAB",
+    "accent.fill": "#805021",
+    "accent.text": "#794515",
+    "accent.subtle": "#ECD4AA",
+    "status.success": "#35602C",
+    "status.error": "#9A3125",
+    "status.info": "#205987",
+    "status.warning": "#78500E",
+    "text.link": "#205987"
+  }
+}

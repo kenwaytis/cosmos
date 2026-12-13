@@ -1,0 +1,229 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Cosmos Color Theme v1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "id",
+    "name",
+    "appearance"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9._-]{0,79}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "pattern": "\\S"
+    },
+    "appearance": {
+      "enum": [
+        "light",
+        "dark"
+      ]
+    },
+    "colors": {
+      "type": "object",
+      "properties": {
+        "surface.base": {
+          "description": "App shell and sidebar",
+          "$ref": "#/$defs/solid"
+        },
+        "surface.canvas": {
+          "description": "Conversation and main canvas",
+          "$ref": "#/$defs/solid"
+        },
+        "surface.subtle": {
+          "description": "Embedded content and user bubbles",
+          "$ref": "#/$defs/solid"
+        },
+        "surface.input": {
+          "description": "Composer and input surfaces",
+          "$ref": "#/$defs/solid"
+        },
+        "surface.elevated": {
+          "description": "Popovers, cards, settings and tooltips",
+          "$ref": "#/$defs/solid"
+        },
+        "foreground.primary": {
+          "description": "Primary text and icons",
+          "$ref": "#/$defs/solid"
+        },
+        "foreground.secondary": {
+          "description": "Secondary text and icons",
+          "$ref": "#/$defs/solid"
+        },
+        "foreground.muted": {
+          "description": "Metadata and placeholder text",
+          "$ref": "#/$defs/solid"
+        },
+        "foreground.disabled": {
+          "description": "Disabled controls",
+          "$ref": "#/$defs/solid"
+        },
+        "border.default": {
+          "description": "Edges and dividers",
+          "$ref": "#/$defs/solid"
+        },
+        "border.strong": {
+          "description": "Strong outlines and tracks",
+          "$ref": "#/$defs/solid"
+        },
+        "border.focus": {
+          "description": "Keyboard focus ring",
+          "$ref": "#/$defs/solid"
+        },
+        "accent.fill": {
+          "description": "Primary action background",
+          "$ref": "#/$defs/solid"
+        },
+        "accent.fill_hover": {
+          "description": "Hovered primary fill",
+          "$ref": "#/$defs/solid"
+        },
+        "accent.fill_pressed": {
+          "description": "Pressed primary fill",
+          "$ref": "#/$defs/solid"
+        },
+        "accent.on_fill": {
+          "description": "Content on all primary fills",
+          "$ref": "#/$defs/solid"
+        },
+        "accent.text": {
+          "description": "Emphasis on regular surfaces",
+          "$ref": "#/$defs/solid"
+        },
+        "accent.subtle": {
+          "description": "Tinted background; default selection source",
+          "$ref": "#/$defs/layer"
+        },
+        "interaction.hover": {
+          "description": "Neutral control hover",
+          "$ref": "#/$defs/layer"
+        },
+        "interaction.pressed": {
+          "description": "Neutral control press",
+          "$ref": "#/$defs/layer"
+        },
+        "interaction.selected": {
+          "description": "Selected item background",
+          "$ref": "#/$defs/layer"
+        },
+        "interaction.selected_foreground": {
+          "description": "Selected item foreground",
+          "$ref": "#/$defs/solid"
+        },
+        "text.link": {
+          "description": "Hyperlink",
+          "$ref": "#/$defs/solid"
+        },
+        "text.link_hover": {
+          "description": "Hovered hyperlink",
+          "$ref": "#/$defs/solid"
+        },
+        "text.selection": {
+          "description": "Text selection background",
+          "$ref": "#/$defs/layer"
+        },
+        "text.caret": {
+          "description": "Input caret",
+          "$ref": "#/$defs/solid"
+        },
+        "status.success": {
+          "description": "Success and connected",
+          "$ref": "#/$defs/solid"
+        },
+        "status.warning": {
+          "description": "Warnings and stopped tasks",
+          "$ref": "#/$defs/solid"
+        },
+        "status.error": {
+          "description": "Failure and destructive text",
+          "$ref": "#/$defs/solid"
+        },
+        "status.info": {
+          "description": "Informational text",
+          "$ref": "#/$defs/solid"
+        },
+        "status.running": {
+          "description": "Agent executing",
+          "$ref": "#/$defs/solid"
+        },
+        "status.waiting": {
+          "description": "Agent awaiting a decision",
+          "$ref": "#/$defs/solid"
+        },
+        "status.error_background": {
+          "description": "Error banner background",
+          "$ref": "#/$defs/layer"
+        },
+        "overlay.scrim": {
+          "description": "Modal backdrop",
+          "$ref": "#/$defs/layer"
+        },
+        "code.background": {
+          "description": "Fenced code background",
+          "$ref": "#/$defs/solid"
+        },
+        "code.inline_background": {
+          "description": "Inline code background",
+          "$ref": "#/$defs/layer"
+        },
+        "diff.added": {
+          "description": "Added line",
+          "$ref": "#/$defs/solid"
+        },
+        "diff.removed": {
+          "description": "Removed line",
+          "$ref": "#/$defs/solid"
+        },
+        "diff.hunk": {
+          "description": "Diff hunk header",
+          "$ref": "#/$defs/solid"
+        },
+        "graph.line": {
+          "description": "Branch strokes and nodes",
+          "$ref": "#/$defs/solid"
+        },
+        "graph.active": {
+          "description": "Current path",
+          "$ref": "#/$defs/solid"
+        }
+      },
+      "additionalProperties": false
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "palette": {
+          "description": "System, tools, messages, other",
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/solid"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "solid": {
+      "type": "string",
+      "pattern": "^#[a-fA-F0-9]{6}([fF]{2})?$"
+    },
+    "layer": {
+      "type": "string",
+      "pattern": "^#[a-fA-F0-9]{6}([a-fA-F0-9]{2})?$"
+    }
+  }
+}

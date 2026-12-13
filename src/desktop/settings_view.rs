@@ -3,6 +3,8 @@ use super::*;
 use std::{cell::Cell, rc::Rc};
 #[path = "settings_accounts.rs"]
 mod accounts;
+#[path = "appearance_view.rs"]
+mod appearance;
 #[path = "model_center.rs"]
 mod model_center;
 
@@ -16,14 +18,14 @@ fn line() -> Div {
 fn text(s: impl Into<SharedString>) -> Div {
     div().min_w_0().text_size(px(14.)).child(s.into())
 }
-fn heading(s: &'static str, p: Ink) -> Div {
-    text(tr(s)).text_color(rgb(p.dim))
+fn heading(s: &'static str, p: &Ink) -> Div {
+    text(tr(s)).text_color(p.foreground.secondary)
 }
 fn command(
     id: impl Into<ElementId>,
     title: &str,
     action: Do,
-    p: Ink,
+    p: &Ink,
     cx: &Context<Desk>,
 ) -> Stateful<Div> {
     click(id, action, cx)
@@ -32,19 +34,19 @@ fn command(
         .h(px(36.))
         .rounded_lg()
         .border_1()
-        .border_color(rgb(p.line))
+        .border_color(p.border.default)
         .px_3()
         .gap_2()
         .text_size(px(13.))
         .justify_center()
-        .hover(move |s| s.bg(rgb(p.hover)))
+        .hover(move |s| s.bg(p.interaction.hover))
         .child(div().truncate().child(tr(title).to_owned()))
 }
 fn action(
     id: impl Into<ElementId>,
     title: &str,
     a: Do,
-    p: Ink,
+    p: &Ink,
     cx: &Context<Desk>,
 ) -> Stateful<Div> {
     click(id, a, cx)
@@ -52,29 +54,38 @@ fn action(
         .px_2()
         .rounded_md()
         .text_size(px(13.))
-        .text_color(rgb(p.accent))
-        .hover(move |s| s.bg(rgb(p.hover)))
+        .text_color(p.accent.text)
+        .hover(move |s| s.bg(p.interaction.hover))
         .child(tr(title).to_owned())
 }
-fn toggle(id: &'static str, on: bool, a: Setting, p: Ink, cx: &Context<Desk>) -> Stateful<Div> {
+fn toggle(id: &'static str, on: bool, a: Setting, p: &Ink, cx: &Context<Desk>) -> Stateful<Div> {
     click(id, Do::Setting(a), cx)
         .h(px(21.))
         .w(px(35.))
         .flex_shrink_0()
         .rounded_full()
         .p(px(3.))
-        .bg(rgb(if on { p.button } else { p.soft }).opacity(if on { 1. } else { 0.62 }))
+        .bg(if on {
+            p.accent.fill
+        } else {
+            p.foreground.muted
+        }
+        .opacity(if on { 1. } else { 0.62 }))
         .when(on, |s| s.justify_end())
         .hover(|s| s.opacity(0.87))
         .child(
             div()
                 .size(px(15.))
                 .rounded_full()
-                .bg(rgb(0xffffff))
+                .bg(if on {
+                    p.accent.on_fill
+                } else {
+                    p.surface.elevated
+                })
                 .shadow_sm(),
         )
 }
-fn picker(kind: Picker, value: &str, p: Ink, cx: &Context<Desk>) -> Div {
+fn picker(kind: Picker, value: &str, p: &Ink, cx: &Context<Desk>) -> Div {
     let bounds = Rc::new(Cell::new(Bounds::default()));
     let anchor = bounds.clone();
     let trigger = row()
@@ -86,8 +97,8 @@ fn picker(kind: Picker, value: &str, p: Ink, cx: &Context<Desk>) -> Div {
         .max_w_full()
         .rounded_lg()
         .border_1()
-        .border_color(rgb(p.line))
-        .hover(move |s| s.bg(rgb(p.hover)))
+        .border_color(p.border.default)
+        .hover(move |s| s.bg(p.interaction.hover))
         .on_click(cx.listener(move |d, _, w, cx| {
             d.focus.focus(w, cx);
             d.settings.picker = Some((kind, anchor.get()));
@@ -97,7 +108,7 @@ fn picker(kind: Picker, value: &str, p: Ink, cx: &Context<Desk>) -> Div {
         .child(text(value.to_owned()).truncate())
         .child(
             div()
-                .text_color(rgb(p.dim))
+                .text_color(p.foreground.secondary)
                 .child(glyph(I::ChevronsUpDown, 14.)),
         );
     div()
@@ -153,7 +164,7 @@ impl<'a> Group<'a> {
             );
         }
     }
-    fn render(self, p: Ink) -> Option<Div> {
+    fn render(self, p: &Ink) -> Option<Div> {
         if self.rows.is_empty() {
             return None;
         }
@@ -163,7 +174,7 @@ impl<'a> Group<'a> {
                 div()
                     .min_w_0()
                     .flex_shrink_0()
-                    .when(n != 0, |s| s.border_t_1().border_color(rgb(p.line)))
+                    .when(n != 0, |s| s.border_t_1().border_color(p.border.default))
                     .child(r),
             );
         }
@@ -172,7 +183,7 @@ impl<'a> Group<'a> {
 }
 impl Desk {
     fn general(&self, q: &str, cx: &Context<Self>) -> Vec<Div> {
-        let p = self.ink();
+        let p = cx.ink();
         let prefs = &self.prefs;
         let language = i18n::LANGUAGES
             .iter()
@@ -243,27 +254,8 @@ impl Desk {
             .filter_map(|g| g.render(p))
             .collect()
     }
-    fn appearance(&self, q: &str, cx: &Context<Self>) -> Vec<Div> {
-        let p = self.ink();
-        let mut group = Group::new(Page::Appearance, "Interface", q);
-        group.setting(
-            "Theme",
-            &["Dark theme", "Light theme"],
-            picker(
-                Picker::Theme,
-                tr(if self.prefs.dark {
-                    "Dark theme"
-                } else {
-                    "Light theme"
-                }),
-                p,
-                cx,
-            ),
-        );
-        group.render(p).into_iter().collect()
-    }
-    fn shortcuts(&self, q: &str) -> Vec<Div> {
-        let p = self.ink();
+    fn shortcuts(&self, q: &str, cx: &App) -> Vec<Div> {
+        let p = cx.ink();
         let mut workspace = Group::new(Page::Keys, "Workspace", q);
         let mut composer = Group::new(Page::Keys, "Conversations", q);
         for (key, chord) in [
@@ -292,12 +284,12 @@ impl Desk {
                             } else {
                                 part
                             },
-                            p.fg,
+                            p.foreground.primary,
                         )
                         .rounded_md()
                         .border_1()
-                        .border_color(rgb(p.line))
-                        .bg(rgb(p.paper))
+                        .border_color(p.border.default)
+                        .bg(p.surface.canvas)
                         .px_2()
                     })),
                 ));
@@ -309,7 +301,10 @@ impl Desk {
             .collect()
     }
     pub(super) fn settings_window(&self, page: Page, cx: &Context<Self>) -> AnyElement {
-        let p = self.ink();
+        let p = cx.ink();
+        if let Some(preview) = theme::current_preview(cx) {
+            return self.theme_preview(preview, cx).into_any_element();
+        }
         let q = self.settings.query.read(cx).value().trim().to_lowercase();
         let search = !q.is_empty();
         let mut nav = col()
@@ -320,9 +315,9 @@ impl Desk {
             .w(px(206.))
             .flex_shrink_0()
             .border_r_1()
-            .border_color(rgb(p.line))
+            .border_color(p.border.default)
             .rounded_bl_xl()
-            .bg(rgb(p.paper))
+            .bg(p.surface.canvas)
             .p_2()
             .gap_1();
         let mut body = stack()
@@ -354,12 +349,17 @@ impl Desk {
                 .rounded_lg()
                 .flex_shrink_0()
                 .when(selected, |d| {
-                    d.bg(rgb(p.selected)).text_color(rgb(p.accent))
+                    d.bg(p.interaction.selected)
+                        .text_color(p.interaction.selected_foreground)
                 })
-                .when(!selected, |d| d.hover(move |s| s.bg(rgb(p.hover))))
+                .when(!selected, |d| d.hover(move |s| s.bg(p.interaction.hover)))
                 .child(
                     div()
-                        .text_color(rgb(if selected { p.accent } else { p.dim }))
+                        .text_color(if selected {
+                            p.interaction.selected_foreground
+                        } else {
+                            p.foreground.secondary
+                        })
                         .child(glyph(ic, 16.)),
                 )
                 .child(text(tr(category.title())).flex_1()),
@@ -372,7 +372,7 @@ impl Desk {
                 Page::Appearance => self.appearance(&q, cx),
                 Page::Models => self.models(&q, cx),
                 Page::Hosts => self.connections(&q, cx),
-                Page::Keys => self.shortcuts(&q),
+                Page::Keys => self.shortcuts(&q, cx),
             };
             if groups.is_empty() {
                 continue;
@@ -388,7 +388,7 @@ impl Desk {
         }
         if !found {
             body = body.child(
-                label(tr("No matching settings"), p.dim)
+                label(tr("No matching settings"), p.foreground.secondary)
                     .text_center()
                     .mt_6(),
             );
@@ -400,7 +400,7 @@ impl Desk {
             .gap_2()
             .flex_shrink_0()
             .border_b_1()
-            .border_color(rgb(p.line))
+            .border_color(p.border.default)
             .child(
                 grow()
                     .font_weight(FontWeight::SEMIBOLD)
@@ -415,12 +415,17 @@ impl Desk {
                     .h(px(41.))
                     .rounded_lg()
                     .border_1()
-                    .border_color(rgb(p.line))
-                    .bg(rgb(p.paper))
-                    .child(div().text_color(rgb(p.dim)).child(glyph(I::Search, 15.)))
+                    .border_color(p.border.default)
+                    .bg(p.surface.input)
+                    .child(
+                        div()
+                            .text_color(p.foreground.secondary)
+                            .child(glyph(I::Search, 15.)),
+                    )
                     .child(
                         grow().child(
                             Input::new(&self.settings.query)
+                                .bg(p.surface.input)
                                 .cleanable(true)
                                 .appearance(false)
                                 .bordered(false),
@@ -444,9 +449,9 @@ impl Desk {
             .max_w(relative(0.95))
             .max_h(relative(0.90))
             .rounded_xl()
-            .bg(rgb(p.card))
+            .bg(p.surface.elevated)
             .border_1()
-            .border_color(rgb(p.line))
+            .border_color(p.border.default)
             .shadow_lg()
             .child(header)
             .when(!self.error.is_empty(), |s| {
@@ -454,7 +459,7 @@ impl Desk {
                     line()
                         .px_4()
                         .py_1()
-                        .child(label(clip(&self.error, 190), p.red).flex_1())
+                        .child(label(clip(&self.error, 190), p.status.error).flex_1())
                         .child(self.button("dismiss-settings-error", I::X, "", Do::CloseError, cx)),
                 )
             })
@@ -464,7 +469,7 @@ impl Desk {
             .inset_0()
             .justify_center()
             .occlude()
-            .bg(rgba(0x080b124d))
+            .bg(p.overlay.scrim)
             .child(surface)
             .when_some(self.settings.picker, |s, (kind, b)| {
                 s.child(self.options(kind, b, cx))
@@ -475,7 +480,7 @@ impl Desk {
             .into_any_element()
     }
     fn options(&self, kind: Picker, bounds: Bounds<Pixels>, cx: &Context<Self>) -> Div {
-        let p = self.ink();
+        let p = cx.ink();
         let mut list = stack()
             .id(("setting-items", kind as usize))
             .overflow_y_scroll()
@@ -484,9 +489,9 @@ impl Desk {
             .occlude()
             .rounded_lg()
             .border_1()
-            .border_color(rgb(p.line))
+            .border_color(p.border.default)
             .shadow_lg()
-            .bg(rgb(p.card))
+            .bg(p.surface.elevated)
             .p_1();
         let selected = self.settings.scope;
         let options: Vec<(String, bool, Do)> = match kind {
@@ -511,13 +516,13 @@ impl Desk {
                     )
                 })
                 .collect(),
-            Picker::Theme => [false, true]
+            Picker::Theme => [Mode::System, Mode::Light, Mode::Dark]
                 .into_iter()
-                .map(|b| {
+                .map(|m| {
                     (
-                        tr(if b { "Dark theme" } else { "Light theme" }).into(),
-                        self.prefs.dark == b,
-                        Do::Setting(Setting::Theme(b)),
+                        tr(m.label()).into(),
+                        self.prefs.theme.mode == m,
+                        Do::Setting(Setting::Theme(m)),
                     )
                 })
                 .collect(),
@@ -597,10 +602,10 @@ impl Desk {
                     .gap_2()
                     .rounded_md()
                     .flex_shrink_0()
-                    .hover(move |s| s.bg(rgb(p.hover)))
+                    .hover(move |s| s.bg(p.interaction.hover))
                     .child(lines)
                     .when(on, |s| {
-                        s.text_color(rgb(p.accent)).child(glyph(I::Check, 15.))
+                        s.text_color(p.accent.text).child(glyph(I::Check, 15.))
                     }),
             );
         }

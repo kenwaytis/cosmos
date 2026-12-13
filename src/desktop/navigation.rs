@@ -18,7 +18,6 @@ impl Desk {
         if self.rail_active.replace(Some(current)) != Some(current) {
             self.rail.scroll_to_item(current, ScrollStrategy::Center);
         }
-        let p = self.ink();
         col()
             .absolute()
             .top(px(16.))
@@ -33,6 +32,7 @@ impl Desk {
                     cx.processor(move |desk, range: std::ops::Range<usize>, _, cx| {
                         range
                             .filter_map(|i| {
+                                let p = cx.ink();
                                 let ix = *desk.timeline.users.get(i)?;
                                 let entry = desk.timeline.rows[ix].entry(desk.data())?;
                                 let text = timeline::single_line(&entry.text);
@@ -56,14 +56,18 @@ impl Desk {
                                             gpui_component::tooltip::Tooltip::new(preview.clone())
                                                 .build(w, cx)
                                         })
-                                        .hover(move |v| v.bg(rgb(p.hover)))
+                                        .hover(move |v| v.bg(p.interaction.hover))
                                         .rounded_sm()
                                         .child(
                                             div()
                                                 .rounded_full()
                                                 .w(px(if active { 18. } else { 11. }))
                                                 .h(px(2.))
-                                                .bg(rgb(if active { p.accent } else { p.soft }))
+                                                .bg(if active {
+                                                    p.accent.text
+                                                } else {
+                                                    p.foreground.muted
+                                                })
                                                 .when(!active, |d| d.opacity(0.45)),
                                         ),
                                 )

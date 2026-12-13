@@ -1,5 +1,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod appearance;
 mod drafts;
+mod theme;
+use appearance::ColorAction;
+use theme::{Appearance, Ink, Mode, Palette as _};
 mod formatter;
 mod link;
 mod login;
@@ -13,7 +17,7 @@ mod view;
 use cosmos_agent::{Config, Entry, Host, Request, Session, Snapshot, clip, home};
 use gpui::{prelude::*, *};
 use gpui_component::{
-    Root, Theme, ThemeMode,
+    Root, Theme,
     input::{InputEvent, InputState, TextareaState},
 };
 use link::{Intent, Update};
@@ -58,6 +62,7 @@ enum Do {
     Confirm,
     Send(bool),
     ToggleTheme,
+    Colors(ColorAction),
     ToggleBar,
     ToggleArchive,
     ToggleGroup(usize, String),
@@ -107,7 +112,8 @@ struct Prefs {
     expand_tools: bool,
     manual_scroll: bool,
     language: String,
-    dark: bool,
+    #[serde(alias = "dark", deserialize_with = "theme::preferences")]
+    theme: theme::Preferences,
     host: String,
     session: String,
     recent_project: Option<(String, String)>,
@@ -179,6 +185,12 @@ impl Desk {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.observe_global::<theme::Registry>(|d, cx| {
+            if matches!(d.menu, Menu::Settings(_)) {
+                cx.notify();
+            }
+        })
+        .detach();
         let (blanks, error) = match drafts::Drafts::load(&home()) {
             Ok(d) => (d, error),
             Err(e) => (
@@ -496,6 +508,9 @@ impl Desk {
                                     .update(cx, |i, cx| i.set_value(reply.text, win, cx));
                             } else {
                                 self.panel = reply.text;
+                                if theme::current_preview(cx).is_some() {
+                                    theme::preview(None, cx);
+                                }
                                 self.menu = Menu::Panel(name);
                             }
                         }
@@ -639,6 +654,11 @@ impl Desk {
         cx.notify();
     }
     fn act(&mut self, action: Do, win: &mut Window, cx: &mut Context<Self>) {
+        if matches!(action, Do::Open(_) | Do::Select(..) | Do::ToggleTheme)
+            && theme::current_preview(cx).is_some()
+        {
+            theme::preview(None, cx);
+        }
         self.settings.picker = None;
         match action {
             Do::InspectHit(id, seq) => {
@@ -1192,11 +1212,14 @@ impl Desk {
                     self.list.remeasure_items(i..i + 1);
                 }
             }
+            Do::Colors(a) => self.color_action(a, win, cx),
             Do::ToggleTheme => {
-                self.prefs.dark = !self.prefs.dark;
+                self.prefs.theme.mode = match theme::active(cx).appearance {
+                    Appearance::Dark => Mode::Light,
+                    Appearance::Light => Mode::Dark,
+                };
+                theme::commit(&self.prefs.theme, cx);
                 self.save_prefs();
-                set_theme(self.prefs.dark, cx);
-                apply_locale(&self.prefs.language, cx);
             }
             Do::Bottom => {
                 self.rail_jump = None;
@@ -1224,17 +1247,6 @@ impl Desk {
         cx.notify();
     }
 }
-fn set_theme(dark: bool, cx: &mut App) {
-    Theme::change(
-        if dark {
-            ThemeMode::Dark
-        } else {
-            ThemeMode::Light
-        },
-        None,
-        cx,
-    );
-}
 fn apply_locale(language: &str, cx: &mut App) {
     let tag = i18n::set(language);
     gpui_component::set_locale(tag);
@@ -1261,7 +1273,7 @@ fn apply_locale(language: &str, cx: &mut App) {
         _ => ["Segoe UI", "Helvetica Neue", "Noto Sans", "DejaVu Sans"],
     };
     if let Some(font) = options.iter().find(|f| names.iter().any(|v| v == **f)) {
-        cx.global_mut::<Theme>().font_family = (*font).into();
+        Theme::update(cx, |t| t.font_family = (*font).into());
     }
 }
 fn main() {
@@ -1284,7 +1296,7 @@ fn main() {
         .with_assets(gpui_kit_assets::AllAssets)
         .run(move |cx| {
             gpui_component::init(cx);
-            set_theme(prefs.dark, cx);
+            theme::init(&prefs.theme, cx);
             apply_locale(&prefs.language, cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
@@ -1304,6 +1316,7 @@ fn main() {
                     ..Default::default()
                 },
                 move |win, cx| {
+                    theme::observe(win, cx);
                     let view = cx.new(|cx| Desk::new(hosts, prefs, diagnostic(&error), win, cx));
                     cx.new(|cx| Root::new(view, win, cx))
                 },

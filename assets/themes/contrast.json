@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "id": "contrast",
+  "name": "High Contrast",
+  "appearance": "dark",
+  "colors": {
+    "surface.base": "#000000",
+    "surface.canvas": "#000000",
+    "surface.subtle": "#121212",
+    "surface.input": "#000000",
+    "surface.elevated": "#080808",
+    "foreground.primary": "#FFFFFF",
+    "foreground.secondary": "#F5F5F5",
+    "border.default": "#999999",
+    "accent.fill": "#FFE942",
+    "accent.text": "#FFEA53",
+    "accent.subtle": "#383403",
+    "status.success": "#69FFB4",
+    "status.error": "#FF8080",
+    "status.info": "#80EAFF",
+    "status.warning": "#FFD254",
+    "border.focus": "#00FFFF",
+    "border.strong": "#CCCCCC",
+    "text.selection": "#004C91",
+    "text.link": "#78E6FF",
+    "interaction.hover": "#323232",
+    "foreground.muted": "#D6D6D6",
+    "graph.line": "#DDDDDD"
+  }
+}

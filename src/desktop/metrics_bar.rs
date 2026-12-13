@@ -15,7 +15,6 @@ pub(crate) struct Bar {
     key: (usize, String),
     data: Option<Box<Metrics>>,
     open: Option<Group>,
-    dark: bool,
     sidebar: bool,
 }
 impl Bar {
@@ -37,7 +36,6 @@ impl Bar {
         }
     }
     pub(super) fn configure(&mut self, desk: &Desk) {
-        self.dark = desk.prefs.dark;
         self.sidebar = !desk.prefs.hide_sidebar;
         if desk.menu != Menu::Closed {
             self.open = None;
@@ -56,17 +54,18 @@ impl Bar {
         open
     }
 }
-fn icon(group: Group, fraction: f32, p: Ink) -> impl IntoElement {
+fn icon(group: Group, fraction: f32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
-        move |b, _, win, _| {
+        move |b, _, win, cx| {
+            let p = cx.ink();
             let pt = |x: f32, y: f32| point(b.center().x + px(x), b.center().y + px(y));
             let stroke =
-                |color: u32, width: f32, draw: &dyn Fn(&mut PathBuilder), w: &mut Window| {
+                |color: Hsla, width: f32, draw: &dyn Fn(&mut PathBuilder), w: &mut Window| {
                     let mut path = PathBuilder::stroke(px(width));
                     draw(&mut path);
                     if let Ok(path) = path.build() {
-                        w.paint_path(path, rgb(color));
+                        w.paint_path(path, color);
                     }
                 };
             let arc = |path: &mut PathBuilder, rx: f32, ry: f32, y: f32, start: f32, sweep: f32| {
@@ -83,14 +82,14 @@ fn icon(group: Group, fraction: f32, p: Ink) -> impl IntoElement {
             match group {
                 Group::Context => {
                     stroke(
-                        p.line,
+                        p.border.default,
                         2.,
                         &|path| arc(path, 5.6, 5.6, 0., -PI / 2., TAU),
                         win,
                     );
                     if fraction > 0. {
                         stroke(
-                            p.dim,
+                            p.foreground.secondary,
                             2.,
                             &|path| arc(path, 5.6, 5.6, 0., -PI / 2., TAU * fraction),
                             win,
@@ -98,7 +97,7 @@ fn icon(group: Group, fraction: f32, p: Ink) -> impl IntoElement {
                     }
                 }
                 Group::Performance => stroke(
-                    p.dim,
+                    p.foreground.secondary,
                     1.4,
                     &|path| {
                         arc(path, 6., 6., 1., 0.8 * PI, 1.4 * PI);
@@ -109,7 +108,7 @@ fn icon(group: Group, fraction: f32, p: Ink) -> impl IntoElement {
                     win,
                 ),
                 Group::Usage => stroke(
-                    p.dim,
+                    p.foreground.secondary,
                     1.25,
                     &|path| {
                         arc(path, 5., 1.9, -4., 0., TAU);
@@ -132,11 +131,11 @@ fn icon(group: Group, fraction: f32, p: Ink) -> impl IntoElement {
 fn number(value: String) -> Div {
     div().font_family(mono()).whitespace_nowrap().child(value)
 }
-fn item(name: &str, value: String, color: Option<u32>, p: Ink) -> Div {
+fn item(name: &str, value: String, color: Option<Hsla>, p: &Ink) -> Div {
     row()
         .gap_2()
         .when_some(color, |d, c| d.child(dot(c)))
-        .child(label(tr(name).to_owned(), p.dim))
+        .child(label(tr(name).to_owned(), p.foreground.secondary))
         .child(grow())
         .child(number(value))
 }
@@ -147,12 +146,7 @@ fn approx(n: u64) -> String {
         format!("≈{}", fmt::tokens(n))
     }
 }
-fn context_card(c: Option<ContextMetrics>, p: Ink) -> Div {
-    let color = if p.paper == 0x191b20 {
-        0x8ebaff
-    } else {
-        0x497bce
-    };
+fn context_card(c: Option<ContextMetrics>, p: &Ink) -> Div {
     let mut result = col().gap_1().child(item(
         "Context",
         fmt::percent(c.and_then(|v| v.percent)),
@@ -180,15 +174,15 @@ fn context_card(c: Option<ContextMetrics>, p: Ink) -> Div {
         .w_full()
         .rounded_full()
         .overflow_hidden()
-        .bg(rgb(p.line));
+        .bg(p.border.default);
     let mut details = col().gap_1();
     // Categories are independent estimates; do not massage the counts to sum to provider usage.
     let scale = values.system + values.messages + values.tools + values.other;
     for (name, n, tint) in [
-        ("System prompt", values.system, p.accent),
-        ("Tool definitions", values.tools, p.green),
-        ("Conversation messages", values.messages, color),
-        ("Unclassified", values.other, p.soft),
+        ("System prompt", values.system, p.data.system),
+        ("Tool definitions", values.tools, p.data.tools),
+        ("Conversation messages", values.messages, p.data.messages),
+        ("Unclassified", values.other, p.data.other),
     ] {
         if n == 0 && name == "Unclassified" {
             continue;
@@ -197,7 +191,7 @@ fn context_card(c: Option<ContextMetrics>, p: Ink) -> Div {
             && let Some(percent) = values.percent
         {
             let fraction = (percent.min(100.) / 100.) * n as f64 / scale as f64;
-            bar = bar.child(div().h_full().w(relative(fraction as f32)).bg(rgb(tint)));
+            bar = bar.child(div().h_full().w(relative(fraction as f32)).bg(tint));
         }
         details = details.child(item(
             name,
@@ -218,7 +212,7 @@ fn context_card(c: Option<ContextMetrics>, p: Ink) -> Div {
 }
 impl Render for Bar {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Ink::palette(self.dark);
+        let p = cx.ink();
         let narrow = win.viewport_size().width < px(if self.sidebar { 765. } else { 511. });
         let m = self.data.as_deref().copied().unwrap_or_default();
         let t = m.session;
@@ -249,7 +243,7 @@ impl Render for Bar {
             .gap(px(if narrow { 4. } else { 14. }))
             .text_size(px(if narrow { 11. } else { 12. }))
             .line_height(px(20.))
-            .text_color(rgb(p.dim));
+            .text_color(p.foreground.secondary);
         for (i, (group, text)) in [
             (Group::Context, percent),
             (Group::Performance, format!("{} · {tps}", time(t.active_us))),
@@ -265,8 +259,8 @@ impl Render for Bar {
                 .px_1()
                 .h(px(23.))
                 .cursor_pointer()
-                .hover(|d| d.text_color(rgb(p.fg)))
-                .when(expanded, |d| d.text_color(rgb(p.fg)))
+                .hover(|d| d.text_color(p.foreground.primary))
+                .when(expanded, |d| d.text_color(p.foreground.primary))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |s, _, _, cx| {
@@ -274,7 +268,7 @@ impl Render for Bar {
                         cx.notify();
                     }),
                 )
-                .child(icon(group, fraction, p))
+                .child(icon(group, fraction))
                 .child(number(text));
             let mut anchor = row()
                 .relative()
@@ -334,16 +328,16 @@ impl Render for Bar {
                     .gap_1()
                     .when(group == Group::Context, |d| d.left(px(0.)))
                     .when(group == Group::Usage, |d| d.right(px(0.)))
-                    .bg(rgb(p.card))
+                    .bg(p.surface.elevated)
                     .border_1()
-                    .border_color(rgb(p.line))
+                    .border_color(p.border.default)
                     .rounded_lg()
                     .shadow_md()
                     .text_size(px(13.))
-                    .text_color(rgb(p.fg))
+                    .text_color(p.foreground.primary)
                     .child(content)
                     .when(partial, |d| {
-                        d.child(label(tr("Partial statistics"), p.soft))
+                        d.child(label(tr("Partial statistics"), p.foreground.muted))
                     })
                     .on_mouse_down_out(cx.listener(|s, _, _, cx| {
                         s.close(cx);

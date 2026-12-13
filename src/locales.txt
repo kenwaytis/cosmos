@@ -427,3 +427,26 @@ Cache hit rate|缓存命中率|快取命中率|キャッシュヒット率
 Uncached input|未缓存输入|未快取輸入|未キャッシュ入力
 Cache reads|缓存读取|快取讀取|キャッシュ読み取り
 Partial statistics|仅部分统计可用|僅部分統計可用|一部の統計のみ
+Appearance mode|外观模式|外觀模式|外観モード
+Follow system|跟随系统|跟隨系統|システムに合わせる
+Light|浅色|淺色|ライト
+Dark|深色|深色|ダーク
+Theme files|主题文件|主題檔案|テーマファイル
+Theme unavailable|主题不可用|主題無法使用|テーマが利用できません
+Built-in|内置|內建|組み込み
+Local theme|本地|本機|ローカル
+Import theme|导入主题|匯入主題|テーマを読み込む
+Open theme folder|打开主题文件夹|開啟主題資料夾|テーマフォルダーを開く
+Reset appearance|恢复默认外观|還原預設外觀|外観をリセット
+Accent color|强调色|強調色|アクセントカラー
+Personal|个人颜色|個人顏色|個人設定
+Theme original|主题原色|主題原色|テーマの色
+Enter #RRGGBB|请输入 #RRGGBB|請輸入 #RRGGBB|#RRGGBB を入力してください
+Using theme original|使用主题原色|使用主題原色|テーマの色を使用中
+Using personal accent|使用个人强调色|使用個人強調色|個人設定の色を使用中
+Save & use now|保存并立即使用|儲存並立即使用|保存して今すぐ使用
+Contrast|对比度|對比度|コントラスト
+Theme file error|主题文件错误|主題檔案錯誤|テーマファイルエラー
+Installed|已安装|已安裝|インストール済み
+Choose a theme to preview it and edit its accent. Copy to edit the JSON.|点击主题可预览和修改强调色。点击复制图标可创建可编辑的 JSON 文件。|點選主題可預覽和修改強調色。點選複製圖示可建立可編輯的 JSON 檔案。|テーマを選んでプレビューし、アクセントカラーを変更できます。コピーすると JSON を編集できます。
+Copy to theme folder|复制到主题文件夹|複製到主題資料夾|テーマフォルダーにコピー

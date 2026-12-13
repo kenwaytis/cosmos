@@ -1,7 +1,7 @@
 use super::*;
 impl Desk {
     pub(super) fn composer(&self, s: &Session, compact: bool, cx: &Context<Self>) -> AnyElement {
-        let p = self.ink();
+        let p = cx.ink();
         let busy = s.state == "running";
         let mut area = conversation::column().pt_2().gap_2();
         if s.archived {
@@ -42,9 +42,9 @@ impl Desk {
                     .flex_shrink_0()
                     .px_2()
                     .gap_2()
-                    .bg(rgb(p.sidebar))
+                    .bg(p.surface.subtle)
                     .rounded_md()
-                    .child(label(tr(&q.mode).to_owned(), p.accent))
+                    .child(label(tr(&q.mode).to_owned(), p.accent.text))
                     .child(
                         grow()
                             .truncate()
@@ -77,7 +77,7 @@ impl Desk {
                             Do::Question(e.node, questions::Action::Reveal),
                             cx,
                         )
-                        .text_color(rgb(p.accent)),
+                        .text_color(p.status.waiting),
                     )
                     .child(grow()),
             );
@@ -91,7 +91,7 @@ impl Desk {
             area = area.child(
                 row()
                     .gap_2()
-                    .child(label(format!("{} × {count}", tr("Image")), p.accent))
+                    .child(label(format!("{} × {count}", tr("Image")), p.accent.text))
                     .child(self.button("clear-images", I::X, "Remove", Do::ClearImages, cx)),
             );
         }
@@ -99,19 +99,20 @@ impl Desk {
             .w_full()
             .rounded_xl()
             .border_1()
-            .border_color(rgb(if self.question().is_some() {
-                p.accent
+            .border_color(if self.question().is_some() {
+                p.status.waiting
             } else if busy {
-                p.green
+                p.status.running
             } else {
-                p.line
-            }))
-            .bg(rgb(p.card))
+                p.border.default
+            })
+            .bg(p.surface.input)
             .shadow_sm()
             .p_2()
             .gap_2()
             .child(
                 Textarea::new(&self.editor)
+                    .bg(p.surface.input)
                     .disabled(self.sending())
                     .appearance(false)
                     .bordered(false),
@@ -132,7 +133,7 @@ impl Desk {
                                 Do::Call(Request::Stop { id: s.id.clone() }),
                                 cx,
                             )
-                            .text_color(rgb(p.red)),
+                            .text_color(p.status.error),
                         )
                         .child(self.button(
                             "steer",
@@ -161,7 +162,7 @@ impl Desk {
             .into_any_element()
     }
     fn popup(&self, win: &Window, cx: &Context<Self>) -> AnyElement {
-        let p = self.ink();
+        let p = cx.ink();
         let title = match &self.menu {
             Menu::New => "New session",
             Menu::Dispatch => "Run across projects",
@@ -185,7 +186,7 @@ impl Desk {
             Menu::New | Menu::Rename | Menu::Find => {
                 let value = self.field.read(cx).value().to_string();
                 if self.menu == Menu::New {
-                    content = content.child(label(tr("HOST"), p.soft));
+                    content = content.child(label(tr("HOST"), p.foreground.muted));
                     let mut hosts = row().gap_2().flex_wrap();
                     for (n, h) in self.hosts.iter().enumerate() {
                         hosts = hosts.child(
@@ -197,19 +198,20 @@ impl Desk {
                                 cx,
                             )
                             .when(n == self.host, |d| {
-                                d.bg(rgb(p.selected)).text_color(rgb(p.accent))
+                                d.bg(p.interaction.selected)
+                                    .text_color(p.interaction.selected_foreground)
                             }),
                         );
                     }
                     content = content
                         .child(hosts)
-                        .child(label(tr("PROJECT DIRECTORY"), p.soft).mt_3());
+                        .child(label(tr("PROJECT DIRECTORY"), p.foreground.muted).mt_3());
                 }
-                content = content.child(Input::new(&self.field));
+                content = content.child(Input::new(&self.field).bg(p.surface.input));
                 if self.menu == Menu::Find {
                     content = content.child(label(
                         tr("Filter titles and paths, or press Enter to search messages on this host."),
-                        p.dim,
+                        p.foreground.secondary,
                     ));
                     for (id, e) in &self.hits {
                         choices.push((
@@ -278,9 +280,9 @@ impl Desk {
                 content = content
                     .child(label(
                         tr("A separate session per project. Each uses the model shown below."),
-                        p.dim,
+                        p.foreground.secondary,
                     ))
-                    .child(Textarea::new(&self.task));
+                    .child(Textarea::new(&self.task).bg(p.surface.input));
                 let mut seen = HashSet::new();
                 for (n, m) in self.machines.iter().enumerate() {
                     for s in m.data.sessions.iter().filter(|s| !s.archived) {
@@ -296,7 +298,10 @@ impl Desk {
                                 .flex_shrink_0()
                                 .gap_2()
                                 .rounded_md()
-                                .when(checked, |d| d.bg(rgb(p.selected)).text_color(rgb(p.accent)))
+                                .when(checked, |d| {
+                                    d.bg(p.interaction.selected)
+                                        .text_color(p.interaction.selected_foreground)
+                                })
                                 .child(glyph(if checked { I::Check } else { I::Square }, 16.))
                                 .child(
                                     col()
@@ -307,7 +312,10 @@ impl Desk {
                                             self.hosts[n].name,
                                             leaf(&s.path)
                                         )))
-                                        .child(label(s.path.clone(), p.dim).truncate()),
+                                        .child(
+                                            label(s.path.clone(), p.foreground.secondary)
+                                                .truncate(),
+                                        ),
                                 )
                                 .child(
                                     label(
@@ -319,7 +327,7 @@ impl Desk {
                                                 m.data.models.first().unwrap_or(&s.model)
                                             },
                                         ),
-                                        p.dim,
+                                        p.foreground.secondary,
                                     )
                                     .truncate(),
                                 ),
@@ -327,7 +335,7 @@ impl Desk {
                     }
                 }
                 if !self.error.is_empty() {
-                    content = content.child(label(clip(&self.error, 170), p.red));
+                    content = content.child(label(clip(&self.error, 170), p.status.error));
                 }
                 content = content.child(row().child(grow()).child(self.primary(
                     "dispatch",
@@ -430,7 +438,7 @@ impl Desk {
                     .rounded_md()
                     .h(px(36.))
                     .flex_shrink_0()
-                    .hover(move |d| d.bg(rgb(p.hover)))
+                    .hover(move |d| d.bg(p.interaction.hover))
                     .child(glyph(icon, 15.))
                     .child(grow().truncate().child(if self.menu == Menu::Actions {
                         tr(&text).to_string()
@@ -445,7 +453,7 @@ impl Desk {
             .flex()
             .justify_center()
             .items_center()
-            .bg(rgba(0x080b124d))
+            .bg(p.overlay.scrim)
             .occlude()
             .child(
                 col()
@@ -453,17 +461,17 @@ impl Desk {
                     .max_w(relative(0.95))
                     .max_h(relative(0.84))
                     .rounded_xl()
-                    .bg(rgb(p.card))
+                    .bg(p.surface.elevated)
                     .shadow_lg()
                     .border_1()
-                    .border_color(rgb(p.line))
+                    .border_color(p.border.default)
                     .child(
                         row()
                             .pl_5()
                             .pr_3()
                             .py_3()
                             .border_b_1()
-                            .border_color(rgb(p.line))
+                            .border_color(p.border.default)
                             .child(
                                 grow()
                                     .font_weight(FontWeight::SEMIBOLD)
@@ -478,8 +486,8 @@ impl Desk {
 }
 impl Render for Desk {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.ink();
         self.bar.update(cx, |bar, _| bar.configure(self));
+        let p = cx.ink();
         let narrow = win.viewport_size().width < px(900.);
         let mut header = row()
             .h(px(57.))
@@ -487,7 +495,7 @@ impl Render for Desk {
             .flex_shrink_0()
             .gap_2()
             .border_b_1()
-            .border_color(rgb(p.line))
+            .border_color(p.border.default)
             .child(self.button("bar", I::PanelLeft, "", Do::ToggleBar, cx));
         let mut main = col().flex_1().h_full().min_w_0();
         if self.prefs.hide_sidebar {
@@ -508,14 +516,14 @@ impl Render for Desk {
             header = header
                 .when(!narrow, |d| {
                     d.child(
-                        label(leaf(&s.path), p.dim)
+                        label(leaf(&s.path), p.foreground.secondary)
                             .text_size(px(14.))
                             .max_w(relative(0.25))
                             .truncate(),
                     )
                     .child(
                         div()
-                            .text_color(rgb(p.soft))
+                            .text_color(p.foreground.muted)
                             .child(glyph(I::ChevronRight, 14.)),
                     )
                 })
@@ -527,9 +535,12 @@ impl Render for Desk {
                 )
                 .when(!self.machines[self.host].online, |d| {
                     d.child(
-                        label(tr("Connection lost · reconnecting automatically"), p.red)
-                            .max_w(relative(0.5))
-                            .truncate(),
+                        label(
+                            tr("Connection lost · reconnecting automatically"),
+                            p.status.error,
+                        )
+                        .max_w(relative(0.5))
+                        .truncate(),
                     )
                 })
                 .when(self.blank().is_none(), |d| {
@@ -581,8 +592,12 @@ impl Render for Desk {
                 row()
                     .px_4()
                     .py_2()
-                    .bg(rgb(p.selected))
-                    .child(grow().text_color(rgb(p.red)).child(clip(&self.error, 450)))
+                    .bg(p.status.error_background)
+                    .child(
+                        grow()
+                            .text_color(p.status.error)
+                            .child(clip(&self.error, 450)),
+                    )
                     .child(self.button("dismiss", I::X, "", Do::CloseError, cx)),
             );
         }
@@ -590,8 +605,8 @@ impl Render for Desk {
             .track_focus(&self.focus)
             .relative()
             .size_full()
-            .bg(rgb(p.paper))
-            .text_color(rgb(p.fg))
+            .bg(p.surface.canvas)
+            .text_color(p.foreground.primary)
             .text_size(px(14.))
             .line_height(px(22.))
             .font_family(cx.global::<Theme>().font_family.clone())
@@ -614,7 +629,31 @@ impl Render for Desk {
                     return;
                 }
                 let action = if matches!(s.menu, Menu::Settings(_)) {
-                    if k.key == "escape" {
+                    if let Some(preview) = theme::current_preview(cx) {
+                        match k.key.as_str() {
+                            "escape" => Some(Do::Colors(ColorAction::Cancel)),
+                            "enter" => Some(Do::Colors(ColorAction::Save { use_now: false })),
+                            "up" | "down" => {
+                                let reg = cx.global::<theme::Registry>();
+                                let mut choices = reg
+                                    .entries
+                                    .iter()
+                                    .filter(|e| e.spec.appearance == preview.side)
+                                    .collect::<Vec<_>>();
+                                if k.key == "up" {
+                                    choices.reverse();
+                                }
+                                let i = choices
+                                    .iter()
+                                    .position(|e| e.spec.id == preview.choice.id)
+                                    .map_or(0, |i| (i + 1) % choices.len());
+                                choices
+                                    .get(i)
+                                    .map(|e| Do::Colors(ColorAction::Select(e.spec.id.clone())))
+                            }
+                            _ => None,
+                        }
+                    } else if k.key == "escape" {
                         Some(
                             if s.settings.picker.is_some() || s.settings.sheet.is_some() {
                                 Do::Setting(Setting::Back)

@@ -6,7 +6,7 @@ fn capacity(n: Option<u64>) -> String {
 }
 impl Desk {
     pub(super) fn directory_rows(&self, g: &mut Group<'_>, data: &Snapshot, cx: &Context<Self>) {
-        let p = self.ink();
+        let p = cx.ink();
         let cat = &data.catalog;
         let mut names = cat
             .directory
@@ -31,7 +31,7 @@ impl Desk {
             })
             .collect::<Vec<_>>();
         if names.is_empty() && g.query.is_empty() {
-            g.push(label(tr("No models found"), p.dim).py_2());
+            g.push(label(tr("No models found"), p.foreground.secondary).py_2());
         }
         names.sort_by_key(|c| (!c.preferences.favorite, &c.provider));
         for (i, c) in names.into_iter().enumerate() {
@@ -59,24 +59,24 @@ impl Desk {
                 .px_1()
                 .gap_2()
                 .rounded_md()
-                .hover(move |s| s.bg(rgb(p.hover)))
+                .hover(move |s| s.bg(p.interaction.hover))
                 .when(c.preferences.favorite, |s| {
-                    s.child(div().text_color(rgb(p.accent)).child(glyph(I::Star, 14.)))
+                    s.child(div().text_color(p.accent.text).child(glyph(I::Star, 14.)))
                 })
                 .child(
                     stack()
                         .flex_1()
                         .child(text(c.display.clone()).truncate())
-                        .child(label(c.provider.clone(), p.dim).truncate()),
+                        .child(label(c.provider.clone(), p.foreground.secondary).truncate()),
                 )
-                .child(label(tr(mode), p.accent))
-                .child(label(summary.join(" · "), p.dim))
+                .child(label(tr(mode), p.accent.text))
+                .child(label(summary.join(" · "), p.foreground.secondary))
                 .child(glyph(I::ChevronRight, 14.)),
             );
         }
     }
     pub(super) fn channel_rows(&self, g: &mut Group<'_>, data: &Snapshot, cx: &Context<Self>) {
-        let p = self.ink();
+        let p = cx.ink();
         for (i, ch) in data.catalog.channels.iter().enumerate() {
             if !g.matches(&[&ch.name, "Base URL", "API Key"]) {
                 continue;
@@ -100,7 +100,7 @@ impl Desk {
                                 ))
                                 .truncate(),
                             )
-                            .child(label(ch.url.clone(), p.dim).truncate()),
+                            .child(label(ch.url.clone(), p.foreground.secondary).truncate()),
                     )
                     .child(action(
                         ("channel-models", i),
@@ -134,7 +134,7 @@ impl Desk {
                             p,
                             cx,
                         )
-                        .text_color(rgb(p.dim)),
+                        .text_color(p.foreground.secondary),
                     ),
             );
         }
@@ -148,11 +148,13 @@ impl Desk {
                     p,
                     cx,
                 ))
-                .child(label(tr("Compatible API or local server"), p.dim).flex_1()),
+                .child(
+                    label(tr("Compatible API or local server"), p.foreground.secondary).flex_1(),
+                ),
         );
     }
     pub(super) fn model_editor(&self, route: &str, cx: &Context<Self>) -> Div {
-        let p = self.ink();
+        let p = cx.ink();
         let draft = &self.settings.model;
         let Some(c) = self.machines[self.settings.scope]
             .data
@@ -180,8 +182,11 @@ impl Desk {
                     p,
                     cx,
                 )
-                .when(state == i, |s| s.bg(rgb(p.selected)))
-                .when(state != i, |s| s.text_color(rgb(p.dim))),
+                .when(state == i, |s| {
+                    s.bg(p.interaction.selected)
+                        .text_color(p.interaction.selected_foreground)
+                })
+                .when(state != i, |s| s.text_color(p.foreground.secondary)),
             );
         }
         let raw = self.settings.tokens.read(cx).value();
@@ -199,7 +204,7 @@ impl Desk {
                 line()
                     .child(modes)
                     .child(grow())
-                    .child(label(tr("Favorites"), p.dim))
+                    .child(label(tr("Favorites"), p.foreground.secondary))
                     .child(toggle("favorite", draft.favorite, Setting::Favorite, p, cx)),
             )
             .child(heading("Context length", p).mt_1())
@@ -208,7 +213,7 @@ impl Desk {
                     .flex_wrap()
                     .child(label(
                         format!("{} {}", tr("Recommended"), capacity(c.recommended)),
-                        p.dim,
+                        p.foreground.secondary,
                     ))
                     .child(label(
                         format!(
@@ -216,14 +221,14 @@ impl Desk {
                             tr("Known maximum"),
                             capacity(c.maximum.filter(|_| c.reported_maximum))
                         ),
-                        p.dim,
+                        p.foreground.secondary,
                     ))
                     .child(label(
                         format!("{} {}", tr("In use"), capacity(c.window())),
-                        p.accent,
+                        p.accent.text,
                     )),
             )
-            .child(Input::new(&self.settings.tokens))
+            .child(Input::new(&self.settings.tokens).bg(p.surface.input))
             .when_some(preview, |s, window| {
                 s.child(label(
                     format!(
@@ -233,12 +238,12 @@ impl Desk {
                         tr("Compression budget"),
                         capacity(Some(c.budget_for(window)))
                     ),
-                    p.dim,
+                    p.foreground.secondary,
                 ))
             })
             .child(label(
                 tr("Blank follows discovery. Verify larger windows with your provider."),
-                p.dim,
+                p.foreground.secondary,
             ));
         if !c.levels.is_empty() {
             let mut options = line().flex_wrap().gap_1();
@@ -259,8 +264,11 @@ impl Desk {
                         p,
                         cx,
                     )
-                    .when(selected, |s| s.bg(rgb(p.selected)))
-                    .when(!selected, |s| s.text_color(rgb(p.dim))),
+                    .when(selected, |s| {
+                        s.bg(p.interaction.selected)
+                            .text_color(p.interaction.selected_foreground)
+                    })
+                    .when(!selected, |s| s.text_color(p.foreground.secondary)),
                 );
             }
             body = body.child(heading("Default effort", p)).child(options);

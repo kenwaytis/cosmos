@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "midnight",
+  "name": "Cosmos Midnight",
+  "appearance": "dark",
+  "colors": {
+    "surface.base": "#000000",
+    "surface.canvas": "#000000",
+    "surface.subtle": "#101012",
+    "surface.input": "#131316",
+    "surface.elevated": "#19191D",
+    "foreground.primary": "#F0F0F2",
+    "foreground.secondary": "#B3B3B9",
+    "border.default": "#303035",
+    "accent.fill": "#E4E4EA",
+    "accent.text": "#E8E8EE",
+    "accent.subtle": "#292930",
+    "status.success": "#75DBBF",
+    "status.error": "#FF918B",
+    "status.info": "#99BCF5",
+    "status.warning": "#F9C679",
+    "text.link": "#99BCF5"
+  }
+}

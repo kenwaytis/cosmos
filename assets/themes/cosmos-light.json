@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "id": "cosmos-light",
+  "name": "Cosmos Light",
+  "appearance": "light",
+  "colors": {
+    "surface.base": "#F3F2ED",
+    "surface.canvas": "#FDFCF9",
+    "surface.subtle": "#F3F2ED",
+    "surface.input": "#FFFFFF",
+    "surface.elevated": "#FFFFFF",
+    "foreground.primary": "#292C2C",
+    "foreground.secondary": "#60635E",
+    "border.default": "#E5E4DE",
+    "accent.fill": "#BA512D",
+    "accent.text": "#A74525",
+    "accent.subtle": "#F7E5D8",
+    "status.success": "#1B7356",
+    "status.error": "#AA3230",
+    "status.info": "#3567AC",
+    "status.warning": "#88560C",
+    "interaction.hover": "#ECEBE5",
+    "accent.fill_hover": "#A64626"
+  }
+}

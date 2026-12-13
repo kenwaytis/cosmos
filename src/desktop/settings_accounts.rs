@@ -6,7 +6,7 @@ const KEY_HELP: &str =
 
 impl Desk {
     pub(super) fn models(&self, q: &str, cx: &Context<Self>) -> Vec<Div> {
-        let p = self.ink();
+        let p = cx.ink();
         let n = self.settings.scope;
         let machine = &self.machines[n];
         let data = &machine.data;
@@ -76,7 +76,13 @@ impl Desk {
         scope.push(
             line()
                 .min_h(px(48.))
-                .child(label(tr("Credentials and requests stay on this host."), p.dim).flex_1())
+                .child(
+                    label(
+                        tr("Credentials and requests stay on this host."),
+                        p.foreground.secondary,
+                    )
+                    .flex_1(),
+                )
                 .child(picker(Picker::Host, host, p, cx)),
         );
         // A renamed or retargeted host still has its old live connection until restart.
@@ -94,19 +100,19 @@ impl Desk {
                 } else {
                     "Reopen Cosmos to apply connection changes."
                 }),
-                p.dim,
+                p.foreground.secondary,
             ));
             return scope.render(p).into_iter().collect();
         }
         if !machine.online {
             scope.push(label(
                 tr("Connection lost · reconnecting automatically"),
-                p.red,
+                p.status.error,
             ));
             return scope.render(p).into_iter().collect();
         }
         if !cat.status.is_empty() {
-            scope.push(label(diagnostic(&cat.status), p.red));
+            scope.push(label(diagnostic(&cat.status), p.status.error));
         }
         if !search {
             scope.push(
@@ -121,7 +127,8 @@ impl Desk {
                             cx,
                         )
                         .when(show_models, |s| {
-                            s.bg(rgb(p.selected)).text_color(rgb(p.accent))
+                            s.bg(p.interaction.selected)
+                                .text_color(p.interaction.selected_foreground)
                         }),
                     )
                     .child(
@@ -133,7 +140,8 @@ impl Desk {
                             cx,
                         )
                         .when(show_channels, |s| {
-                            s.bg(rgb(p.selected)).text_color(rgb(p.accent))
+                            s.bg(p.interaction.selected)
+                                .text_color(p.interaction.selected_foreground)
                         }),
                     )
                     .child(grow())
@@ -190,7 +198,11 @@ impl Desk {
             for (i, g) in cat.accounts.iter().enumerate() {
                 let mut item = line()
                     .py_2()
-                    .child(dot(if g.active { p.green } else { p.soft }))
+                    .child(dot(if g.active {
+                        p.status.success
+                    } else {
+                        p.foreground.muted
+                    }))
                     .child(text(g.label.clone()).flex_1().truncate());
                 if !g.active || g.needs_consent {
                     let (title, act) = if g.connected && !g.needs_consent {
@@ -219,7 +231,7 @@ impl Desk {
                             p,
                             cx,
                         )
-                        .text_color(rgb(p.dim)),
+                        .text_color(p.foreground.secondary),
                     );
                 }
                 chat.push(item);
@@ -252,7 +264,7 @@ impl Desk {
                 "Not configured"
             };
             let key_field = line()
-                .child(grow().child(Input::new(&self.key)))
+                .child(grow().child(Input::new(&self.key).bg(p.surface.input)))
                 .child(command(
                     "save-api",
                     "Save key",
@@ -266,15 +278,18 @@ impl Desk {
                 .child(
                     line()
                         .child(text(tr("DeepSeek API Key")).flex_1())
-                        .child(label(tr(state), p.dim)),
+                        .child(label(tr(state), p.foreground.secondary)),
                 )
-                .child(label(tr(KEY_HELP), p.dim))
+                .child(label(tr(KEY_HELP), p.foreground.secondary))
                 .child(key_field);
             if cat.deepseek && !cat.from_env {
                 let remove = Do::Setting(Setting::Sheet(Sheet::RemoveKey));
-                controls = controls.child(line().child(grow()).child(
-                    action("remove-api", "Remove key", remove, p, cx).text_color(rgb(p.dim)),
-                ));
+                controls = controls.child(
+                    line().child(grow()).child(
+                        action("remove-api", "Remove key", remove, p, cx)
+                            .text_color(p.foreground.secondary),
+                    ),
+                );
             }
             deep.push(controls);
         }
@@ -296,12 +311,12 @@ impl Desk {
                         u["cached"].as_u64()
                     ))
                 ),
-                p.dim,
+                p.foreground.secondary,
             ));
             for (k, v) in u["limits"].as_object().into_iter().flatten() {
                 usage.push(label(
                     format!("{k}: {}", v.as_str().unwrap_or_default()),
-                    p.dim,
+                    p.foreground.secondary,
                 ));
             }
         }
@@ -311,7 +326,7 @@ impl Desk {
             .collect()
     }
     pub(super) fn connections(&self, q: &str, cx: &Context<Self>) -> Vec<Div> {
-        let p = self.ink();
+        let p = cx.ink();
         let cfg = &self.settings.configured;
         let mut local = Group::new(Page::Hosts, "This computer", q);
         let mut remote = Group::new(Page::Hosts, "SSH", q);
@@ -321,8 +336,12 @@ impl Desk {
             let online = self.machines[n].online;
             row()
                 .gap_2()
-                .child(dot(if online { p.green } else { p.soft }))
-                .child(label(self.machines[n].status(), p.dim))
+                .child(dot(if online {
+                    p.status.success
+                } else {
+                    p.foreground.muted
+                }))
+                .child(label(self.machines[n].status(), p.foreground.secondary))
         };
         if local.matches(&["Host", "Reload host", "local"]) {
             local.push(
@@ -341,11 +360,17 @@ impl Desk {
         }
         if self.settings.host_error {
             if remote.matches(&["Add host", "Edit host", "Remove host"]) {
-                remote.push(label(tr("Could not update hosts"), p.red));
+                remote.push(label(tr("Could not update hosts"), p.status.error));
             }
         } else {
             if changed && remote.matches(&["Add host", "Edit host", "Remove host"]) {
-                remote.push(label(tr("Reopen Cosmos to apply connection changes."), p.dim).pb_2());
+                remote.push(
+                    label(
+                        tr("Reopen Cosmos to apply connection changes."),
+                        p.foreground.secondary,
+                    )
+                    .pb_2(),
+                );
             }
             for (i, h) in cfg.iter().enumerate().skip(1) {
                 if !remote.matches(&[
@@ -363,7 +388,7 @@ impl Desk {
                     stack()
                         .flex_1()
                         .child(text(h.name.clone()).truncate())
-                        .child(label(h.ssh.clone(), p.dim).truncate()),
+                        .child(label(h.ssh.clone(), p.foreground.secondary).truncate()),
                 );
                 if let Some(n) = active {
                     controls = controls.child(status(n));
@@ -380,7 +405,7 @@ impl Desk {
                         ));
                     }
                 } else {
-                    controls = controls.child(label(tr("Pending restart"), p.dim));
+                    controls = controls.child(label(tr("Pending restart"), p.foreground.secondary));
                 }
                 remote.push(
                     controls
@@ -400,14 +425,19 @@ impl Desk {
                                 p,
                                 cx,
                             )
-                            .text_color(rgb(p.dim)),
+                            .text_color(p.foreground.secondary),
                         ),
                 );
                 if let Some(n) = active
                     && !self.machines[n].error.is_empty()
                 {
-                    remote
-                        .push(label(clip(&diagnostic(&self.machines[n].error), 360), p.red).py_2());
+                    remote.push(
+                        label(
+                            clip(&diagnostic(&self.machines[n].error), 360),
+                            p.status.error,
+                        )
+                        .py_2(),
+                    );
                 }
             }
             if remote.matches(&["Host", "Add host", "Connect over SSH"]) {
@@ -426,7 +456,7 @@ impl Desk {
             .collect()
     }
     pub(super) fn sheet(&self, sheet: &Sheet, cx: &Context<Self>) -> Div {
-        let p = self.ink();
+        let p = cx.ink();
         let mut content = stack().gap_2();
         let (title, confirm, action) = match sheet {
             Sheet::Model(route) => {
@@ -439,20 +469,23 @@ impl Desk {
             }
             Sheet::Channel(id) => {
                 content = content
-                    .child(label(tr("Channel name"), p.dim))
-                    .child(Input::new(&self.settings.channel_name))
-                    .child(label("Base URL", p.dim))
-                    .child(Input::new(&self.settings.base))
+                    .child(label(tr("Channel name"), p.foreground.secondary))
+                    .child(Input::new(&self.settings.channel_name).bg(p.surface.input))
+                    .child(label("Base URL", p.foreground.secondary))
+                    .child(Input::new(&self.settings.base).bg(p.surface.input))
                     .child(label(
                         tr(if id.is_empty() {
                             "Optional API key"
                         } else {
                             "Leave blank to keep the key for the same URL"
                         }),
-                        p.dim,
+                        p.foreground.secondary,
                     ))
-                    .child(Input::new(&self.settings.channel_key))
-                    .child(label(tr("Requires /models and /chat/completions"), p.dim));
+                    .child(Input::new(&self.settings.channel_key).bg(p.surface.input))
+                    .child(label(
+                        tr("Requires /models and /chat/completions"),
+                        p.foreground.secondary,
+                    ));
                 (
                     if id.is_empty() {
                         "Add channel"
@@ -464,9 +497,10 @@ impl Desk {
                 )
             }
             Sheet::RemoveChannel(id, name) => {
-                content = content
-                    .child(text(name.clone()).truncate())
-                    .child(label(tr("Existing sessions keep their history."), p.dim));
+                content = content.child(text(name.clone()).truncate()).child(label(
+                    tr("Existing sessions keep their history."),
+                    p.foreground.secondary,
+                ));
                 (
                     "Remove channel",
                     "Remove",
@@ -475,17 +509,17 @@ impl Desk {
             }
             Sheet::EditHost(index) => {
                 content = content
-                    .child(label(tr("Name"), p.dim))
-                    .child(Input::new(&self.settings.name))
-                    .child(label(tr("SSH alias or address"), p.dim))
-                    .child(Input::new(&self.settings.address))
+                    .child(label(tr("Name"), p.foreground.secondary))
+                    .child(Input::new(&self.settings.name).bg(p.surface.input))
+                    .child(label(tr("SSH alias or address"), p.foreground.secondary))
+                    .child(Input::new(&self.settings.address).bg(p.surface.input))
                     .child(label(
                         tr(if index.is_some() {
                             "Reopen Cosmos to apply connection changes."
                         } else {
                             "Cosmos will connect and set up the Host automatically."
                         }),
-                        p.dim,
+                        p.foreground.secondary,
                     ));
                 (
                     if index.is_some() {
@@ -500,7 +534,10 @@ impl Desk {
             Sheet::RemoveHost(n) => {
                 content = content
                     .child(text(self.settings.configured[*n].name.clone()).truncate())
-                    .child(label(tr("Remote files will not be deleted."), p.dim));
+                    .child(label(
+                        tr("Remote files will not be deleted."),
+                        p.foreground.secondary,
+                    ));
                 (
                     "Remove host",
                     "Remove",
@@ -529,7 +566,7 @@ impl Desk {
             .inset_0()
             .occlude()
             .justify_center()
-            .bg(rgba(0x080b124d))
+            .bg(p.overlay.scrim)
             .child(
                 stack()
                     .id("settings-sheet")
@@ -538,15 +575,15 @@ impl Desk {
                     .w(px(448.))
                     .p_5()
                     .gap_4()
-                    .bg(rgb(p.card))
+                    .bg(p.surface.elevated)
                     .rounded_xl()
                     .shadow_lg()
                     .border_1()
-                    .border_color(rgb(p.line))
+                    .border_color(p.border.default)
                     .child(text(tr(title)).font_weight(FontWeight::SEMIBOLD))
                     .child(content)
                     .when(!self.settings.message.is_empty(), |s| {
-                        s.child(label(clip(&self.settings.message, 180), p.red))
+                        s.child(label(clip(&self.settings.message, 180), p.status.error))
                     })
                     .child(
                         line()

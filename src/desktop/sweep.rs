@@ -40,7 +40,7 @@ impl Sweep {
         .detach();
     }
 
-    pub(super) fn label(&self, text: String, running: bool, p: Ink) -> impl IntoElement {
+    pub(super) fn label(&self, text: String, running: bool) -> impl IntoElement {
         let sweep = self.clone();
         canvas(
             |_, _, _| (),
@@ -48,8 +48,10 @@ impl Sweep {
                 if bounds.is_empty() || !win.content_mask().bounds.intersects(&bounds) {
                     return;
                 }
+                let shade = cx.ink().foreground.secondary;
+                let tint_color = cx.ink().accent.text;
                 let mut run = win.text_style().to_run(text.len());
-                run.color = rgb(p.dim).into();
+                run.color = shade;
                 let system = win.text_system().clone();
                 let shape = |text: SharedString| {
                     let mut run = run.clone();
@@ -78,7 +80,7 @@ impl Sweep {
                     let span = |len, k| {
                         let mut r = run.clone();
                         r.len = len;
-                        r.color = rgb(p.dim).blend(rgb(p.accent).alpha(k as f32 / 16.)).into();
+                        r.color = shade.blend(tint_color.alpha(k as f32 / 16.));
                         r
                     };
                     for g in line.runs.iter().flat_map(|r| &r.glyphs) {

@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "cove",
+  "name": "Cove",
+  "appearance": "light",
+  "colors": {
+    "surface.base": "#E2EFED",
+    "surface.canvas": "#F6FBF8",
+    "surface.subtle": "#E5F2EF",
+    "surface.input": "#FFFFFF",
+    "surface.elevated": "#FFFFFF",
+    "foreground.primary": "#183A39",
+    "foreground.secondary": "#3C6663",
+    "border.default": "#C5DFDA",
+    "accent.fill": "#006C66",
+    "accent.text": "#00615B",
+    "accent.subtle": "#CBE9E2",
+    "status.success": "#12663C",
+    "status.error": "#A52C48",
+    "status.info": "#1A6082",
+    "status.warning": "#80590B"
+  }
+}

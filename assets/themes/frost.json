@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "frost",
+  "name": "Frost",
+  "appearance": "dark",
+  "colors": {
+    "surface.base": "#202933",
+    "surface.canvas": "#28323E",
+    "surface.subtle": "#323F4E",
+    "surface.input": "#323F4E",
+    "surface.elevated": "#354253",
+    "foreground.primary": "#E8F1FA",
+    "foreground.secondary": "#B4C6D8",
+    "border.default": "#46596A",
+    "accent.fill": "#8AC8D3",
+    "accent.text": "#9CDCE7",
+    "accent.subtle": "#3C535E",
+    "status.success": "#A5D5AB",
+    "status.error": "#FFAAA6",
+    "status.info": "#A7CBFF",
+    "status.warning": "#F6CF91"
+  }
+}

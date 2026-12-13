@@ -3,7 +3,7 @@ use crate::tree::{Action, Filter, Mode, Rail};
 
 const HEIGHT: f32 = 39.;
 const PITCH: f32 = 20.;
-fn tracks(rail: Rail, lanes: usize, active: bool, p: Ink) -> Div {
+fn tracks(rail: Rail, lanes: usize, active: bool, p: &Ink) -> Div {
     let x = |lane: usize| px(12. + PITCH * lane as f32);
     let dot_x = x(rail.lane);
     let marker = div()
@@ -13,8 +13,12 @@ fn tracks(rail: Rail, lanes: usize, active: bool, p: Ink) -> Div {
         .size(px(10.))
         .rounded_full()
         .border_2()
-        .border_color(rgb(if active { p.accent } else { p.soft }))
-        .bg(rgb(if active { p.accent } else { p.paper }));
+        .border_color(if active { p.graph.active } else { p.graph.line })
+        .bg(if active {
+            p.graph.active
+        } else {
+            p.surface.canvas
+        });
     div()
         .relative()
         .w(px(4. + lanes as f32 * PITCH))
@@ -23,7 +27,8 @@ fn tracks(rail: Rail, lanes: usize, active: bool, p: Ink) -> Div {
         .child(
             canvas(
                 |_, _, _| (),
-                move |bounds, _, win, _| {
+                move |bounds, _, win, cx| {
+                    let p = cx.ink();
                     let mid = bounds.center().y;
                     let top = bounds.top();
                     let end = bounds.bottom();
@@ -51,7 +56,14 @@ fn tracks(rail: Rail, lanes: usize, active: bool, p: Ink) -> Div {
                             }
                         }
                         if let Ok(path) = path.build() {
-                            win.paint_path(path, rgb(if highlighted { p.accent } else { p.soft }));
+                            win.paint_path(
+                                path,
+                                if highlighted {
+                                    p.graph.active
+                                } else {
+                                    p.graph.line
+                                },
+                            );
                         }
                     }
                 },
@@ -171,16 +183,16 @@ impl Desk {
         cx.notify();
     }
     fn tree_row(&self, ix: usize, compact: bool, cx: &Context<Self>) -> Stateful<Div> {
-        let p = self.ink();
+        let p = cx.ink();
         let tree = &self.tree;
         let r = &tree.rows[ix];
         let n = &tree.nodes[r.index];
         let color = if n.failed {
-            p.red
+            p.status.error
         } else if n.active {
-            p.accent
+            p.accent.text
         } else {
-            p.dim
+            p.foreground.secondary
         };
         let selected = tree.selected == Some(n.id);
         let mut d = click(
@@ -194,8 +206,8 @@ impl Desk {
         .rounded_md()
         .gap_2()
         .text_size(px(13.))
-        .when(selected, |d| d.bg(rgb(p.selected)))
-        .when(!selected, |d| d.hover(move |d| d.bg(rgb(p.hover))))
+        .when(selected, |d| d.bg(p.interaction.selected))
+        .when(!selected, |d| d.hover(move |d| d.bg(p.interaction.hover)))
         .child(tracks(r.rail.clone(), tree.lanes, n.active, p))
         .child(
             label(format!("#{}", n.id), color)
@@ -205,18 +217,25 @@ impl Desk {
         )
         .when(!compact, |d| {
             d.child(
-                label(tr(&n.kind).to_owned(), if n.failed { p.red } else { p.dim })
-                    .w(px(68.))
-                    .truncate()
-                    .flex_shrink_0(),
+                label(
+                    tr(&n.kind).to_owned(),
+                    if n.failed {
+                        p.status.error
+                    } else {
+                        p.foreground.secondary
+                    },
+                )
+                .w(px(68.))
+                .truncate()
+                .flex_shrink_0(),
             )
         });
         if n.parent > 0 && !r.rail.incoming {
-            d = d.child(label(format!("← #{}", n.parent), p.soft));
+            d = d.child(label(format!("← #{}", n.parent), p.foreground.muted));
         }
         if !n.label.is_empty() {
             d = d.child(
-                label(n.label.clone(), p.accent)
+                label(n.label.clone(), p.accent.text)
                     .max_w(relative(0.25))
                     .truncate()
                     .font_weight(FontWeight::SEMIBOLD),
@@ -231,48 +250,54 @@ impl Desk {
             grow()
                 .truncate()
                 .when(n.kind == "user", |d| d.font_weight(FontWeight::SEMIBOLD))
-                .text_color(rgb(if n.failed {
-                    p.red
+                .text_color(if n.failed {
+                    p.status.error
+                } else if selected {
+                    p.interaction.selected_foreground
                 } else if matches!(n.kind.as_str(), "call" | "tool") {
-                    p.dim
+                    p.foreground.secondary
                 } else {
-                    p.fg
-                }))
+                    p.foreground.primary
+                })
                 .child(text),
         )
         .when(r.forks > 1, |d| {
             d.child(
                 row()
                     .gap_1()
-                    .text_color(rgb(p.dim))
+                    .text_color(p.foreground.secondary)
                     .child(glyph(I::GitFork, 13.))
-                    .child(label(r.forks.to_string(), p.dim)),
+                    .child(label(r.forks.to_string(), p.foreground.secondary)),
             )
         })
         .when(n.id == tree.head, |d| {
             d.child(
-                label("Head", p.accent)
+                label("Head", p.accent.text)
                     .font_weight(FontWeight::SEMIBOLD)
                     .px_2()
                     .rounded_md()
-                    .bg(rgb(if selected { p.card } else { p.selected })),
+                    .bg(if selected {
+                        p.surface.elevated
+                    } else {
+                        p.interaction.selected
+                    }),
             )
         })
         .when(!compact, |d| {
             d.child(
-                label(clock(n.at), p.soft)
+                label(clock(n.at), p.foreground.muted)
                     .font_family(mono())
                     .flex_shrink_0(),
             )
         })
     }
     fn tree_inspector(&self, compact: bool, cx: &Context<Self>) -> Div {
-        let p = self.ink();
+        let p = cx.ink();
         let t = &self.tree;
         let mut area = col()
             .border_t_1()
-            .border_color(rgb(p.line))
-            .bg(rgb(p.card))
+            .border_color(p.border.default)
+            .bg(p.surface.elevated)
             .flex_shrink_0()
             .px_4()
             .py_2()
@@ -280,16 +305,16 @@ impl Desk {
         let Some(node) = t.selected else {
             return area.child(label(
                 tr("Select a node to preview without moving Head"),
-                p.dim,
+                p.foreground.secondary,
             ));
         };
         let Some(e) = &t.preview else {
-            return area.child(label(tr("Running…"), p.dim));
+            return area.child(label(tr("Running…"), p.foreground.secondary));
         };
         let mut bar = row().gap_1().flex_wrap().child(
             label(
                 format!("{} #{} · {}", tr("Preview"), node, tr(&e.kind)),
-                p.accent,
+                p.accent.text,
             )
             .font_weight(FontWeight::SEMIBOLD),
         );
@@ -319,10 +344,12 @@ impl Desk {
             } else if !t.busy {
                 area = area.child(label(
                     tr("Stop, resolve the queue and refresh to switch."),
-                    p.dim,
+                    p.foreground.secondary,
                 ));
             }
-            return area.child(bar).child(Textarea::new(&self.edit));
+            return area
+                .child(bar)
+                .child(Textarea::new(&self.edit).bg(p.surface.input));
         }
         if e.parent > 0 {
             bar = bar.child(self.button(
@@ -342,7 +369,10 @@ impl Desk {
                     action(Action::Locate(ids[(i + ids.len() - 1) % ids.len()])),
                     cx,
                 ))
-                .child(label(format!("{} / {}", i + 1, ids.len()), p.dim))
+                .child(label(
+                    format!("{} / {}", i + 1, ids.len()),
+                    p.foreground.secondary,
+                ))
                 .child(self.button(
                     "tree-next",
                     I::ChevronDown,
@@ -387,7 +417,7 @@ impl Desk {
         } else if !t.busy {
             bar = bar.child(label(
                 tr("Stop, resolve the queue and refresh to switch."),
-                p.dim,
+                p.foreground.secondary,
             ));
         }
         let mut body = col()
@@ -397,25 +427,32 @@ impl Desk {
             .gap_1()
             .text_size(px(13.));
         if let Some(name) = e.data["name"].as_str() {
-            body = body.child(label(name.to_owned(), p.accent));
+            body = body.child(label(name.to_owned(), p.accent.text));
         }
         if let Some(count) = e.data["images"].as_array().map(Vec::len).filter(|n| *n > 0) {
-            body = body.child(label(format!("{} × {count}", tr("Image")), p.dim));
+            body = body.child(label(
+                format!("{} × {count}", tr("Image")),
+                p.foreground.secondary,
+            ));
         }
         if let Some(text) = e.data["reasoning"].as_str().filter(|s| !s.is_empty()) {
-            body = body.child(div().text_color(rgb(p.dim)).child(text.to_owned()));
+            body = body.child(
+                div()
+                    .text_color(p.foreground.secondary)
+                    .child(text.to_owned()),
+            );
         }
         body = body.child(div().child(e.text.clone()));
         area.child(bar).child(body).child(
             label(
                 tr("Preview only. Missing results stay unknown. No tool replay or file rollback."),
-                p.soft,
+                p.foreground.muted,
             )
             .truncate(),
         )
     }
     pub(super) fn tree_page(&self, win: &Window, cx: &Context<Self>) -> Div {
-        let p = self.ink();
+        let p = cx.ink();
         let t = &self.tree;
         let compact =
             win.viewport_size().width < px(if self.prefs.hide_sidebar { 730. } else { 984. });
@@ -428,7 +465,7 @@ impl Desk {
             .h(px(57.))
             .px_4()
             .border_b_1()
-            .border_color(rgb(p.line))
+            .border_color(p.border.default)
             .flex_shrink_0()
             .child(self.button("tree-bar", I::PanelLeft, "", Do::ToggleBar, cx))
             .child(glyph(I::GitFork, 16.))
@@ -437,7 +474,12 @@ impl Desk {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(tr("Conversation Tree")),
             )
-            .child(grow().truncate().text_color(rgb(p.dim)).child(title))
+            .child(
+                grow()
+                    .truncate()
+                    .text_color(p.foreground.secondary)
+                    .child(title),
+            )
             .child(
                 self.button(
                     "tree-head",
@@ -446,7 +488,7 @@ impl Desk {
                     action(Action::Locate(t.head)),
                     cx,
                 )
-                .text_color(rgb(p.accent)),
+                .text_color(p.accent.text),
             )
             .child(self.button(
                 "tree-close",
@@ -469,7 +511,7 @@ impl Desk {
                         t.leaves,
                         tr("paths")
                     ),
-                    p.dim,
+                    p.foreground.secondary,
                 ))
             })
             .child(grow())
@@ -477,7 +519,7 @@ impl Desk {
                 div()
                     .w(px(if compact { 145. } else { 225. }))
                     .min_w_0()
-                    .child(Input::new(&self.field)),
+                    .child(Input::new(&self.field).bg(p.surface.input)),
             )
             .child(
                 self.button(
@@ -488,7 +530,8 @@ impl Desk {
                     cx,
                 )
                 .when(t.filter != Filter::All, |d| {
-                    d.bg(rgb(p.selected)).text_color(rgb(p.accent))
+                    d.bg(p.interaction.selected)
+                        .text_color(p.interaction.selected_foreground)
                 }),
             )
             .child(self.button(
@@ -510,7 +553,7 @@ impl Desk {
                 } else {
                     "No matching nodes"
                 }),
-                p.dim,
+                p.foreground.secondary,
             )));
         } else {
             page = page.child(

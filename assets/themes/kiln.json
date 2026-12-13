@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "kiln",
+  "name": "Kiln",
+  "appearance": "dark",
+  "colors": {
+    "surface.base": "#211F19",
+    "surface.canvas": "#29261F",
+    "surface.subtle": "#343026",
+    "surface.input": "#393328",
+    "surface.elevated": "#3D382C",
+    "foreground.primary": "#F4E6C6",
+    "foreground.secondary": "#D0BB95",
+    "border.default": "#514936",
+    "accent.fill": "#F4B665",
+    "accent.text": "#F6C278",
+    "accent.subtle": "#523E24",
+    "status.success": "#B7D17C",
+    "status.error": "#FF9580",
+    "status.info": "#8DCCD3",
+    "status.warning": "#FCD462"
+  }
+}

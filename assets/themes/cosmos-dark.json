@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "id": "cosmos-dark",
+  "name": "Cosmos Dark",
+  "appearance": "dark",
+  "colors": {
+    "surface.base": "#14161B",
+    "surface.canvas": "#191B20",
+    "surface.subtle": "#14161B",
+    "surface.input": "#20232A",
+    "surface.elevated": "#20232A",
+    "foreground.primary": "#E4E5E9",
+    "foreground.secondary": "#A5A9B3",
+    "border.default": "#323640",
+    "accent.fill": "#BA5834",
+    "accent.text": "#F29970",
+    "accent.subtle": "#41302A",
+    "status.success": "#66C7A4",
+    "status.error": "#FF827C",
+    "status.info": "#8EBAFF",
+    "status.warning": "#ECC579",
+    "interaction.hover": "#2B2F39",
+    "accent.fill_hover": "#A64626"
+  }
+}

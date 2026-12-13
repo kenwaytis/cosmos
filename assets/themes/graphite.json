@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "graphite",
+  "name": "Graphite",
+  "appearance": "light",
+  "colors": {
+    "surface.base": "#ECECED",
+    "surface.canvas": "#F9F9FA",
+    "surface.subtle": "#EEEEF0",
+    "surface.input": "#FFFFFF",
+    "surface.elevated": "#FFFFFF",
+    "foreground.primary": "#202024",
+    "foreground.secondary": "#55555C",
+    "border.default": "#D8D8DC",
+    "accent.fill": "#303036",
+    "accent.text": "#363640",
+    "accent.subtle": "#DDDDE3",
+    "status.success": "#235F48",
+    "status.error": "#983942",
+    "status.info": "#3E537C",
+    "status.warning": "#735217",
+    "text.link": "#3E537C"
+  }
+}

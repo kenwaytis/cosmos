@@ -1,6 +1,6 @@
 [package]
 name = "cosmos-agent"
-version = "0.4.6"
+version = "0.5.0"
 edition = "2024"
 license = "Apache-2.0"
 description = "A native, reconnectable workbench for coding agents"
@@ -17,7 +17,7 @@ required-features = ["desktop"]
 
 [features]
 default = ["desktop"]
-desktop = ["dep:gpui", "dep:gpui_platform", "dep:gpui-component", "dep:gpui-kit-assets", "dep:async-channel", "dep:toml_edit"]
+desktop = ["dep:gpui", "dep:gpui_platform", "dep:gpui-component", "dep:gpui-base", "dep:gpui-kit-assets", "dep:async-channel", "dep:toml_edit", "dep:notify"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 semver = "1"
@@ -36,12 +36,14 @@ base64 = "0.22"
 sys-locale = "0.3"
 anyhow = "1"
 libc = "0.2"
+notify = {version="9",optional=true}
 async-channel = { version = "2", optional = true }
 clap = {version="4", features=["derive"]}
 dirs = "6"
 futures-util = "0.3"
 gpui = {package="gpui-pre",version="=0.3.16",optional=true}
 gpui_platform = {package="gpui-pre-platform",version="=0.3.16",default-features=false,features=["font-kit","wayland","x11","runtime_shaders"],optional=true}
+gpui-base = {version="=0.13.0",optional=true}
 gpui-component = {version="=0.13.0",optional=true}
 gpui-kit-assets = {version="=0.13.0",optional=true}
 interprocess = { version = "2.4", features = ["tokio"] }

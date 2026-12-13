@@ -44,7 +44,7 @@ fn text_block(text: &str) -> Div {
 
 impl Desk {
     pub(super) fn timeline_item(&self, ix: usize, cx: &Context<Self>) -> AnyElement {
-        let p = self.ink();
+        let p = cx.ink();
         let snap = self.data();
         let item = column().overflow_hidden();
         let content = if let Some(r) = self.timeline.rows.get(ix) {
@@ -80,7 +80,7 @@ impl Desk {
                     ));
                     if open {
                         line = line.child(
-                            self.details()
+                            self.details(cx)
                                 .child(self.copy_header(ix, "thought", "Thinking", thought, cx))
                                 .child(self.markdown(ix, "thought", thought)),
                         );
@@ -121,16 +121,16 @@ impl Desk {
                         && !live.action.contains("  ")
                         && live.action != "Preparing tools"
                     {
-                        line = line.child(self.details().child(text_block(&live.text)));
+                        line = line.child(self.details(cx).child(text_block(&live.text)));
                     }
                     line
                 }
             }
         } else {
-            item.pt(px(64.)).gap_2().child(div().text_color(rgb(p.accent)).child(glyph(I::Orbit,26.)))
+            item.pt(px(64.)).gap_2().child(div().text_color(p.accent.text).child(glyph(I::Orbit,26.)))
                 .child(div().text_size(px(25.)).font_weight(FontWeight::MEDIUM).child(tr("A fresh session")))
-                .child(label(tr("Describe a task below. Use Shift + Enter for a new line, or ! to run a command."),p.dim).text_size(px(14.)))
-                .when_some(self.current(), |d,s| d.child(label(s.path.clone(),p.soft).mt_2()))
+                .child(label(tr("Describe a task below. Use Shift + Enter for a new line, or ! to run a command."),p.foreground.secondary).text_size(px(14.)))
+                .when_some(self.current(), |d,s| d.child(label(s.path.clone(),p.foreground.muted).mt_2()))
         };
         row()
             .w_full()
@@ -147,7 +147,7 @@ impl Desk {
         {
             return details;
         }
-        let mut details = self.details();
+        let mut details = self.details(cx);
         let args = tool
             .raw
             .filter(|_| tool.name == "shell")
@@ -180,7 +180,7 @@ impl Desk {
             let output = self
                 .copy_header(ix, "output", "OUTPUT", text, cx)
                 .when_some(tool.ms, |d, ms| {
-                    d.child(label(format!("{ms} ms"), self.ink().soft))
+                    d.child(label(format!("{ms} ms"), cx.ink().foreground.muted))
                 })
                 .when_some(tool.through, |d, seq| {
                     d.child(self.button(
@@ -193,7 +193,7 @@ impl Desk {
                 });
             details = details
                 .child(output)
-                .child(self.tool_output(ix, tool.name, text, tool.phase));
+                .child(self.tool_output(ix, tool.name, text, tool.phase, cx));
         }
         details
     }
@@ -206,7 +206,7 @@ impl Desk {
         phase: Phase,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let p = self.ink();
+        let p = cx.ink();
         let open = self.expanded(ix);
         let running = phase == Phase::Active
             && self.machines[self.host].online
@@ -218,7 +218,8 @@ impl Desk {
                 || live.action.contains("  ")
                 || live.action == "Preparing tools");
         if expandable {
-            click(("activity", ix), Do::ToggleTool(ix), cx).hover(move |d| d.bg(rgb(p.hover)))
+            click(("activity", ix), Do::ToggleTool(ix), cx)
+                .hover(move |d| d.bg(p.interaction.hover))
         } else {
             row().id(("activity", ix))
         }
@@ -230,28 +231,32 @@ impl Desk {
         .gap_2()
         .rounded_md()
         .px_1()
-        .text_color(rgb(if phase == Phase::Failed { p.red } else { p.dim }))
+        .text_color(if phase == Phase::Failed {
+            p.status.error
+        } else {
+            p.foreground.secondary
+        })
         .child(glyph(if open { I::ChevronDown } else { icon }, 14.))
-        .child(self.sweep.label(text, running, p))
+        .child(self.sweep.label(text, running))
         .when(phase == Phase::Failed, |d| {
-            d.child(label(tr("Failed"), p.red).flex_shrink_0())
+            d.child(label(tr("Failed"), p.status.error).flex_shrink_0())
         })
         .when(phase == Phase::Cancelled, |d| {
-            d.child(label(tr("Cancelled"), p.soft).flex_shrink_0())
+            d.child(label(tr("Cancelled"), p.foreground.muted).flex_shrink_0())
         })
         .when(phase == Phase::Unknown, |d| {
-            d.child(label(tr("Result unknown"), p.soft).flex_shrink_0())
+            d.child(label(tr("Result unknown"), p.foreground.muted).flex_shrink_0())
         })
         .when(phase == Phase::Asking, |d| {
-            d.child(dot(p.accent))
-                .child(label(tr("Waiting for your answer"), p.accent).flex_shrink_0())
+            d.child(dot(p.status.waiting))
+                .child(label(tr("Waiting for your answer"), p.status.waiting).flex_shrink_0())
         })
         .when(phase == Phase::Waiting, |d| {
-            d.child(label(tr("Waiting"), p.soft).flex_shrink_0())
+            d.child(label(tr("Waiting"), p.foreground.muted).flex_shrink_0())
         })
     }
-    fn details(&self) -> Div {
-        let p = self.ink();
+    fn details(&self, cx: &App) -> Div {
+        let p = cx.ink();
         col()
             .min_w_0()
             .ml(px(11.))
@@ -260,9 +265,9 @@ impl Desk {
             .pb_2()
             .mb_1()
             .border_l_1()
-            .border_color(rgb(p.line))
+            .border_color(p.border.default)
             .text_size(px(13.))
-            .text_color(rgb(p.dim))
+            .text_color(p.foreground.secondary)
             .overflow_hidden()
     }
     fn copy_header(
@@ -275,7 +280,7 @@ impl Desk {
     ) -> Div {
         row()
             .gap_2()
-            .child(label(tr(name), self.ink().soft))
+            .child(label(tr(name), cx.ink().foreground.muted))
             .child(grow())
             .child(self.button((key, ix), I::Copy, "", Do::Copy(text.to_owned()), cx))
     }
@@ -290,8 +295,8 @@ impl Desk {
             .min_w_0(),
         )
     }
-    fn tool_output(&self, ix: usize, name: &str, text: &str, phase: Phase) -> AnyElement {
-        let p = self.ink();
+    fn tool_output(&self, ix: usize, name: &str, text: &str, phase: Phase, cx: &App) -> AnyElement {
+        let p = cx.ink();
         if phase == Phase::Done {
             if name == "web_search"
                 && let Ok(data) = serde_json::from_str::<Value>(text)
@@ -315,10 +320,11 @@ impl Desk {
                                         result["title"].as_str().unwrap_or_default().to_owned(),
                                     ),
                                 )
-                                .child(label(url.clone(), p.accent).id(("source", index)).when(
+                                .child(label(url.clone(), p.text.link).id(("source", index)).when(
                                     valid,
                                     |d| {
                                         d.cursor_pointer()
+                                            .hover(|s| s.text_color(p.text.link_hover))
                                             .on_click(move |_, _, cx| cx.open_url(&url))
                                     },
                                 ))
@@ -338,12 +344,12 @@ impl Desk {
                     .overflow_hidden()
                     .children(text.lines().map(|line| {
                         let color = match line.as_bytes().first() {
-                            Some(b'+') => p.green,
-                            Some(b'-') => p.red,
-                            Some(b'@') => p.accent,
-                            _ => p.dim,
+                            Some(b'+') => p.diff.added,
+                            Some(b'-') => p.diff.removed,
+                            Some(b'@') => p.diff.hunk,
+                            _ => p.foreground.secondary,
                         };
-                        text_block(line).text_color(rgb(color))
+                        text_block(line).text_color(color)
                     }))
                     .into_any_element();
             }
@@ -353,28 +359,28 @@ impl Desk {
         } else {
             text
         })
-        .when(phase == Phase::Failed, |d| d.text_color(rgb(p.red)))
+        .when(phase == Phase::Failed, |d| d.text_color(p.status.error))
         .into_any_element()
     }
     fn message(&self, item: Div, ix: usize, e: &Entry, text: &str, cx: &Context<Self>) -> Div {
-        let p = self.ink();
+        let p = cx.ink();
         let kind = e.kind.as_str();
         let user = kind == "user";
         let (name, color) = match kind {
-            "user" => ("You", p.fg),
-            "assistant" => (e.data["model"].as_str().unwrap_or("Agent"), p.accent),
-            "summary" => ("Context summary", p.accent),
-            "command" => ("Command", p.green),
-            "output" => ("Output", p.dim),
-            "partial" => ("Partial", p.dim),
-            "error" => ("Error", p.red),
-            _ => ("Host", p.dim),
+            "user" => ("You", p.foreground.primary),
+            "assistant" => (e.data["model"].as_str().unwrap_or("Agent"), p.accent.text),
+            "summary" => ("Context summary", p.accent.text),
+            "command" => ("Command", p.status.info),
+            "output" => ("Output", p.foreground.secondary),
+            "partial" => ("Partial", p.foreground.secondary),
+            "error" => ("Error", p.status.error),
+            _ => ("Host", p.foreground.secondary),
         };
         let head = row()
             .w_full()
             .min_w_0()
             .gap_2()
-            .text_color(rgb(color))
+            .text_color(color)
             .when(user, |d| d.justify_end())
             .child(glyph(
                 if kind == "assistant" {
@@ -398,7 +404,7 @@ impl Desk {
                         tr(name).into()
                     })),
             )
-            .child(label(clock(e.at), p.soft).flex_shrink_0());
+            .child(label(clock(e.at), p.foreground.muted).flex_shrink_0());
         let actions = row()
             .gap_1()
             .child(
@@ -425,7 +431,7 @@ impl Desk {
             .child(head)
             .when(user, |d| d.items_end());
         if let Some(n) = e.data["images"].as_array().map(Vec::len).filter(|n| *n > 0) {
-            item = item.child(label(format!("{} × {n}", tr("Image")), p.accent));
+            item = item.child(label(format!("{} × {n}", tr("Image")), p.accent.text));
         }
         if matches!(kind, "assistant" | "summary")
             || kind == "partial" && e.data["blocks"].is_array()
@@ -436,8 +442,8 @@ impl Desk {
                 .min_w_0()
                 .max_w_full()
                 .overflow_hidden()
-                .when(user, |d| d.bg(rgb(p.sidebar)).rounded_lg().px_3().py_2())
-                .when(kind == "error", |d| d.text_color(rgb(p.red)))
+                .when(user, |d| d.bg(p.surface.subtle).rounded_lg().px_3().py_2())
+                .when(kind == "error", |d| d.text_color(p.status.error))
                 .when(matches!(kind, "command" | "output"), |d| {
                     d.font_family(mono()).text_size(px(13.))
                 })

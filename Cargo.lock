@@ -1160,7 +1160,7 @@ dependencies = [
 
 [[package]]
 name = "cosmos-agent"
-version = "0.4.6"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1171,12 +1171,14 @@ dependencies = [
  "embed-resource",
  "flate2",
  "futures-util",
+ "gpui-base",
  "gpui-component",
  "gpui-kit-assets",
  "gpui-pre",
  "gpui-pre-platform",
  "interprocess",
  "libc",
+ "notify",
  "reqwest",
  "ring",
  "semver",
