@@ -1,4 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+const CUSTOM_TITLE_BAR: bool = cfg!(any(windows, target_os = "linux"));
+const WINDOW_TITLE: &str = concat!("Cosmos ", env!("CARGO_PKG_VERSION"));
+
 mod appearance;
 mod drafts;
 mod theme;
@@ -1314,9 +1317,12 @@ fn main() {
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    #[cfg(target_os = "linux")]
+                    window_decorations: Some(WindowDecorations::Client),
                     window_min_size: Some(size(px(680.), px(500.))),
                     titlebar: Some(TitlebarOptions {
-                        title: Some(concat!("Cosmos ", env!("CARGO_PKG_VERSION")).into()),
+                        title: Some(WINDOW_TITLE.into()),
+                        appears_transparent: CUSTOM_TITLE_BAR,
                         ..Default::default()
                     }),
                     ..Default::default()

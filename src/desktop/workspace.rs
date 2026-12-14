@@ -681,6 +681,84 @@ impl Desk {
             .into_any_element()
     }
 }
+
+fn title_bar(win: &Window, p: &Ink) -> impl IntoElement {
+    use gpui_component::{TITLE_BAR_HEIGHT, TitleBar};
+
+    // GNOME's system layout may only include Close. Keep all three controls
+    // outside the draggable caption, with native hit testing on Windows.
+    let control = |id, icon, area| {
+        let close = matches!(area, WindowControlArea::Close);
+        row()
+            .id(id)
+            .w(px(44.))
+            .h_full()
+            .border_b_1()
+            .border_color(p.border.default)
+            .justify_center()
+            .text_color(p.foreground.primary)
+            .hover(|d| {
+                if close {
+                    d.bg(p.status.error_background).text_color(p.status.error)
+                } else {
+                    d.bg(p.interaction.hover)
+                }
+            })
+            .active(|d| d.bg(p.interaction.pressed))
+            .when(cfg!(windows), |d| d.window_control_area(area))
+            .when(cfg!(target_os = "linux"), |d| {
+                d.on_mouse_down(MouseButton::Left, |_, win, cx| {
+                    win.prevent_default();
+                    cx.stop_propagation();
+                })
+                .on_click(move |_, win, cx| {
+                    cx.stop_propagation();
+                    match area {
+                        WindowControlArea::Min => win.minimize_window(),
+                        WindowControlArea::Max => win.zoom_window(),
+                        WindowControlArea::Close => win.remove_window(),
+                        WindowControlArea::Drag => unreachable!(),
+                    }
+                })
+            })
+            .child(glyph(icon, 16.))
+    };
+    let zoom = if win.is_maximized() {
+        I::WindowRestore
+    } else {
+        I::WindowMaximize
+    };
+    row()
+        .h(TITLE_BAR_HEIGHT)
+        .flex_shrink_0()
+        .bg(p.surface.base)
+        .child(
+            grow().child(
+                TitleBar::new()
+                    .window_controls(false)
+                    .bg(p.surface.base)
+                    .border_color(p.border.default)
+                    .child(
+                        row()
+                            .gap_2()
+                            .child(mark(16.))
+                            .child(label(WINDOW_TITLE, p.foreground.secondary)),
+                    ),
+            ),
+        )
+        .child(control(
+            "window-minimize",
+            I::WindowMinimize,
+            WindowControlArea::Min,
+        ))
+        .child(control("window-zoom", zoom, WindowControlArea::Max))
+        .child(control(
+            "window-close",
+            I::WindowClose,
+            WindowControlArea::Close,
+        ))
+}
+
 impl Render for Desk {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.bar.update(cx, |bar, _| bar.configure(self));
@@ -808,7 +886,8 @@ impl Render for Desk {
         let mut root = row()
             .track_focus(&self.focus)
             .relative()
-            .size_full()
+            .flex_1()
+            .min_h_0()
             .bg(p.surface.canvas)
             .text_color(p.foreground.primary)
             .text_size(px(14.))
@@ -925,6 +1004,9 @@ impl Render for Desk {
         if !matches!(self.menu, Menu::Closed | Menu::Tree) {
             root = root.child(self.popup(win, cx));
         }
-        root
+        col()
+            .size_full()
+            .when(CUSTOM_TITLE_BAR, |d| d.child(title_bar(win, p)))
+            .child(root)
     }
 }

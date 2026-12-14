@@ -1,6 +1,10 @@
-# Windows and Linux SSH Hosts
+# Themed window controls on Windows and Linux
 
-**Cosmos 0.6.1** can deploy a Host to Windows x64 over OpenSSH as well as Linux x86_64 and ARM64. Add an SSH alias in **Settings → Hosts & connections** and leave `binary` unset. Windows needs Windows PowerShell 5.1 and a private profile, not WSL, Rust or a desktop installation.
+**Cosmos 0.6.2** draws its own title bar on Windows and Linux. Minimize, maximize/restore and close are always at the top right, including on GNOME Wayland. Drag the title bar to move the window or double-click to toggle maximization. The controls follow the active theme.
+
+## Windows and Linux SSH Hosts
+
+Cosmos can deploy a Host to Windows x64 over OpenSSH as well as Linux x86_64 and ARM64. Add an SSH alias in **Settings → Hosts & connections** and leave `binary` unset. Windows needs Windows PowerShell 5.1 and a private profile, not WSL, Rust or a desktop installation.
 
 The client verifies the matching ZIP or tarball, transfers only the Host, and checks its digest, version and protocol before use. Reconnects reuse valid builds. Only idle, older managed Hosts are asked to shut down. Windows SSH servers may end background processes at logout; use a persistent service if work must survive a disconnect.
 
@@ -19,13 +23,14 @@ Cosmos has grown from a single coding agent into a multi-agent development envir
 ## Upgrade Desktop and Hosts together
 
 1. Finish active tasks, save drafts and close all clients. On **each machine**, stop idle Hosts with the **old** `cosmos shutdown`. Back up the entire `COSMOS_HOME` (default `~/.cosmos`), including configuration, credentials and sessions. Protect these backups. Back up external agents' native stores separately.
-2. Install **0.6.1** on both sides. Host Protocol **v4** is incompatible with v3. The session journal stays at v2; older turns are treated as Cell history. To roll back, restore the backup rather than pointing old binaries at a profile written by the new version.
+2. Install **0.6.2** on both sides. Host Protocol **v4** is incompatible with v3. The session journal stays at v2; older turns are treated as Cell history. To roll back, restore the backup rather than pointing old binaries at a profile written by the new version.
 3. For managed Windows and Linux SSH Hosts, leave `hosts.binary` unset. Desktop checks the installed Host and, if needed, downloads the matching archive and `SHA256SUMS` from **this tag**, not Latest. It installs only the executable. Busy Hosts are not forcibly stopped. If you use a manual binary or service, upgrade and restart it yourself. Reconnect and check Agent Center on the target machine.
 4. `cosmos updates` checks for newer stable builds and never installs an update.
 
 ## Downloads and validation
 
 - **Windows x64:** run the per-user setup or extract the ZIP and keep both executables together.
+- **Linux x86_64 Desktop (local GNU build):** extract both executables into the same directory and run `./cosmos-desktop`.
 - **Linux x86_64 / ARM64:** the musl archives contain the headless `cosmos` CLI and Host.
 - **macOS Apple silicon:** extract the archive, keep the binaries together and run `./cosmos-desktop`. This is a command-line distribution, not a notarized app bundle.
 

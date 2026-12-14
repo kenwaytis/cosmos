@@ -1,6 +1,6 @@
 # Cosmos Color Theme v1
 
-**设置 → 外观**（Ctrl/⌘ + `,`）。主题只影响本机桌面；换色不向本地或 SSH Host 发送请求。字号、字体、间距、圆角、阴影形状、动画、品牌图标和原生标题栏不属于这个文件协议。
+**设置 → 外观**（Ctrl/⌘ + `,`）。主题只影响本机桌面；换色不向本地或 SSH Host 发送请求。字号、字体、间距、圆角、阴影形状、动画、品牌图标和系统标题栏不属于这个文件协议。Windows 和 Linux 上的 Cosmos 自绘顶栏沿用应用外壳、文字、边框和交互颜色。
 
 [外观设置](themes/appearance.png) · [实时预览](themes/preview.png) · [JSON Schema](theme-v1.schema.json) · [真实窗口验收](verification.md#color-themes)
 
