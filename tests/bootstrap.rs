@@ -1,5 +1,5 @@
-//! Exercise the actual remote half in Linux CI without a network or SSH keys.
-#![cfg(target_os = "linux")]
+//! Exercise the actual remote scripts in native CI without a network or SSH keys.
+#![cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
 
 use cosmos_agent::{Reply, Request, VERSION};
 use ring::digest::{SHA256, digest};
@@ -11,6 +11,10 @@ use std::{
 
 #[test]
 fn interrupted_install_and_repair() {
+    // The Windows runner's shared temp directory need not have a private ACL.
+    #[cfg(windows)]
+    let temp = tempfile::tempdir_in(dirs::home_dir().unwrap()).unwrap();
+    #[cfg(not(windows))]
     let temp = tempfile::tempdir().unwrap();
     let profile = temp.path().join("private profile");
     let bin = fs::read(env!("CARGO_BIN_EXE_cosmos")).unwrap();
@@ -22,13 +26,24 @@ fn interrupted_install_and_repair() {
         .map(|b| format!("{b:02x}"))
         .collect();
     let dir = profile.join(format!("hosts/{arch}/v{version}-{sha}"));
-    let installed = dir.join("cosmos");
+    let installed = dir.join(if cfg!(windows) {
+        "cosmos.exe"
+    } else {
+        "cosmos"
+    });
     let attempt = |upload: Option<&[u8]>| {
-        let mut child = Command::new("/bin/sh")
-            .args(["-c", include_str!("../src/transport/bootstrap.sh")])
+        #[cfg(windows)]
+        let mut cmd = Command::new("powershell.exe");
+        #[cfg(windows)]
+        cmd.args(["-NoLogo", "-NoProfile", "-Command", "-"]);
+        #[cfg(not(windows))]
+        let mut cmd = Command::new("/bin/sh");
+        #[cfg(not(windows))]
+        cmd.args(["-c", include_str!("../src/transport/bootstrap.sh")])
             .env("HOME", temp.path())
+            .env("PATH", "/usr/bin:/bin");
+        let mut child = cmd
             .env("COSMOS_HOME", &profile)
-            .env("PATH", "/usr/bin:/bin")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -37,14 +52,28 @@ fn interrupted_install_and_repair() {
             .lines()
             .map(Result::unwrap);
         let mut stdin = child.stdin.take().unwrap();
+        #[cfg(windows)]
+        writeln!(stdin, "{}", include_str!("../src/transport/bootstrap.ps1")).unwrap();
         assert_eq!(lines.next().unwrap(), "cosmos-ssh-1");
-        assert!(lines.next().unwrap().starts_with("Linux "));
+        let platform = lines.next().unwrap();
+        if cfg!(windows) {
+            assert_eq!(platform, "Windows AMD64");
+        } else {
+            assert!(platform.starts_with("Linux "));
+        }
         writeln!(stdin, "{arch} {version} {VERSION} release").unwrap();
         if let Some(bytes) = upload {
             assert_eq!(lines.next().unwrap(), "need");
             writeln!(stdin, "{} {sha}", bin.len()).unwrap();
             assert_eq!(lines.next().unwrap(), "upload");
-            stdin.write_all(bytes).unwrap();
+            if cfg!(windows) {
+                use base64::{Engine, engine::general_purpose::STANDARD};
+                for chunk in bytes.chunks(24 * 1024) {
+                    writeln!(stdin, "{}", STANDARD.encode(chunk)).unwrap();
+                }
+            } else {
+                stdin.write_all(bytes).unwrap();
+            }
             if bytes != bin {
                 drop(stdin);
                 assert_eq!(lines.next().unwrap(), "corrupt");

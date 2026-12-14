@@ -1,6 +1,6 @@
 [package]
 name = "cosmos-agent"
-version = "0.6.0-rc.1"
+version = "0.6.1"
 edition = "2024"
 license = "Apache-2.0"
 description = "A native, reconnectable workbench for coding agents"
@@ -29,6 +29,8 @@ windows-sys = { version = "0.61", features = [
 semver = "1"
 ring = "0.17"
 flate2 = "1"
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+encoding_rs = "0.8"
 tar = { version = "0.4.46", default-features = false }
 base64 = "0.22"
 sys-locale = "0.3"

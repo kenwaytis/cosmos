@@ -1,6 +1,6 @@
-# Cosmos v0.6.0-rc.1 — Agent Runtime System
+# Cosmos v0.6.1 — Agent Runtime System
 
-**对话属于 Cosmos，执行属于 Agent，协作不专属于任何 Agent。** 这是[预发行候选版](https://github.com/kenwaytis/cosmos/releases/tag/v0.6.0-rc.1)，不是稳定版。二进制和 SSH 协商版本均为 `0.6.0-rc.1`。
+**对话属于 Cosmos，执行属于 Agent，协作不专属于任何 Agent。** [正式版下载](https://github.com/kenwaytis/cosmos/releases/tag/v0.6.1)。二进制和 SSH 协商版本均为 `0.6.1`。
 
 ## 开始使用
 
@@ -49,7 +49,7 @@ GPUI / CLI ──协议 4── 本机 IPC 或 SSH relay ── Host Engine
 
 只在相互信任的系统账户上使用。SSH 账户本身有远端用户权限。Desktop 的 `[[hosts]]` **不授予** Agent 权限。`src/engine/network/ssh.rs` 使用显式的会话对和单独的随机授权值。以下步骤由操作者执行，不能把密钥放进对话、Git 或日志。
 
-1. 在主动端 Host `config.toml` 中配置 `[[hosts]]`，如 `name="arch"`、`ssh="user@machine"`。Linux x86_64 和 ARM64 留空 `binary` 即可自动部署同版 Host；手动安装时指定 `binary="/absolute/path/to/cosmos"` 并自行同步升级。确认非交互 SSH 的 PATH 能找到远端 Agent；必要时用一个仅设置 PATH 并 `exec` 的包装脚本。验证 `cosmos -H arch agents`。不要复制登录文件。
+1. 在主动端 Host `config.toml` 中配置 `[[hosts]]`，如 `name="arch"`、`ssh="user@machine"`。Windows x64、Linux x86_64 和 ARM64 留空 `binary` 即可自动部署同版 Host；手动安装时指定 `binary="/absolute/path/to/cosmos"` 并自行同步升级。确认非交互 SSH 的 PATH 能找到远端 Agent；必要时用一个仅设置 PATH 并 `exec` 的包装脚本。验证 `cosmos -H arch agents`。不要复制登录文件。
 2. 为会话 A、B 选取已有 ID（12 或 32 位十六进制），或在 B 预留一个全新随机 32 位十六进制 ID 用于远端创建。每一对生成独立的随机授权值（至少 32 个随机字节编码成十六进制），经已有安全通道分别写入两端私有 `COSMOS_HOME/peer-hosts.json`，文件仅限本人读写。示例占位符不能直接使用。
 
 主动端 A：

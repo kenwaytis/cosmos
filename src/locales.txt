@@ -407,7 +407,9 @@ Cannot start remote Host; check configuration and daemon.log|远程 Host 启动�
 Remote Host handshake failed; check the running Host and protocol version|远程 Host 握手失败，请检查运行中的 Host 和协议版本|遠端 Host 交握失敗，請檢查執行中的 Host 和協定版本|リモート Host と通信できません。稼働中の Host とプロトコルを確認してください
 Cannot download Cosmos|无法下载 Cosmos|無法下載 Cosmos|Cosmos をダウンロードできません
 check local GitHub access|请检查本机能否访问 GitHub|請檢查本機能否存取 GitHub|ローカルの GitHub 接続を確認してください
-Unsupported SSH platform (expected Linux x86_64 or ARM64); set hosts.binary for a manual installation|自动部署支持 Linux x86_64 或 ARM64，其他平台请设置 hosts.binary|自動部署支援 Linux x86_64 或 ARM64，其他平台請設定 hosts.binary|自動配置は Linux x86_64 と ARM64 に対応。他の環境では hosts.binary を指定してください
+Unsupported SSH platform (expected Linux x86_64/ARM64 or Windows x64); set hosts.binary for a manual installation|自动部署支持 Linux x86_64/ARM64 和 Windows x64，其他平台请设置 hosts.binary|自動部署支援 Linux x86_64/ARM64 和 Windows x64，其他平台請設定 hosts.binary|自動配置は Linux x86_64/ARM64 と Windows x64 に対応。他の環境では hosts.binary を指定してください
+Cannot start SSH bootstrap; check /bin/sh on Linux or Windows PowerShell on Windows|无法启动 SSH 部署脚本，请检查 Linux 的 /bin/sh 或 Windows 的 PowerShell|無法啟動 SSH 部署指令碼，請檢查 Linux 的 /bin/sh 或 Windows 的 PowerShell|SSH 配置を開始できません。Linux の /bin/sh または Windows PowerShell を確認してください
+Windows Cosmos directories must be private and not junctions|Windows Cosmos 目录必须是私有目录，且不能是目录联接|Windows Cosmos 目錄必須是私有目錄，且不能是目錄接合|Windows の Cosmos ディレクトリは非公開でジャンクションでない必要があります
 Remote Host checksum mismatch; retry the transfer|远程 Host 校验失败，请重试传输|遠端 Host 校驗失敗，請重試傳輸|リモート Host の検証失敗。転送を再試行してください
 Host version or protocol mismatch; check execution permissions and build|版本或协议不匹配，请检查执行权限和构建产物|版本或協定不符，請檢查執行權限和組建產物|バージョンまたはプロトコルの不一致。実行権限とビルドを確認してください
 Remote COSMOS_HOME must be private and owned by the SSH user (0700)|远程 COSMOS_HOME 必须归 SSH 用户所有且权限为 0700|遠端 COSMOS_HOME 必須由 SSH 使用者擁有且權限為 0700|リモート COSMOS_HOME を SSH ユーザーの所有にして権限を 0700 に設定してください

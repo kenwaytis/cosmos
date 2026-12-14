@@ -163,7 +163,7 @@ async fn local() -> Result<Stream> {
 }
 pub async fn bridge(managed: bool) -> Result<()> {
     let socket = local().await?;
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     let socket = if managed {
         ssh::refresh(socket).await?
     } else {

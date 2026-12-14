@@ -2,20 +2,20 @@
 
 # Cosmos
 
-**v0.6.0-rc.1 · Agent Runtime System** — [Setup, capabilities, SSH grants and real verification](docs/runtime.md). A single conversation can use Cosmos Cell, Pi, Codex and Claude Code. Upgrade Desktop and Hosts together (protocol v4). This is a **release candidate**. [Stable downloads](https://github.com/kenwaytis/cosmos/releases/latest) · [Upgrade and limitations](RELEASE.md)
+**v0.6.1 · Windows and Linux SSH Hosts** — [Setup, capabilities, SSH grants and real verification](docs/runtime.md). A single conversation can use Cosmos Cell, Pi, Codex and Claude Code. Upgrade Desktop and Hosts together (protocol v4). [Stable downloads](https://github.com/kenwaytis/cosmos/releases/latest) · [Upgrade and limitations](RELEASE.md)
 
 **Run coding agents from a native desktop app or the command line, locally or over SSH.** Start a task in the desktop app, close the window, and follow the same session from a terminal. The host runs alongside your checkout and keeps the conversation, tool results and queued work in one append-only JSONL file per session. No cloud coordinator is required.
 
-[Try v0.6.0-rc.1](https://github.com/kenwaytis/cosmos/releases/tag/v0.6.0-rc.1) · [中文使用指南](docs/guide.zh.md) · [Architecture](docs/architecture.md) · [Extensions](docs/extensions.md) · [Verification & limits](docs/verification.md)
+[Download v0.6.1](https://github.com/kenwaytis/cosmos/releases/tag/v0.6.1) · [中文使用指南](docs/guide.zh.md) · [Architecture](docs/architecture.md) · [Extensions](docs/extensions.md) · [Verification & limits](docs/verification.md)
 
 | Platform | Download | Contents |
 | --- | --- | --- |
-| Windows x64 | [Setup](https://github.com/kenwaytis/cosmos/releases/download/v0.6.0-rc.1/cosmos-windows-x64-setup.exe) · [ZIP](https://github.com/kenwaytis/cosmos/releases/download/v0.6.0-rc.1/cosmos-windows-x64.zip) | Desktop, CLI and host |
-| Linux x86-64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.6.0-rc.1/cosmos-linux-x86_64-musl.tar.gz) | CLI and headless host (musl) |
-| Linux ARM64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.6.0-rc.1/cosmos-linux-aarch64-musl.tar.gz) | CLI and headless host (musl) |
-| macOS Apple silicon | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.6.0-rc.1/cosmos-macos-arm64.tar.gz) | Desktop, CLI and host (not notarized) |
+| Windows x64 | [Setup](https://github.com/kenwaytis/cosmos/releases/download/v0.6.1/cosmos-windows-x64-setup.exe) · [ZIP](https://github.com/kenwaytis/cosmos/releases/download/v0.6.1/cosmos-windows-x64.zip) | Desktop, CLI and host |
+| Linux x86-64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.6.1/cosmos-linux-x86_64-musl.tar.gz) | CLI and headless host (musl) |
+| Linux ARM64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.6.1/cosmos-linux-aarch64-musl.tar.gz) | CLI and headless host (musl) |
+| macOS Apple silicon | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.6.1/cosmos-macos-arm64.tar.gz) | Desktop, CLI and host (not notarized) |
 
-Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/download/v0.6.0-rc.1/SHA256SUMS) using PowerShell `Get-FileHash` or Linux `sha256sum`. The packages are unsigned. `cosmos updates` checks GitHub on demand without installing anything. Stable clients see only stable releases. Candidates also see newer prereleases of the same major.minor.patch. SSH always selects the exact client tag, independent of update discovery.
+Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/download/v0.6.1/SHA256SUMS) using PowerShell `Get-FileHash` or Linux `sha256sum`. The packages are unsigned. `cosmos updates` checks GitHub on demand without installing anything. Stable clients see only stable releases. Candidates also see newer prereleases of the same major.minor.patch. SSH always selects the exact client tag, independent of update discovery.
 
 ![Native Conversation Tree showing a different branch without moving Head](docs/conversation-tree.png)
 
@@ -51,7 +51,7 @@ If tasks are running, retry when ready or cancel. **Force upgrade** / **Force un
 - The right-edge marks in chat jump to user messages on the current branch. Hover for previews; scroll the rail independently for longer histories.
 - **New session** (Ctrl/⌘ + N) opens the current or last project’s existing draft; no Host session until the first send. Use the **+** next to a Host to choose another directory.
 
-Update Desktop, CLI and Hosts together. The candidate uses protocol v4 and log v2; older clients cannot answer questions. Rename extensions called `ask_user` before upgrading. [Release notes](RELEASE.md)
+Update Desktop, CLI and Hosts together. Cosmos 0.6.1 uses protocol v4 and log v2; older clients cannot answer questions. Rename extensions called `ask_user` before upgrading. [Release notes](RELEASE.md)
 
 ## v0.4.1 · OpenAI subscription prompt caching
 
@@ -89,7 +89,7 @@ cosmos shell SESSION_ID 'echo hello'
 cosmos watch SESSION_ID
 ```
 
-You should see `hello` in the session history. For a remote Linux host, see [SSH setup](#ssh).
+You should see `hello` in the session history. For a remote Windows or Linux host, see [SSH setup](#ssh).
 
 ## Working with sessions
 
@@ -140,7 +140,7 @@ cosmos export SESSION_ID > transcript.md
 
 ## SSH
 
-Never expose `cosmos connect` as an unauthenticated network service. Use a trusted host. Verify `ssh -oBatchMode=yes devbox uname -sm` with your normal OpenSSH host keys and agent/key authentication. For Linux x86-64 and ARM64, leave `binary` unset. The client downloads its **own release** from GitHub only on demand, checks SHA256SUMS and streams the Host over SSH to `~/.cosmos/hosts/` (or the remote `COSMOS_HOME/hosts/`). Keep model credentials on the remote computer. Configure in Settings, or append to the **local** config and reopen Desktop:
+Never expose `cosmos connect` as an unauthenticated network service. Use a trusted host. Verify `ssh -T -oBatchMode=yes devbox echo ok` with your normal OpenSSH host keys and agent/key authentication. For Windows x64 (Windows PowerShell 5.1) or Linux x86-64/ARM64, leave `binary` unset. Windows needs a private profile, not a junction, and does not need WSL. The client downloads its **own release** from GitHub only on demand, checks SHA256SUMS and streams the Host over SSH to `~/.cosmos/hosts/` (or the remote `COSMOS_HOME/hosts/`). Keep model credentials on the remote computer. Configure in Settings, or append to the **local** config and reopen Desktop:
 
 ```toml
 [[hosts]]
@@ -184,7 +184,7 @@ cargo clippy --locked --all-targets -- -D warnings
 
 ### Packaging
 
-**Before publication:** cross-build with `cargo zigbuild --locked --release --no-default-features --bin cosmos --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl`. Debug clients use `<target>/<arch>-unknown-linux-musl/release/cosmos` next to `target/debug`. Set `COSMOS_HOST_DIR` to the absolute `target` directory to opt a release client into the same local development flow. Only point it at trusted builds. Unset it to exercise GitHub delivery. Dev and published binaries use distinct remote paths, not distinct user profiles.
+**Before publication:** cross-build with `cargo zigbuild --locked --release --no-default-features --bin cosmos --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl`. Debug clients use `<target>/<arch>-unknown-linux-musl/release/cosmos` or `<target>/x86_64-pc-windows-msvc/release/cosmos.exe` next to `target/debug`. Set `COSMOS_HOST_DIR` to the absolute `target` directory to opt a release client into the same local development flow. Only point it at trusted builds. Unset it to exercise GitHub delivery. Dev and published binaries use distinct remote paths, not distinct user profiles.
 
 With PowerShell 7.4+ and Inno Setup 6, run `./scripts/package.ps1 -Iscc 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'` after the Windows release build. Use `-TargetDir` for an alternate Cargo target. Add `-BuildLinux` to rebuild and include both musl Hosts with cargo-zigbuild. Packages and `SHA256SUMS` go in `<target>/dist/v<version>/`.
 

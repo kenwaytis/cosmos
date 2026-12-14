@@ -1,0 +1,90 @@
+& {
+# One ASCII block for Windows PowerShell -Command -. ReadLine consumes data,
+# never commands. The native relay inherits the original SSH handles directly.
+$ErrorActionPreference = 'Stop'
+function Send($text) { [Console]::WriteLine([string]$text) }
+function Fail($text) { Send $text; exit 1 }
+function PrivateDirectory($path) {
+    $dir = [IO.Directory]::CreateDirectory($path)
+    if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { Fail 'windows-private' }
+    $acl = Get-Acl -LiteralPath $dir.FullName
+    $sid = [Security.Principal.SecurityIdentifier]
+    $trusted = @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544')
+    if ($acl.GetOwner($sid).Value -notin $trusted) { Fail 'windows-private' }
+    foreach ($rule in $acl.GetAccessRules($true, $true, $sid)) {
+        if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $trusted) { Fail 'windows-private' }
+    }
+    return $dir.FullName
+}
+function Compatible($file) {
+    $info = & $file __host-info
+    return ($LASTEXITCODE -eq 0 -and $info -ceq "cosmos $version $protocol")
+}
+function Valid($file, $hash) {
+    if (!(Test-Path -LiteralPath $file -PathType Leaf)) { return $false }
+    if ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint) { return $false }
+    return ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash -eq $hash -and (Compatible $file))
+}
+function Relay($file) {
+    Send '__managed-connect'
+    $start = New-Object Diagnostics.ProcessStartInfo
+    $start.FileName = $file
+    $start.Arguments = '__managed-connect'
+    $start.UseShellExecute = $false
+    $relay = [Diagnostics.Process]::Start($start)
+    $relay.WaitForExit()
+    exit $relay.ExitCode
+}
+try {
+    Send 'cosmos-ssh-1'
+    Send "Windows $env:PROCESSOR_ARCHITECTURE"
+    if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { exit 1 }
+    if ($Host.UI.ReadLine() -cnotmatch '^x86_64 ([0-9]+\.[0-9]+\.[0-9]+[-+.a-zA-Z0-9]*) ([0-9]+) (release|[a-f0-9]{64})$') { exit 1 }
+    $version, $protocol, $source = $Matches[1], $Matches[2], $Matches[3]
+    $profileDir = if ($env:COSMOS_HOME) { $env:COSMOS_HOME } else { Join-Path $HOME '.cosmos' }
+    $env:COSMOS_HOME = PrivateDirectory $profileDir
+    $hostsDir = PrivateDirectory (Join-Path $env:COSMOS_HOME 'hosts')
+    $root = PrivateDirectory (Join-Path $hostsDir 'x86_64')
+    $prefix = if ($source -eq 'release') { "v$version-" } else { "dev-$version-" }
+    foreach ($dir in [IO.Directory]::EnumerateDirectories($root, "$prefix*")) {
+        $hash = [IO.Path]::GetFileName($dir).Substring($prefix.Length)
+        if ($hash -cnotmatch '^[a-f0-9]{64}$' -or ($source -ne 'release' -and $source -ne $hash)) { continue }
+        $file = Join-Path (PrivateDirectory $dir) 'cosmos.exe'
+        if (Valid $file $hash) { Relay $file }
+    }
+    Send 'need'
+    if ($Host.UI.ReadLine() -cnotmatch '^([1-9][0-9]{0,8}) ([a-f0-9]{64})$') { Fail 'corrupt' }
+    $left, $hash = [int]$Matches[1], $Matches[2]
+    if ($left -gt 128MB -or ($source -ne 'release' -and $source -ne $hash)) { Fail 'corrupt' }
+    $dir = PrivateDirectory (Join-Path $root "$prefix$hash")
+    $file = Join-Path $dir 'cosmos.exe'
+    $tmp = Join-Path $dir ('.upload-' + [Guid]::NewGuid() + '.exe')
+    try {
+        $out = [IO.File]::Open($tmp, 'CreateNew', 'Write', 'None')
+        try {
+            Send 'upload'
+            while ($left -gt 0) {
+                $line = $Host.UI.ReadLine()
+                if (!$line -or $line.Length -gt 32768) { Fail 'corrupt' }
+                $bytes = [Convert]::FromBase64String($line)
+                if (!$bytes.Length -or $bytes.Length -gt $left) { Fail 'corrupt' }
+                $out.Write($bytes, 0, $bytes.Length)
+                $left -= $bytes.Length
+            }
+        } finally { $out.Dispose() }
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $tmp).Hash -ne $hash) { Fail 'corrupt' }
+        if (!(Compatible $tmp)) { Fail 'incompatible' }
+        try {
+            if ([IO.File]::Exists($file)) { [IO.File]::Replace($tmp, $file, [NullString]::Value) }
+            else { [IO.File]::Move($tmp, $file) }
+        } catch {
+            # A concurrent client may have installed and started this same build.
+            if (!(Valid $file $hash)) { throw }
+        }
+    } finally { [IO.File]::Delete($tmp) }
+    Relay $file
+} catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
+}
+}

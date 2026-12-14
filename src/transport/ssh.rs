@@ -1,5 +1,6 @@
-//! A single OpenSSH process for probe, optional upload and the existing relay.
+//! Probe the remote shell, then keep bootstrap, upload and relay on one SSH stream.
 use super::{release::*, *};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use tokio::io::AsyncReadExt;
 
 const CONNECT: &str = "Connecting to remote host…";
@@ -8,6 +9,74 @@ const FETCH: &str = "Getting Cosmos…";
 const DEPLOY: &str = "Deploying remote Host…";
 const START: &str = "Starting remote Host…";
 const HANDSHAKE: &str = "Establishing connection…";
+
+fn ssh(h: &Host) -> Command {
+    let mut cmd = Command::new("ssh");
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
+    if let Some(config) = &h.ssh_config {
+        cmd.arg("-F").arg(config);
+    }
+    cmd.args([
+        "-T",
+        "-oBatchMode=yes",
+        "-oConnectTimeout=8",
+        "-oServerAliveInterval=15",
+        "-oServerAliveCountMax=2",
+        "--",
+        &h.ssh,
+    ])
+    .kill_on_drop(true);
+    cmd
+}
+
+fn diagnostic(bytes: &[u8]) -> String {
+    // Chinese Windows PowerShell can write the OEM code page instead of UTF-8.
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s.trim().to_owned(),
+        Err(_) => encoding_rs::GBK.decode(bytes).0.trim().to_owned(),
+    }
+}
+
+// Keep early diagnostics bounded, but drain both pipes even for verbose SSH clients.
+async fn read_prefix(mut stream: impl AsyncRead + Unpin) -> String {
+    let mut bytes = vec![];
+    let _ = (&mut stream).take(4096).read_to_end(&mut bytes).await;
+    let _ = tokio::io::copy(&mut stream, &mut tokio::io::sink()).await;
+    diagnostic(&bytes)
+}
+
+async fn windows_shell(h: &Host) -> Result<bool> {
+    // A missing uname is a hint, not proof: bootstrap must still report Windows AMD64.
+    let mut child = ssh(h)
+        .arg("uname -sm")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("Cannot start OpenSSH; install the ssh client")?;
+    let (status, line, error) = timeout(Duration::from_secs(20), async {
+        let stdout = read_prefix(child.stdout.take().unwrap());
+        let stderr = read_prefix(child.stderr.take().unwrap());
+        tokio::join!(child.wait(), stdout, stderr)
+    })
+    .await
+    .context("SSH setup timed out")?;
+    let status = status?;
+    ensure!(
+        status.code() != Some(255),
+        "Cannot connect over SSH; check the address, host key and key login: {error}"
+    );
+    if !status.success()
+        || line.starts_with("MINGW")
+        || line.starts_with("MSYS")
+        || line.starts_with("CYGWIN")
+    {
+        return Ok(true);
+    }
+    platform(&line)?;
+    Ok(false)
+}
 
 impl Client {
     pub async fn connect(h: &Host) -> Result<Self> {
@@ -19,7 +88,10 @@ impl Client {
         }
         progress(CONNECT);
         let automatic = h.binary.is_empty();
-        let command = if automatic {
+        let windows = automatic && windows_shell(h).await?;
+        let command = if windows {
+            "powershell.exe -NoLogo -NoProfile -Command -".into()
+        } else if automatic {
             let script = include_str!("bootstrap.sh")
                 .replace('\r', "")
                 .replace('\'', "'\\''");
@@ -33,39 +105,15 @@ impl Client {
             );
             format!("{} connect", h.binary)
         };
-        let mut cmd = Command::new("ssh");
-        #[cfg(windows)]
-        cmd.creation_flags(0x08000000);
-        if let Some(config) = &h.ssh_config {
-            cmd.arg("-F").arg(config);
-        }
-        let mut child = cmd
-            .args([
-                "-T",
-                "-oBatchMode=yes",
-                "-oConnectTimeout=8",
-                "-oServerAliveInterval=15",
-                "-oServerAliveCountMax=2",
-                "--",
-                &h.ssh,
-                &command,
-            ])
+        let mut child = ssh(h)
+            .arg(command)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true)
             .spawn()
             .context("Cannot start OpenSSH; install the ssh client")?;
 
-        // Drain continuously (ssh warnings must not stall the stream), keeping
-        // just a bounded diagnostic on early exit.
-        let mut stderr = child.stderr.take().unwrap();
-        let diagnostic = tokio::spawn(async move {
-            let mut bytes = vec![];
-            let _ = (&mut stderr).take(4096).read_to_end(&mut bytes).await;
-            let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await;
-            String::from_utf8_lossy(&bytes).trim().to_owned()
-        });
+        let diagnostic = tokio::spawn(read_prefix(child.stderr.take().unwrap()));
         let mut client = Self {
             input: BufReader::new(Box::new(child.stdout.take().unwrap())),
             output: Box::new(child.stdin.take().unwrap()),
@@ -73,9 +121,12 @@ impl Client {
             stderr: Some(diagnostic),
         };
         if automatic {
-            timeout(Duration::from_secs(360), client.bootstrap(&progress))
-                .await
-                .context("SSH setup timed out")??;
+            timeout(
+                Duration::from_secs(360),
+                client.bootstrap(windows, &progress),
+            )
+            .await
+            .context("SSH setup timed out")??;
         }
         progress(HANDSHAKE);
         // A real, read-only round trip through the relay to the daemon, before
@@ -120,6 +171,9 @@ impl Client {
             "private" => {
                 anyhow::bail!("Remote COSMOS_HOME must be private and owned by the SSH user (0700)")
             }
+            "windows-private" => {
+                anyhow::bail!("Windows Cosmos directories must be private and not junctions")
+            }
             "no-sha256" => anyhow::bail!("Remote Linux host needs sha256sum"),
             "corrupt" => anyhow::bail!("Remote Host checksum mismatch; retry the transfer"),
             "incompatible" => anyhow::bail!(
@@ -128,17 +182,27 @@ impl Client {
             status => Ok(status.to_owned()),
         }
     }
-    async fn bootstrap(&mut self, progress: impl Fn(&'static str)) -> Result<()> {
+    async fn bootstrap(&mut self, windows: bool, progress: impl Fn(&'static str)) -> Result<()> {
+        progress(CHECK);
+        if windows {
+            // -Command - consumes one complete script block and a blank line.
+            self.output
+                .write_all(include_bytes!("bootstrap.ps1"))
+                .await?;
+            self.output.write_all(b"\n").await?;
+        }
         ensure!(
-            self.status()
-                .await
-                .context("Cannot connect over SSH; check the address, host key and key login")?
+            self.status().await.context("Cannot start SSH bootstrap; check /bin/sh on Linux or Windows PowerShell on Windows")?
                 == "cosmos-ssh-1",
             "Unexpected SSH login banner; disable non-interactive output"
         );
-        progress(CHECK);
-        let arch = platform(&self.status().await?)?;
-        let dev = development(arch).await?;
+        let target = platform(&self.status().await?)?;
+        ensure!(
+            windows == (target == Target::Windows),
+            "SSH platform changed during setup"
+        );
+        let arch = target.arch();
+        let dev = development(target).await?;
         let source = dev
             .as_deref()
             .map(sha256)
@@ -153,10 +217,10 @@ impl Client {
                 progress(FETCH);
                 let bytes = match dev {
                     Some(bytes) => bytes,
-                    None => download(arch).await.with_context(|| format!("Cannot install Cosmos v{PACKAGE} for Linux {arch} from GitHub; no fallback release will be used"))?,
+                    None => download(target).await.with_context(|| format!("Cannot install Cosmos v{PACKAGE} ({}) from GitHub; no fallback release will be used", target.archive()))?,
                 };
                 progress(DEPLOY);
-                timeout(Duration::from_secs(180), self.upload(&bytes))
+                timeout(Duration::from_secs(180), self.upload(&bytes, windows))
                     .await
                     .context("Host transfer timed out")?
                     .context("Cannot deploy remote Host; check disk space and permissions")?;
@@ -173,7 +237,7 @@ impl Client {
         );
         Ok(())
     }
-    async fn upload(&mut self, bytes: &[u8]) -> Result<()> {
+    async fn upload(&mut self, bytes: &[u8], windows: bool) -> Result<()> {
         self.output
             .write_all(format!("{} {}\n", bytes.len(), sha256(bytes)).as_bytes())
             .await?;
@@ -181,10 +245,20 @@ impl Client {
             self.status().await? == "upload",
             "Remote installation directory unavailable"
         );
-        self.output
-            .write_all(bytes)
-            .await
-            .context("Host transfer interrupted; check SSH and retry")?;
+        if windows {
+            // Keep the PowerShell prelude ASCII; only the native relay handles NDJSON.
+            for chunk in bytes.chunks(24 * 1024) {
+                self.output
+                    .write_all(STANDARD.encode(chunk).as_bytes())
+                    .await?;
+                self.output.write_all(b"\n").await?;
+            }
+        } else {
+            self.output
+                .write_all(bytes)
+                .await
+                .context("Host transfer interrupted; check SSH and retry")?;
+        }
         ensure!(
             self.status().await? == "__managed-connect",
             "Remote installation failed"
@@ -195,11 +269,18 @@ impl Client {
 
 // The relay and the daemon are distinct processes. Only replace an older
 // managed peer in this profile, and only via the engine's idle-only Shutdown.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
+const BINARY: &str = if cfg!(windows) {
+    "cosmos.exe"
+} else {
+    "cosmos"
+};
+
+#[cfg(any(target_os = "linux", windows))]
 fn upgrade(old: &std::path::Path, new: &std::path::Path, root: &std::path::Path) -> bool {
     fn build(path: &std::path::Path, root: &std::path::Path) -> Option<(semver::Version, bool)> {
         let dir = path.parent()?;
-        if dir.parent()? != root.join(std::env::consts::ARCH) || path.file_name()? != "cosmos" {
+        if dir.parent()? != root.join(std::env::consts::ARCH) || path.file_name()? != BINARY {
             return None;
         }
         let (tag, sha) = dir.file_name()?.to_str()?.rsplit_once('-')?;
@@ -216,13 +297,45 @@ fn upgrade(old: &std::path::Path, new: &std::path::Path, root: &std::path::Path)
 }
 
 #[cfg(target_os = "linux")]
-pub(super) async fn refresh(socket: Stream) -> Result<Stream> {
-    let exe = std::env::current_exe()?;
-    let root = home().canonicalize()?.join("hosts");
-    let peer = |s: &Stream| {
-        let pid = s.peer_creds().ok()?.pid()?;
-        fs::read_link(format!("/proc/{pid}/exe")).ok()
+fn peer(s: &Stream) -> Option<PathBuf> {
+    let pid = s.peer_creds().ok()?.pid()?;
+    fs::read_link(format!("/proc/{pid}/exe")).ok()
+}
+
+#[cfg(windows)]
+fn peer(s: &Stream) -> Option<PathBuf> {
+    use std::os::windows::{
+        ffi::OsStringExt,
+        io::{FromRawHandle, OwnedHandle},
     };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    let pid = s.peer_creds().ok()?.pid()?;
+    let mut name = vec![0u16; 32768];
+    let mut len = name.len() as u32;
+    // SAFETY: query only the kernel-reported pipe server. The handle outlives
+    // the call and len is the writable capacity in UTF-16 code units.
+    unsafe {
+        let raw = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if raw.is_null() {
+            return None;
+        }
+        let _handle = OwnedHandle::from_raw_handle(raw);
+        if QueryFullProcessImageNameW(raw, PROCESS_NAME_WIN32, name.as_mut_ptr(), &mut len) == 0 {
+            return None;
+        }
+    }
+    PathBuf::from(std::ffi::OsString::from_wide(&name[..len as usize]))
+        .canonicalize()
+        .ok()
+}
+
+#[cfg(any(target_os = "linux", windows))]
+pub(super) async fn refresh(socket: Stream) -> Result<Stream> {
+    let exe = std::env::current_exe()?.canonicalize()?;
+    let root = home().canonicalize()?.join("hosts");
     if !peer(&socket).is_some_and(|old| upgrade(&old, &exe, &root)) {
         return Ok(socket);
     }
@@ -260,16 +373,21 @@ pub(super) async fn refresh(socket: Stream) -> Result<Stream> {
     local().await
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", windows)))]
 mod tests {
     use super::*;
+    #[test]
+    fn ssh_diagnostics_preserve_utf8_and_decode_chinese_windows_errors() {
+        assert_eq!(diagnostic("错误\r\n".as_bytes()), "错误");
+        assert_eq!(diagnostic(b"\xb4\xed\xce\xf3\r\n"), "错误");
+    }
     #[test]
     fn only_upgrade_older_managed_peers() {
         let root = PathBuf::from("profile/hosts");
         let bin = |v: &str| {
             root.join(std::env::consts::ARCH)
                 .join(format!("{v}-{}", "a".repeat(64)))
-                .join("cosmos")
+                .join(BINARY)
         };
         let rc = bin("v0.6.0-rc.1");
         assert!(upgrade(&bin("v0.5.0"), &rc, &root));

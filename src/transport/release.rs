@@ -64,12 +64,34 @@ pub(super) fn sha256(bytes: &[u8]) -> String {
         .collect()
 }
 
-pub(super) fn platform(line: &str) -> Result<&'static str> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Target {
+    Linux(&'static str),
+    Windows,
+}
+
+impl Target {
+    pub(super) fn arch(self) -> &'static str {
+        match self {
+            Self::Linux(arch) => arch,
+            Self::Windows => "x86_64",
+        }
+    }
+    pub(super) fn archive(self) -> String {
+        match self {
+            Self::Linux(arch) => format!("cosmos-linux-{arch}-musl.tar.gz"),
+            Self::Windows => "cosmos-windows-x64.zip".into(),
+        }
+    }
+}
+
+pub(super) fn platform(line: &str) -> Result<Target> {
     match line {
-        "Linux x86_64" | "Linux amd64" => Ok("x86_64"),
-        "Linux aarch64" | "Linux arm64" => Ok("aarch64"),
+        "Linux x86_64" | "Linux amd64" => Ok(Target::Linux("x86_64")),
+        "Linux aarch64" | "Linux arm64" => Ok(Target::Linux("aarch64")),
+        "Windows AMD64" => Ok(Target::Windows),
         _ => anyhow::bail!(
-            "Unsupported SSH platform (expected Linux x86_64 or ARM64); set hosts.binary for a manual installation: {}",
+            "Unsupported SSH platform (expected Linux x86_64/ARM64 or Windows x64); set hosts.binary for a manual installation: {}",
             clip(line, 80)
         ),
     }
@@ -85,6 +107,19 @@ fn unpack(name: &str, sums: &str, archive: &[u8]) -> Result<Vec<u8>> {
         "Invalid SHA256SUMS or damaged Cosmos download"
     );
     // Only read the regular file, never extract paths, permissions or symlinks.
+    if name == Target::Windows.archive() {
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive))?;
+        let entry = zip.by_name("cosmos.exe")?;
+        let size = entry.size();
+        ensure!(
+            entry.is_file() && (1..=MAX).contains(&size),
+            "Invalid Cosmos ZIP entry"
+        );
+        let mut bin = Vec::new();
+        entry.take(size + 1).read_to_end(&mut bin)?;
+        ensure!(bin.len() as u64 == size, "Invalid Cosmos executable size");
+        return Ok(bin);
+    }
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(archive).take(MAX));
     for entry in tar.entries()? {
         let mut entry = entry?;
@@ -127,12 +162,12 @@ async fn get(http: &reqwest::Client, file: &str, max: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub(super) async fn download(arch: &str) -> Result<Vec<u8>> {
+pub(super) async fn download(target: Target) -> Result<Vec<u8>> {
     let http = reqwest::Client::builder()
         .https_only(true)
         .timeout(Duration::from_secs(120))
         .build()?;
-    let name = format!("cosmos-linux-{arch}-musl.tar.gz");
+    let name = target.archive();
     let sums = get(&http, "SHA256SUMS", 65536).await?;
     let archive = get(&http, &name, MAX).await?;
     tokio::task::spawn_blocking(move || unpack(&name, std::str::from_utf8(&sums)?, &archive))
@@ -141,7 +176,7 @@ pub(super) async fn download(arch: &str) -> Result<Vec<u8>> {
 
 /// Explicit opt-in for testing release builds before publication. Debug clients
 /// default to the cross-build tree next to target/debug, never the process cwd.
-pub(super) async fn development(arch: &str) -> Result<Option<Vec<u8>>> {
+pub(super) async fn development(target: Target) -> Result<Option<Vec<u8>>> {
     let root = match std::env::var_os("COSMOS_HOST_DIR") {
         Some(dir) => PathBuf::from(dir),
         None if cfg!(debug_assertions) => std::env::current_exe()?
@@ -152,7 +187,10 @@ pub(super) async fn development(arch: &str) -> Result<Option<Vec<u8>>> {
         None => return Ok(None),
     };
     ensure!(root.is_absolute(), "COSMOS_HOST_DIR must be absolute");
-    let file = root.join(format!("{arch}-unknown-linux-musl/release/cosmos"));
+    let file = match target {
+        Target::Linux(arch) => root.join(format!("{arch}-unknown-linux-musl/release/cosmos")),
+        Target::Windows => root.join("x86_64-pc-windows-msvc/release/cosmos.exe"),
+    };
     let bytes = tokio::fs::read(&file).await.with_context(|| {
         format!(
             "Build the development Host or set COSMOS_HOST_DIR: {}",
@@ -200,10 +238,27 @@ mod tests {
     }
     #[test]
     fn only_release_platforms() {
-        assert_eq!(platform("Linux arm64").unwrap(), "aarch64");
-        assert_eq!(platform("Linux x86_64").unwrap(), "x86_64");
+        assert_eq!(platform("Linux arm64").unwrap().arch(), "aarch64");
+        assert_eq!(platform("Linux x86_64").unwrap().arch(), "x86_64");
+        assert_eq!(platform("Windows AMD64").unwrap(), Target::Windows);
+        assert!(platform("Windows ARM64").is_err());
         assert!(platform("Darwin arm64").is_err());
         assert!(platform("Linux x86_64;command").is_err());
+    }
+    #[test]
+    fn windows_zip_only_reads_the_verified_root_executable() {
+        use std::io::{Cursor, Write};
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("nested/cosmos.exe", options).unwrap();
+        zip.write_all(b"wrong").unwrap();
+        zip.start_file("cosmos.exe", options).unwrap();
+        zip.write_all(b"host").unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+        let name = Target::Windows.archive();
+        let sums = format!("{}  {name}\n", sha256(&bytes));
+        assert_eq!(unpack(&name, &sums, &bytes).unwrap(), b"host");
+        assert!(unpack(&name, &sums, &bytes[1..]).is_err());
     }
     #[test]
     fn archive_requires_exact_unique_checksum_and_regular_file() {
