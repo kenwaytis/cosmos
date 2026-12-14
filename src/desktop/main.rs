@@ -66,7 +66,6 @@ enum Do {
     ProviderHost(usize),
     Confirm,
     Send(bool),
-    ToggleTheme,
     Colors(ColorAction),
     ToggleBar,
     ToggleGroup(usize, String),
@@ -647,9 +646,7 @@ impl Desk {
         cx.notify();
     }
     fn act(&mut self, action: Do, win: &mut Window, cx: &mut Context<Self>) {
-        if matches!(action, Do::Open(_) | Do::Select(..) | Do::ToggleTheme)
-            && theme::current_preview(cx).is_some()
-        {
+        if matches!(action, Do::Open(_) | Do::Select(..)) && theme::current_preview(cx).is_some() {
             theme::preview(None, cx);
         }
         self.settings.picker = None;
@@ -1201,14 +1198,6 @@ impl Desk {
                 }
             }
             Do::Colors(a) => self.color_action(a, win, cx),
-            Do::ToggleTheme => {
-                self.prefs.theme.mode = match theme::active(cx).appearance {
-                    Appearance::Dark => Mode::Light,
-                    Appearance::Light => Mode::Dark,
-                };
-                theme::commit(&self.prefs.theme, cx);
-                self.save_prefs();
-            }
             Do::Bottom => {
                 self.rail_jump = None;
                 if self.prefs.manual_scroll {

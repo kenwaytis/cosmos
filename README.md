@@ -24,7 +24,7 @@ Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/r
 
 ## v0.5.0 · Color themes
 
-Open **Settings → Appearance** to choose separate light and dark themes or follow the system. Click a theme to preview it on the current workspace, use ↑/↓ to browse, Enter to save just that slot, or Esc to cancel. **Save & use now** also switches to the corresponding manual mode. Each slot has an optional personal accent. The sidebar sun/moon shortcut switches manual modes.
+Open **Settings → Appearance** to choose separate light and dark themes or follow the system. Click a theme to preview it on the current workspace, use ↑/↓ to browse, Enter to save just that slot, or Esc to cancel. **Save & use now** also switches to the corresponding manual mode. Each slot has an optional personal accent.
 
 [All twelve native previews](docs/themes/gallery.png) · [Theme authoring & token reference](docs/themes.md) · [JSON Schema](docs/theme-v1.schema.json) · [Windows verification](docs/verification.md#color-themes)
 

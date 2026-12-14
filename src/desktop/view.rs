@@ -139,8 +139,6 @@ impl Desk {
             I::Settings => "Settings",
             I::PanelLeft => "Toggle sidebar",
             I::Search => "Find session",
-            I::Moon => "Dark theme",
-            I::Sun => "Light theme",
             I::LayoutGrid => "All workspaces",
             I::Command | I::Ellipsis => "Session actions",
             I::Square => "Stop",
@@ -434,25 +432,12 @@ impl Desk {
             .child(
                 row()
                     .p_3()
-                    .gap_1()
                     .border_t_1()
                     .border_color(p.border.default)
-                    .child(grow())
-                    .child(self.button(
-                        "theme",
-                        if theme::active(cx).appearance == Appearance::Dark {
-                            I::Sun
-                        } else {
-                            I::Moon
-                        },
-                        "",
-                        Do::ToggleTheme,
-                        cx,
-                    ))
                     .child(self.button(
                         "settings",
                         I::Settings,
-                        "",
+                        "Settings",
                         Do::Open(Menu::Settings(Page::General)),
                         cx,
                     )),

@@ -2,6 +2,8 @@
 
 **Cosmos 0.6.3** removes session archiving, the sidebar archive button and the archive visibility setting. Previously archived sessions return to the regular list with their history intact. `cosmos ls` now lists every session without `--all`.
 
+The sidebar footer now has a single left-aligned **Settings** button. Switch between light, dark and system modes in **Settings → Appearance**.
+
 Session actions no longer include **Working tree changes** or **Draft a review request** by default. Cosmos ignores the two unchanged entries in older profiles without rewriting `config.toml`. Custom extensions still work.
 
 ## Themed window controls on Windows and Linux
