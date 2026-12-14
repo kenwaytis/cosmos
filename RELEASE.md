@@ -1,6 +1,12 @@
-# Themed window controls on Windows and Linux
+# Simpler session controls
 
-**Cosmos 0.6.2** draws its own title bar on Windows and Linux. Minimize, maximize/restore and close are always at the top right, including on GNOME Wayland. Drag the title bar to move the window or double-click to toggle maximization. The controls follow the active theme.
+**Cosmos 0.6.3** removes session archiving, the sidebar archive button and the archive visibility setting. Previously archived sessions return to the regular list with their history intact. `cosmos ls` now lists every session without `--all`.
+
+Session actions no longer include **Working tree changes** or **Draft a review request** by default. Cosmos ignores the two unchanged entries in older profiles without rewriting `config.toml`. Custom extensions still work.
+
+## Themed window controls on Windows and Linux
+
+Cosmos draws its own title bar on Windows and Linux. Minimize, maximize/restore and close are always at the top right, including on GNOME Wayland. Drag the title bar to move the window or double-click to toggle maximization. The controls follow the active theme.
 
 ## Windows and Linux SSH Hosts
 
@@ -18,12 +24,12 @@ Cosmos has grown from a single coding agent into a multi-agent development envir
 - **Cross-Host collaboration.** Configure explicit session-pair grants to let agents on different Hosts collaborate over SSH. Adding an SSH destination by itself grants no agent access. The Host keeps working when you close Desktop.
 - **One workspace.** Follow streaming replies, tool activity, supported approvals, questions, queued inputs and stops in the same timeline. Session metrics and the conversation tree remain available across switches. Settings → Appearance includes the 12 built-in themes introduced in 0.5, separate light/dark preferences, accent colors and live reloading of local JSON themes.
 
-[Agent Center](https://github.com/kenwaytis/cosmos/blob/v0.6.1/docs/runtime/agent-center.png) · [Conversation](https://github.com/kenwaytis/cosmos/blob/v0.6.1/docs/runtime/conversation.png) · [Runtime and SSH grants (中文)](https://github.com/kenwaytis/cosmos/blob/v0.6.1/docs/runtime.md) · [Theme guide](https://github.com/kenwaytis/cosmos/blob/v0.6.1/docs/themes.md)
+[Agent Center](https://github.com/kenwaytis/cosmos/blob/v0.6.3/docs/runtime/agent-center.png) · [Conversation](https://github.com/kenwaytis/cosmos/blob/v0.6.3/docs/runtime/conversation.png) · [Runtime and SSH grants (中文)](https://github.com/kenwaytis/cosmos/blob/v0.6.3/docs/runtime.md) · [Theme guide](https://github.com/kenwaytis/cosmos/blob/v0.6.3/docs/themes.md)
 
 ## Upgrade Desktop and Hosts together
 
 1. Finish active tasks, save drafts and close all clients. On **each machine**, stop idle Hosts with the **old** `cosmos shutdown`. Back up the entire `COSMOS_HOME` (default `~/.cosmos`), including configuration, credentials and sessions. Protect these backups. Back up external agents' native stores separately.
-2. Install **0.6.2** on both sides. Host Protocol **v4** is incompatible with v3. The session journal stays at v2; older turns are treated as Cell history. To roll back, restore the backup rather than pointing old binaries at a profile written by the new version.
+2. Install **0.6.3** on both sides. Host Protocol **v4** is incompatible with v3. The session journal stays at v2; older turns are treated as Cell history. To roll back, restore the backup rather than pointing old binaries at a profile written by the new version.
 3. For managed Windows and Linux SSH Hosts, leave `hosts.binary` unset. Desktop checks the installed Host and, if needed, downloads the matching archive and `SHA256SUMS` from **this tag**, not Latest. It installs only the executable. Busy Hosts are not forcibly stopped. If you use a manual binary or service, upgrade and restart it yourself. Reconnect and check Agent Center on the target machine.
 4. `cosmos updates` checks for newer stable builds and never installs an update.
 

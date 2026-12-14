@@ -4,19 +4,6 @@ impl Desk {
         let p = cx.ink();
         let busy = s.state == "running";
         let mut area = conversation::column().pt_2().gap_2();
-        if s.archived {
-            return row()
-                .justify_center()
-                .p_4()
-                .child(self.primary(
-                    "restore",
-                    I::Archive,
-                    "Restore session",
-                    Do::Change("archived".into(), "false".into()),
-                    cx,
-                ))
-                .into_any_element();
-        }
         let queue = if self.data().id == s.id {
             self.data().queue.as_slice()
         } else {
@@ -347,9 +334,7 @@ impl Desk {
                     ))
                     .child(Input::new(&self.field));
                 for peer in self.data().sessions.iter().filter(|s| {
-                    s.id != self.id
-                        && !s.archived
-                        && format!("{} {}", s.title, s.id).to_lowercase().contains(&q)
+                    s.id != self.id && format!("{} {}", s.title, s.id).to_lowercase().contains(&q)
                 }) {
                     let linked = self.data().links.contains(&peer.id);
                     choices.push((
@@ -474,7 +459,7 @@ impl Desk {
                     .child(Textarea::new(&self.task).bg(p.surface.input));
                 let mut seen = HashSet::new();
                 for (n, m) in self.machines.iter().enumerate() {
-                    for s in m.data.sessions.iter().filter(|s| !s.archived) {
+                    for s in &m.data.sessions {
                         let key = (n, s.path.clone());
                         if !seen.insert(key.clone()) {
                             continue;
@@ -573,11 +558,6 @@ impl Desk {
                                 I::Copy,
                                 "Copy project path".into(),
                                 Do::Copy(s.path.clone()),
-                            ),
-                            (
-                                I::Archive,
-                                if s.archived { "Restore" } else { "Archive" }.into(),
-                                Do::Change("archived".into(), (!s.archived).to_string()),
                             ),
                         ]);
                     }
@@ -976,9 +956,7 @@ impl Render for Desk {
                                 Menu::Tree
                             }))
                         }
-                        "m" if s.current().is_some_and(|s| !s.archived) => {
-                            Some(Do::Open(Menu::Model))
-                        }
+                        "m" if s.current().is_some() => Some(Do::Open(Menu::Model)),
                         _ => None,
                     }
                 } else {

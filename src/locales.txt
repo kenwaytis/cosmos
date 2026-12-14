@@ -33,10 +33,6 @@ Copy|复制|複製|コピー
 Jump to latest|跳至最新消息|跳至最新訊息|最新のメッセージへ
 Reload host configuration|重新加载主机配置|重新載入主機設定|ホスト設定を再読み込み
 Dismiss|关闭|關閉|閉じる
-Active|未归档|未封存|アクティブ
-Archive|归档|封存|アーカイブ
-Restore|恢复|還原|復元
-Restore session|恢复会话|還原對話|セッションを復元
 Resume paused queue|继续处理队列|繼續處理佇列|キューを再開
 Stop|停止|停止|停止
 Steer|插入指令|插入指示|途中で指示
@@ -59,8 +55,6 @@ Unpin|取消置顶|取消釘選|ピン留めを解除
 Pin|置顶|釘選|ピン留め
 Summarize context|压缩上下文|壓縮上下文|コンテキストを要約
 Copy project path|复制项目路径|複製專案路徑|プロジェクトのパスをコピー
-Working tree changes|工作区变更|工作區變更|作業ツリーの変更
-Draft a review request|起草审查请求|草擬審查要求|レビュー依頼を作成
 Reload host|重载主机配置|重新載入主機設定|ホスト設定を再読み込み
 Parent directory|上级目录|上層目錄|親フォルダー
 Connection lost · reconnecting automatically|连接中断，正在自动重连|連線中斷，正在自動重新連線|接続が切れました。再接続中です
@@ -194,13 +188,11 @@ summary|摘要|摘要|要約
 command|命令|指令|コマンド
 output|输出|輸出|出力
 partial|未完成|未完成|途中までの出力
-restore session first|请先恢复会话|請先還原對話|先にセッションを復元してください
 unknown mode|未知模式|未知模式|不明なモード
 empty message|消息不能为空|訊息不可空白|メッセージが空です
 no paused queue to resume|没有暂停的队列|沒有暫停的佇列|再開できるキューはありません
 not running|未在运行|尚未執行|実行されていません
 already started|已开始|已開始|すでに開始されています
-stop session before archiving|请先停止会话再归档|請先停止對話再封存|アーカイブする前にセッションを停止してください
 empty value|值不能为空|值不可空白|値が空です
 unknown field|未知字段|未知欄位|不明なフィールド
 host has active sessions|主机仍有运行中的会话|主機上仍有執行中的對話|実行中のセッションがあります
@@ -290,7 +282,6 @@ Local data|本地数据|本機資料|ローカルデータ
 On launch|启动时打开|啟動時開啟|起動時に開く
 Last session|上次的会话|上次的對話|前回のセッション
 Show sidebar|显示侧栏|顯示側邊欄|サイドバーを表示
-Show archived sessions|显示已归档的会话|顯示已封存的對話|アーカイブ済みを表示
 Expand tool details|展开工具详情|展開工具詳情|ツールの詳細を展開
 Follow new messages|自动跟随新消息|自動跟隨新訊息|新しいメッセージを追跡
 Configuration file|配置文件|設定檔|設定ファイル
@@ -380,7 +371,7 @@ Use a single line of up to 80 characters|名称限一行，最多 80 个字符|�
 Branch changed; review the new path before sending|分支已改变，请确认路径后再发送|分支已變更，請確認路徑後再傳送|分岐が変わりました。経路を確認してから送信してください
 Head changed; refresh the tree|Head 已改变，请刷新对话树|Head 已變更，請重新整理對話樹|Head が変わりました。ツリーを更新してください
 resume or drop the paused queue first|请先恢复或清空暂停的队列|請先恢復或清空暫停的佇列|先に保留中のキューを再開または削除してください
-restore session, stop worker and resolve queue first|请先恢复会话、停止任务并处理队列|請先恢復對話、停止工作並處理佇列|先にセッションの復元、タスクの停止、キューの処理を行ってください
+stop worker and resolve queue first|请先停止任务并处理队列|請先停止工作並處理佇列|先にタスクの停止、キューの処理を行ってください
 Question|提问|提問|質問
 Question expired|问题已失效|問題已失效|質問は無効になりました
 Your answer|填写回答|填寫回答|回答を入力

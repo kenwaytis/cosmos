@@ -56,6 +56,7 @@ enum Event {
     Settings {
         model: String,
         title: String,
+        // Older v2 journal readers require this field. Ignore it on replay.
         archived: bool,
         pinned: bool,
         overrides: Parameters,
@@ -414,7 +415,7 @@ impl Journal {
             Event::Settings {
                 title,
                 pinned,
-                archived,
+                archived: _,
                 model,
                 overrides,
             } => {
@@ -423,7 +424,6 @@ impl Journal {
                 }
                 s.title = title;
                 s.pinned = pinned;
-                s.archived = archived;
                 s.model = model;
                 self.overrides = overrides;
             }
@@ -795,7 +795,7 @@ impl Store {
             title: s.title,
             model: s.model,
             pinned: s.pinned,
-            archived: s.archived,
+            archived: false,
             overrides,
         })
     }

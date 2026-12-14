@@ -223,17 +223,6 @@ impl Desk {
         );
         let mut conversation = Group::new(Page::General, "Conversations", q);
         conversation.setting(
-            "Show archived sessions",
-            &["Archive"],
-            toggle(
-                "include-archived",
-                prefs.include_archived,
-                Setting::Archive,
-                p,
-                cx,
-            ),
-        );
-        conversation.setting(
             "Expand tool details",
             &[],
             toggle("expand-tools", prefs.expand_tools, Setting::Tools, p, cx),

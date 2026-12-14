@@ -79,7 +79,7 @@ impl Desk {
     fn can_change_path(&self) -> bool {
         self.machines[self.host].online
             && self.current().is_some_and(|s| {
-                s.head == self.tree.expected && s.state != "running" && s.queued == 0 && !s.archived
+                s.head == self.tree.expected && s.state != "running" && s.queued == 0
             })
     }
     pub(crate) fn tree_action(&mut self, a: Action, win: &mut Window, cx: &mut Context<Self>) {

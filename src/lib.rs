@@ -197,6 +197,19 @@ impl Config {
             "read_session",
             "send_message",
         ];
+        // Ignore only the unmodified defaults from pre-0.6.3 profiles.
+        c.extensions.retain(|e| {
+            e.schema.is_some() || !matches!(
+                (e.name.as_str(), e.slot.as_str(), e.description.as_str(), e.command.as_str()),
+                ("changes", "panel", "Working tree changes", "git --no-pager diff --stat HEAD")
+                    | (
+                        "review",
+                        "prompt",
+                        "Draft a review request",
+                        "echo 'Review the working tree. Prioritize correctness risks and missing tests. Cite file paths and line numbers. Do not edit files.'"
+                    )
+            )
+        });
         for e in &c.extensions {
             ensure!(
                 matches!(e.slot.as_str(), "tool" | "panel" | "context" | "prompt")
@@ -263,7 +276,6 @@ pub struct Session {
     pub model: String,
     pub state: String,
     pub updated: i64,
-    pub archived: bool,
     pub pinned: bool,
     pub queued: u32,
     pub tokens: u64,

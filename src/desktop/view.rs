@@ -195,9 +195,6 @@ impl Desk {
             .child(glyph(icon, 16.))
             .when(!text.is_empty(), |d| d.child(tr(text).to_owned()))
     }
-    fn show_session(&self, s: &Session) -> bool {
-        s.archived == self.archive || (!self.archive && self.prefs.include_archived)
-    }
     fn sidebar(&self, cx: &Context<Self>) -> AnyElement {
         let p = cx.ink();
         let mut tree = col()
@@ -274,17 +271,8 @@ impl Desk {
                 ));
             }
             let mut paths = HashSet::new();
-            let blank = self
-                .blank()
-                .filter(|_| n == self.host && !self.archive)
-                .map(|d| &d.session);
-            for s in m
-                .data
-                .sessions
-                .iter()
-                .filter(|s| self.show_session(s))
-                .chain(self.blank_projects(n))
-            {
+            let blank = self.blank().filter(|_| n == self.host).map(|d| &d.session);
+            for s in m.data.sessions.iter().chain(self.blank_projects(n)) {
                 if !paths.insert(&s.path) {
                     continue;
                 }
@@ -321,7 +309,7 @@ impl Desk {
                 }
                 for item in blank
                     .into_iter()
-                    .chain(m.data.sessions.iter().filter(|v| self.show_session(v)))
+                    .chain(m.data.sessions.iter())
                     .filter(|v| v.path == s.path)
                 {
                     let selected = self.host == n && self.id == item.id;
@@ -346,9 +334,7 @@ impl Desk {
                         .into_any_element()
                     } else {
                         glyph(
-                            if item.archived && !self.archive {
-                                I::Archive
-                            } else if item.pinned {
+                            if item.pinned {
                                 I::Pin
                             } else {
                                 I::MessageSquare
@@ -451,13 +437,6 @@ impl Desk {
                     .gap_1()
                     .border_t_1()
                     .border_color(p.border.default)
-                    .child(self.button(
-                        "archive",
-                        I::Archive,
-                        if self.archive { "Active" } else { "Archive" },
-                        Do::ToggleArchive,
-                        cx,
-                    ))
                     .child(grow())
                     .child(self.button(
                         "theme",
@@ -486,13 +465,7 @@ impl Desk {
             .machines
             .iter()
             .enumerate()
-            .flat_map(|(n, m)| {
-                m.data
-                    .sessions
-                    .iter()
-                    .filter(|s| !s.archived)
-                    .map(move |s| (n, s))
-            })
+            .flat_map(|(n, m)| m.data.sessions.iter().map(move |s| (n, s)))
             .collect();
         all.sort_by_key(|(_, s)| (s.state != "running", !s.pinned, -s.updated));
         let live = all.iter().filter(|(_, s)| s.state == "running").count();

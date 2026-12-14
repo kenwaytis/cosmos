@@ -62,7 +62,6 @@ pub(crate) enum Setting {
     Favorite,
     Auto,
     Sidebar,
-    Archive,
     Tools,
     Follow,
     Startup(bool),
@@ -298,10 +297,6 @@ impl Desk {
             Setting::Startup(overview) => self.prefs.start_overview = overview,
             Setting::Sidebar => {
                 self.prefs.hide_sidebar = !self.prefs.hide_sidebar;
-            }
-            Setting::Archive => {
-                self.prefs.include_archived = !self.prefs.include_archived;
-                self.archive = false;
             }
             Setting::Tools => {
                 self.prefs.expand_tools = !self.prefs.expand_tools;
@@ -600,7 +595,7 @@ mod tests {
         )
         .unwrap();
         assert!(p.theme.mode == crate::Mode::Dark && !p.hide_sidebar && !p.start_overview);
-        assert!(!p.include_archived && !p.expand_tools);
+        assert!(!p.expand_tools);
         assert_eq!(p.follow_mode(), FollowMode::Tail);
         assert_eq!(p.seen[&p.session], 8);
         assert_eq!(p.language, "zh-CN");

@@ -57,10 +57,7 @@ enum Cmd {
     Shutdown,
     /// Launch the native desktop client.
     Desktop,
-    Ls {
-        #[arg(long)]
-        all: bool,
-    },
+    Ls,
     New {
         #[arg(default_value = ".")]
         path: String,
@@ -549,7 +546,7 @@ async fn execute(args: Args) -> Result<()> {
             input,
         },
         Cmd::Show { ref id } | Cmd::Queue { ref id } => Request::sync(id),
-        Cmd::Models | Cmd::Ls { .. } => Request::sync(""),
+        Cmd::Models | Cmd::Ls => Request::sync(""),
         _ => unreachable!(),
     };
     let reply = client.call(req).await?;
@@ -637,8 +634,8 @@ async fn execute(args: Args) -> Result<()> {
                     println!("{}  {}  {}", p.id, tr(&p.mode), p.text);
                 }
             }
-            Cmd::Ls { all } => {
-                for i in s.sessions.into_iter().filter(|i| all || !i.archived) {
+            Cmd::Ls => {
+                for i in s.sessions {
                     println!(
                         "{}  {:<12} {:<15} {}  {}",
                         i.id,

@@ -12,6 +12,28 @@ fn session() -> Result<(tempfile::TempDir, Store, String)> {
     Ok((dir, store, id))
 }
 #[test]
+fn old_archived_sessions_reopen_as_regular_sessions() -> Result<()> {
+    let (dir, mut store, id) = session()?;
+    store.push(&id, "user", "before", Value::Null)?;
+    store.configure(&id, |s, _| {
+        s.pinned = true;
+        Ok(())
+    })?;
+    let path = store.log(&id)?.path.clone();
+    drop(store);
+    let log = fs::read_to_string(&path)?;
+    assert!(log.contains(r#""archived":false"#));
+    fs::write(
+        &path,
+        log.replace(r#""archived":false"#, r#""archived":true"#),
+    )?;
+    let mut store = Store::at(dir.path())?;
+    assert!(store.get(&id)?.pinned);
+    store.push(&id, "user", "after", Value::Null)?;
+    assert_eq!(store.context(&id)?[0].text, "before");
+    Ok(())
+}
+#[test]
 fn branches_survive_restart_and_compact_only_ancestors() -> Result<()> {
     let (dir, mut store, id) = session()?;
     for text in ["root", "first", "second"] {

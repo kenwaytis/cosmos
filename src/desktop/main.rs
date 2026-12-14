@@ -69,7 +69,6 @@ enum Do {
     ToggleTheme,
     Colors(ColorAction),
     ToggleBar,
-    ToggleArchive,
     ToggleGroup(usize, String),
     ToggleTool(usize),
     Change(String, String),
@@ -113,7 +112,6 @@ impl Machine {
 struct Prefs {
     start_overview: bool,
     hide_sidebar: bool,
-    include_archived: bool,
     expand_tools: bool,
     manual_scroll: bool,
     language: String,
@@ -149,7 +147,6 @@ struct Desk {
     host: usize,
     id: String,
     prefs: Prefs,
-    archive: bool,
     menu: Menu,
     model_menu: view::ModelMenu,
     field: Entity<InputState>,
@@ -317,7 +314,6 @@ impl Desk {
             id: String::new(),
             resume: !prefs.start_overview,
             prefs,
-            archive: false,
             menu: Menu::Closed,
             field,
             model_menu: Default::default(),
@@ -473,7 +469,7 @@ impl Desk {
                                 .data()
                                 .sessions
                                 .iter()
-                                .any(|s| s.id == self.prefs.session && !s.archived))
+                                .any(|s| s.id == self.prefs.session))
                     {
                         self.act(Do::Select(n, self.prefs.session.clone()), win, cx);
                     }
@@ -559,14 +555,6 @@ impl Desk {
                         }
                     }
 
-                    Request::Change { id, field, value }
-                        if n == self.host
-                            && self.id == id
-                            && field == "archived"
-                            && value == "true" =>
-                    {
-                        self.act(Do::Home, win, cx)
-                    }
                     Request::Search { query }
                         if self.menu == Menu::Find
                             && n == self.host
@@ -694,7 +682,7 @@ impl Desk {
                         .data
                         .sessions
                         .iter()
-                        .find(|s| s.path == path && !s.archived)
+                        .find(|s| s.path == path)
                         .filter(|s| self.machines[n].data.models.contains(&s.model))
                         .map(|s| s.model.clone())
                         .unwrap_or_default();
@@ -922,9 +910,6 @@ impl Desk {
                 self.rail_jump = None;
                 self.timeline = Default::default();
                 let blank = self.blank().is_some();
-                if blank {
-                    self.archive = false;
-                }
                 self.list.reset(usize::from(blank));
                 let _ = self.links[n].try_send(Intent::Focus(if blank {
                     String::new()
@@ -971,12 +956,7 @@ impl Desk {
                         .iter()
                         .find(|s| s.id == self.prefs.session)
                         .or_else(|| self.blank_projects(self.host).last())
-                        .or_else(|| {
-                            sessions
-                                .iter()
-                                .filter(|s| !s.archived)
-                                .max_by_key(|s| s.updated)
-                        })
+                        .or_else(|| sessions.iter().max_by_key(|s| s.updated))
                         .map(|s| (self.host, s.path.clone()))
                 });
                 if let Some((n, path)) = project {
@@ -1203,7 +1183,6 @@ impl Desk {
             }
             Do::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             Do::ToggleBar => self.setting(Setting::Sidebar, win, cx),
-            Do::ToggleArchive => self.archive = !self.archive,
             Do::ToggleGroup(n, p) => {
                 let k = (n, p);
                 if !self.collapsed.remove(&k) {

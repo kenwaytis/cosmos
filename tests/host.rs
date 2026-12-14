@@ -135,8 +135,7 @@ fn parallel_sessions_queue_cancel_resume_and_jump() {
     let f = lab.run(&["jump", &b, "2"]);
     assert_eq!(b, f);
     assert_eq!(lab.snapshot(&f).entries.len(), 2);
-    lab.run(&["set", &f, "archived", "true"]);
-    assert!(!lab.run(&["ls"]).contains(&f));
+    assert!(lab.run(&["ls"]).contains(&f));
     assert!(lab.run(&["search", "independent"]).contains(&f));
 }
 #[test]
@@ -177,13 +176,34 @@ fn bridge_accepts_multiple_frames_and_reports_version_mismatch() {
     assert!(frames[2].snapshot.is_some());
 }
 #[test]
-fn extension_actions_and_invalid_reload_keep_previous_configuration() {
-    let lab = Lab::new(TEMPLATE);
-    let id = lab.run(&["new"]);
-    assert!(
-        lab.run(&["action", &id, "review"])
-            .starts_with("Review the working tree")
+fn retired_defaults_are_ignored_but_custom_extensions_survive() {
+    assert!(Config::parse(TEMPLATE).unwrap().extensions.is_empty());
+    let legacy = r#"[[extensions]]
+name = "changes"
+description = "Working tree changes"
+command = "git --no-pager diff --stat HEAD"
+slot = "panel"
+
+[[extensions]]
+name = "review"
+description = "Draft a review request"
+command = "echo 'Review the working tree. Prioritize correctness risks and missing tests. Cite file paths and line numbers. Do not edit files.'"
+slot = "prompt""#;
+    let config = format!("{TEMPLATE}\n{legacy}");
+    assert!(Config::parse(&config).unwrap().extensions.is_empty());
+    let custom = config.replace("git --no-pager diff --stat HEAD", "git status");
+    assert_eq!(
+        Config::parse(&custom).unwrap().extensions[0].command,
+        "git status"
     );
+}
+#[test]
+fn extension_actions_and_invalid_reload_keep_previous_configuration() {
+    let lab = Lab::new(&format!(
+        "{TEMPLATE}\n[[extensions]]\nname='review'\nslot='prompt'\ndescription='Custom'\ncommand='echo custom-prompt'"
+    ));
+    let id = lab.run(&["new"]);
+    assert_eq!(lab.run(&["action", &id, "review"]), "custom-prompt");
     fs::write(lab.dir.path().join("config.toml"), "models=[]").unwrap();
     let mut proc = Command::new(env!("CARGO_BIN_EXE_cosmos"))
         .arg("connect")

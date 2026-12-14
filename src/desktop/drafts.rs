@@ -113,7 +113,7 @@ impl Desk {
         self.blanks
             .items
             .iter()
-            .filter(move |d| d.host == host && !self.archive)
+            .filter(move |d| d.host == host)
             .map(|d| &d.session)
     }
     pub fn blank(&self) -> Option<&Draft> {
@@ -131,7 +131,6 @@ impl Desk {
         true
     }
     pub fn open_blank(&mut self, n: usize, path: String, win: &mut Window, cx: &mut Context<Self>) {
-        self.archive = false;
         self.collapsed.remove(&(n, path.clone()));
         let id = if let Some(d) = self
             .blanks

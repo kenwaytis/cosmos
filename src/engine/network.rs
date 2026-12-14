@@ -379,7 +379,6 @@ impl Engine {
                 }
             } else {
                 ensure!(origin.linked(&st, &id), "Not connected");
-                ensure!(!st.store.get(&id)?.archived, "Archived session");
                 if !st.store.received(&id, &mid, message)? {
                     st.store
                         .enqueue(&id, envelope, "peer".into(), vec![], None)?;

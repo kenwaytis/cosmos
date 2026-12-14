@@ -629,7 +629,6 @@ impl Engine {
                                 && a.features.iter().any(|f| f == "compact")),
                     "Manual compaction unavailable"
                 );
-                ensure!(!s.archived, "restore session first");
                 ensure!(
                     matches!(mode.as_str(), "steer" | "follow" | "compact" | "shell"),
                     "unknown mode"
@@ -649,7 +648,7 @@ impl Engine {
             Request::Resume { id } => {
                 let s = st.store.get(&id)?;
                 ensure!(
-                    !s.archived && s.queued > 0 && !st.runs.contains_key(&id),
+                    s.queued > 0 && !st.runs.contains_key(&id),
                     "no paused queue to resume"
                 );
                 st.store.state(&id, "running")?;
@@ -673,17 +672,9 @@ impl Engine {
             Request::Change { id, field, value } => {
                 st.store.get(&id)?;
                 match field.as_str() {
-                    "pinned" | "archived" => {
-                        ensure!(
-                            field != "archived" || !st.runs.contains_key(&id),
-                            "stop session before archiving"
-                        );
+                    "pinned" => {
                         st.store.configure(&id, |s, _| {
-                            if field == "archived" {
-                                s.archived = value.parse()?;
-                            } else {
-                                s.pinned = value.parse()?;
-                            }
+                            s.pinned = value.parse()?;
                             Ok(())
                         })?;
                     }
@@ -759,8 +750,8 @@ impl Engine {
                     "Head changed; refresh the tree"
                 );
                 ensure!(
-                    !s.archived && !st.runs.contains_key(&id) && s.queued == 0,
-                    "restore session, stop worker and resolve queue first"
+                    !st.runs.contains_key(&id) && s.queued == 0,
+                    "stop worker and resolve queue first"
                 );
                 st.store.jump(&id, node)?;
                 r.id = id;
@@ -788,8 +779,8 @@ impl Engine {
                     "Head changed; refresh the tree"
                 );
                 ensure!(
-                    !s.archived && !st.runs.contains_key(&id) && s.queued == 0,
-                    "restore session, stop worker and resolve queue first"
+                    !st.runs.contains_key(&id) && s.queued == 0,
+                    "stop worker and resolve queue first"
                 );
                 ensure!(!text.trim().is_empty(), "empty message");
                 let (parent, images) = if edit {

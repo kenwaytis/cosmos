@@ -35,18 +35,6 @@ url = "http://127.0.0.1:11434/v1/chat/completions"
 # binary = ".cargo/bin/cosmos"
 
 # Extensions receive JSON on stdin in the session directory, return text on stdout.
-[[extensions]]
-name = "changes"
-description = "Working tree changes"
-command = "git --no-pager diff --stat HEAD"
-slot = "panel"
-
-[[extensions]]
-name = "review"
-description = "Draft a review request"
-command = "echo 'Review the working tree. Prioritize correctness risks and missing tests. Cite file paths and line numbers. Do not edit files.'"
-slot = "prompt"
-
 # [[extensions]]
 # name = "checks"
 # description = "Run project checks"
