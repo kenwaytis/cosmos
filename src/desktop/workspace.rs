@@ -886,9 +886,13 @@ fn title_bar(win: &Window, p: &Ink, toggle: Stateful<Div>) -> impl IntoElement {
 impl Render for Desk {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_model_editor(win, cx);
-        self.bar.update(cx, |bar, _| bar.configure(self));
+        self.sync_tools(win, cx);
+        let right = self.right_width(win);
+        let show_left = !self.prefs.hide_sidebar && !self.tools_hide_left(win);
+        let width = page_width(win, show_left) - right;
+        self.bar.update(cx, |bar, _| bar.configure(self, width));
         let p = cx.ink();
-        let narrow = win.viewport_size().width < px(900.);
+        let narrow = win.viewport_size().width - right < px(900.);
         let mut remaining = 0.;
         if let Some(start) = self.promoted {
             let elapsed = start.elapsed().as_secs_f32() / 0.2;
@@ -961,8 +965,16 @@ impl Render for Desk {
                     d.child(self.button("tree-page", I::GitFork, "", Do::Open(Menu::Tree), cx))
                         .child(self.button("tail", I::ArrowDown, "", Do::Bottom, cx))
                 })
-                .child(self.button("more", I::Ellipsis, "", Do::Open(Menu::Actions), cx));
-            let width = page_width(win, !self.prefs.hide_sidebar);
+                .child(self.button("more", I::Ellipsis, "", Do::Open(Menu::Actions), cx))
+                .when(self.hosts[self.host].ssh.is_empty(), |d| {
+                    d.child(self.button(
+                        "right-toggle",
+                        I::PanelRight,
+                        "",
+                        Do::Project(ProjectAction::Toggle),
+                        cx,
+                    ))
+                });
             let short = win.viewport_size().height < px(620.);
             let compact = width < px(580.);
             let brand_height = if short { 66. } else { 174. };
@@ -1117,6 +1129,7 @@ impl Render for Desk {
             .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
                 if s.question()
                     .is_some_and(|e| e.drafts[e.index].text.read(cx).is_composing())
+                    || s.composing_commit(cx)
                     || s.editor.read(cx).is_composing()
                     || s.field.read(cx).is_composing()
                     || s.key.read(cx).is_composing()
@@ -1229,7 +1242,8 @@ impl Render for Desk {
                     s.act(a, w, cx);
                 }
             }));
-        if !self.prefs.hide_sidebar {
+        root = self.resize_tools(root, cx);
+        if show_left {
             root = root.child(
                 self.sidebar_view.clone().cached(
                     StyleRefinement::default()
@@ -1245,10 +1259,13 @@ impl Render for Desk {
                 .h_full()
                 .pr(px(PAGE_INSET))
                 .pb(px(PAGE_INSET))
-                .when(self.prefs.hide_sidebar, |d| d.pl(px(PAGE_INSET)))
+                .when(!show_left, |d| d.pl(px(PAGE_INSET)))
                 .when(!CUSTOM_TITLE_BAR, |d| d.pt(px(PAGE_INSET)))
                 .child(main),
         );
+        if right > px(0.) {
+            root = root.child(self.right_bar(right, cx));
+        }
         if !matches!(self.menu, Menu::Closed | Menu::Tree) {
             root = root.child(self.popup(win, cx));
         }

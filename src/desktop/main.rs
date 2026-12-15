@@ -13,6 +13,7 @@ mod link;
 mod login;
 mod markdown_view;
 mod media;
+mod project_tools;
 mod questions;
 mod targets;
 use cosmos_agent::i18n::{self, diagnostic, tr};
@@ -49,6 +50,7 @@ enum Menu {
 }
 #[derive(Clone)]
 enum Do {
+    Project(view::ProjectAction),
     Upgrade(updates::Action),
     Select(usize, String),
     HostNew(usize),
@@ -123,6 +125,9 @@ struct Prefs {
     pending_version: Option<String>,
     start_overview: bool,
     hide_sidebar: bool,
+    right_open: bool,
+    right_git: bool,
+    right_width: Option<f32>,
     expand_tools: bool,
     manual_scroll: bool,
     follow_on_enter: bool,
@@ -163,6 +168,7 @@ struct Desk {
     updates: updates::State,
     bar: Entity<view::Bar>,
     sidebar_view: Entity<view::Sidebar>,
+    tools: view::Tools,
     hosts: Vec<Host>,
     machines: Vec<Machine>,
     pool: link::Pool,
@@ -338,6 +344,7 @@ impl Desk {
             copied: None,
             bar: cx.new(|_| view::Bar::default()),
             sidebar_view,
+            tools: Default::default(),
             hosts,
             machines,
             pool,
@@ -740,6 +747,7 @@ impl Desk {
                 self.act(Do::Select(self.host, id), win, cx);
                 self.act(Do::Tree(tree::Action::Locate(seq)), win, cx);
             }
+            Do::Project(action) => self.project_action(action, win, cx),
             Do::Tree(action) => self.tree_action(action, win, cx),
             Do::Mark(n, path) => {
                 let key = (n, path);

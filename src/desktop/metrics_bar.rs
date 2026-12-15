@@ -15,7 +15,7 @@ pub(crate) struct Bar {
     key: (usize, String),
     data: Option<Box<Metrics>>,
     open: Option<Group>,
-    sidebar: bool,
+    narrow: bool,
 }
 impl Bar {
     pub(crate) fn set(
@@ -35,8 +35,8 @@ impl Bar {
             cx.notify();
         }
     }
-    pub(super) fn configure(&mut self, desk: &Desk) {
-        self.sidebar = !desk.prefs.hide_sidebar;
+    pub(super) fn configure(&mut self, desk: &Desk, width: Pixels) {
+        self.narrow = width < px(511.);
         if desk.menu != Menu::Closed {
             self.open = None;
         }
@@ -211,9 +211,9 @@ fn context_card(c: Option<ContextMetrics>, p: &Ink) -> Div {
     result.child(bar).child(details)
 }
 impl Render for Bar {
-    fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.ink();
-        let narrow = page_width(win, self.sidebar) < px(511.);
+        let narrow = self.narrow;
         let m = self.data.as_deref().copied().unwrap_or_default();
         let t = m.session;
         let u = t.usage;

@@ -205,7 +205,7 @@ impl Desk {
     }
 }
 // A system open must not turn a link in model output into a program launch.
-fn safe_file(path: &std::path::Path) -> Option<std::path::PathBuf> {
+pub(super) fn safe_file(path: &std::path::Path) -> Option<std::path::PathBuf> {
     let path = path.canonicalize().ok()?;
     let meta = path.metadata().ok()?;
     let ext = path

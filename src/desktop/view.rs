@@ -1,7 +1,10 @@
 use super::*;
 #[path = "metrics_bar.rs"]
 mod metrics_bar;
+#[path = "right_bar.rs"]
+mod right_bar;
 pub(super) use metrics_bar::Bar;
+pub(super) use right_bar::{ProjectAction, Tools};
 
 // Keep the session tree out of metric ticks and popover repaints.
 pub(super) struct Sidebar(pub(super) WeakEntity<Desk>);
@@ -171,8 +174,16 @@ impl Desk {
         let p = cx.ink();
         let tip = match icon {
             I::Plus if matches!(action, Do::Attach) => "Attach image",
+            I::Plus if matches!(action, Do::Project(_)) => "Stage",
             I::Plus => "New session",
             I::Settings => "Settings",
+            I::PanelRight => "Toggle right sidebar",
+            I::Files => "Explorer",
+            I::GitBranch => "Source Control",
+            I::RefreshCw if matches!(action, Do::Project(_)) => "Refresh",
+            I::Copy if matches!(action, Do::Project(_)) => "Copy path",
+            I::FolderOpen if matches!(action, Do::Project(_)) => "Reveal in file manager",
+            I::Minus if matches!(action, Do::Project(_)) => "Unstage",
             I::PanelLeft => "Toggle sidebar",
             I::Search => "Find session",
             I::LayoutGrid => "All workspaces",

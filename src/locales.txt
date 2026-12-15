@@ -553,3 +553,17 @@ Review changes|审查更改|審查變更|変更をレビュー
 Explain the structure and main modules of this codebase.|请概述这个代码库的结构和主要模块。|請概述這個程式碼庫的結構和主要模組。|このコードベースの構成と主要なモジュールを説明してください。
 Help me debug this issue:|帮我排查以下问题：|幫我排查以下問題：|次の問題の原因を調べてください：
 Review my uncommitted changes and point out potential risks.|请审查当前未提交的更改，指出潜在风险。|請審查目前未提交的變更，指出潛在風險。|未コミットの変更をレビューして、潜在的なリスクを指摘してください。
+Toggle right sidebar|切换右侧边栏|切換右側邊欄|右サイドバーを切り替え
+Explorer|资源管理器|檔案總管|エクスプローラー
+Source Control|源代码管理|原始檔控制|ソース管理
+Refresh|刷新|重新整理|更新
+Copy path|复制路径|複製路徑|パスをコピー
+Reveal in file manager|在文件管理器中定位|在檔案總管中顯示|ファイルマネージャーで表示
+Stage|暂存|暫存|ステージする
+Unstage|取消暂存|取消暫存|ステージ解除
+Commit|提交|提交|コミット
+Commit message|提交信息|提交訊息|コミットメッセージ
+Changes|更改|變更|変更
+Staged changes|已暂存的更改|已暫存的變更|ステージ済みの変更
+History|提交历史|提交歷史|コミット履歴
+Stage changes and enter a commit message first|请先暂存更改并填写提交信息|請先暫存變更並填寫提交訊息|変更をステージしてコミットメッセージを入力してください
