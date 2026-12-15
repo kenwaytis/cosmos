@@ -193,6 +193,15 @@ impl Desk {
             .child(glyph(icon, 16.))
             .when(!text.is_empty(), |d| d.child(tr(text).to_owned()))
     }
+    fn projects(&self, n: usize) -> impl Iterator<Item = &Session> {
+        let mut paths = HashSet::new();
+        self.machines[n]
+            .data
+            .sessions
+            .iter()
+            .chain(self.blank_projects(n))
+            .filter(move |s| paths.insert(&s.path))
+    }
     fn sidebar(&self, cx: &Context<Self>) -> AnyElement {
         let p = cx.ink();
         let mut tree = col()
@@ -268,12 +277,8 @@ impl Desk {
                     cx,
                 ));
             }
-            let mut paths = HashSet::new();
             let blank = self.blank().filter(|_| n == self.host).map(|d| &d.session);
-            for s in m.data.sessions.iter().chain(self.blank_projects(n)) {
-                if !paths.insert(&s.path) {
-                    continue;
-                }
+            for s in self.projects(n) {
                 let folded = self.collapsed.contains(&(n, s.path.clone()));
                 let key = format!("group-{n}-{}", s.path);
                 tree = tree.child(

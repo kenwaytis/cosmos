@@ -457,3 +457,14 @@ Native config · not checked|使用原生配置 · 未检测|使用原生設定 
 Select an installed agent to copy its path|点按已安装的执行器复制路径|點選已安裝的執行器複製路徑|インストール済みのエージェントを選んでパスをコピー
 peer|协作消息|協作訊息|エージェントのメッセージ
 Install / update guide|安装与更新指南|安裝與更新指南|インストール・更新方法
+Channels & accounts|渠道与账号|管道與帳戶|チャンネルとアカウント
+New session default|新会话默认模型|新對話預設模型|新規セッションの既定モデル
+Set as default|设为新会话默认|設為新對話預設|新規セッションの既定にする
+Restore auto|恢复自动|還原自動|自動に戻す
+Off|关闭|關閉|オフ
+Minimal|最低|最低|最小
+Low|低|低|低
+Medium|中|中|中
+High|高|高|高
+XHigh|极高|極高|最高
+Max|最大|最大|最大

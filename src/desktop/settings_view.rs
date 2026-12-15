@@ -93,7 +93,16 @@ fn picker(kind: Picker, value: &str, p: &Ink, cx: &Context<Desk>) -> Div {
         .cursor_pointer()
         .px_2()
         .gap_3()
-        .h(px(40.))
+        .h(px(
+            if matches!(
+                kind,
+                Picker::Host | Picker::Channel | Picker::Model | Picker::Visibility
+            ) {
+                32.
+            } else {
+                40.
+            },
+        ))
         .max_w_full()
         .rounded_lg()
         .border_1()
@@ -367,6 +376,10 @@ impl Desk {
                 continue;
             }
             found = true;
+            if category == Page::Models && !search {
+                body = body.gap_3().children(groups);
+                continue;
+            }
             body = body
                 .child(
                     text(tr(category.title()))
@@ -527,11 +540,11 @@ impl Desk {
                 })
                 .collect(),
             Picker::Channel => {
-                let names = self.machines[selected]
-                    .data
-                    .catalog
-                    .metadata
-                    .values()
+                let cat = &self.machines[selected].data.catalog;
+                let names = cat
+                    .directory
+                    .iter()
+                    .filter_map(|name| cat.metadata.get(name))
                     .map(|c| &c.provider)
                     .collect::<std::collections::BTreeSet<_>>();
                 let mut options = vec![(

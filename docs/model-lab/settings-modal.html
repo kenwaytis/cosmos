@@ -1,0 +1,1849 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Cosmos · 设置浮窗 / 模型中心 · 第二轮</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #e7e6e2;
+      color: #232423;
+      font:
+        14px/1.5 Inter,
+        -apple-system,
+        BlinkMacSystemFont,
+        "Segoe UI",
+        "PingFang SC",
+        "Microsoft YaHei",
+        sans-serif;
+      --paper: #fff;
+      --soft: #f6f6f4;
+      --line: #e6e6e2;
+      --dim: #717470;
+      --ink: #222421;
+      --a: #b74a28;
+      --tint: #fbeee7;
+      --good: #19825c;
+      --blue: #3566d3;
+      --violet: #8056ce;
+      --r: 13px;
+    }
+    body.dark {
+      color-scheme: dark;
+      background: #171819;
+      --paper: #252628;
+      --soft: #2e3032;
+      --line: #404245;
+      --dim: #abaeaf;
+      --ink: #f2f1ed;
+      --a: #ff9c76;
+      --tint: #463128;
+      --good: #66d2a6;
+      --blue: #82aaff;
+      --violet: #be9aff;
+    }
+    button,
+    select,
+    input,
+    textarea {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: 0;
+      outline-offset: 3px;
+      min-width: 0;
+    }
+    button,
+    select {
+      cursor: pointer;
+    }
+    button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 7px 11px;
+      border-radius: 8px;
+      white-space: nowrap;
+      transition: background 0.14s;
+    }
+    button:hover {
+      background: var(--soft);
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    svg {
+      width: 17px;
+      height: 17px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.7;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex: none;
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 25px;
+      letter-spacing: -0.8px;
+    }
+    h2 {
+      font-size: 18px;
+      letter-spacing: -0.35px;
+    }
+    h3 {
+      font-size: 15px;
+    }
+    b,
+    strong {
+      font-weight: 600;
+    }
+    small,
+    .muted {
+      color: var(--dim);
+      font-size: 12px;
+    }
+    small {
+      display: block;
+      margin-top: 3px;
+    }
+    code,
+    .num {
+      font:
+        12px ui-monospace,
+        Consolas,
+        monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .flex,
+    .tools,
+    .row,
+    .title,
+    .brand,
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .wrap {
+      flex-wrap: wrap;
+    }
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
+    .stack {
+      display: grid;
+      gap: 14px;
+      align-content: start;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .box,
+    dialog {
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: var(--r);
+    }
+    .pad {
+      padding: 19px;
+    }
+    .btn,
+    select,
+    input,
+    textarea {
+      border: 1px solid var(--line);
+      background: var(--paper);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 13px;
+    }
+    select {
+      padding-right: 5px;
+    }
+    .primary,
+    .primary:hover {
+      background: var(--ink);
+      color: var(--paper);
+      font-weight: 500;
+    }
+    .primary:hover {
+      opacity: 0.87;
+    }
+    .icon {
+      padding: 7px;
+      color: var(--dim);
+    }
+    .tag {
+      background: var(--soft);
+      font-size: 12px;
+      color: var(--dim);
+      border-radius: 6px;
+      padding: 3px 8px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    .active,
+    .tag.hot,
+    button.active:hover {
+      color: var(--a);
+      background: var(--tint);
+    }
+    .on {
+      color: var(--good);
+    }
+    .dot:before {
+      content: "";
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      background: currentColor;
+      border-radius: 50%;
+      margin-right: 6px;
+      vertical-align: 2px;
+    }
+    .gold {
+      color: #da9727;
+    }
+    .gold svg {
+      fill: currentColor;
+    }
+    .logo {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: color-mix(in srgb, currentColor 9%, var(--paper));
+      color: var(--brand);
+      display: inline-grid;
+      place-items: center;
+      flex: none;
+    }
+    .logo svg {
+      width: 22px;
+      height: 22px;
+    }
+    .logo.big {
+      width: 46px;
+      height: 46px;
+      border-radius: 14px;
+    }
+    .logo.big svg {
+      width: 30px;
+      height: 30px;
+    }
+    /* Review controls are separate from the simulated desktop. */
+    header {
+      background: #202123;
+      color: #faf9f6;
+      padding: 14px max(18px, calc((100vw - 1260px) / 2)) 12px;
+      font-size: 13px;
+    }
+    header button:hover,
+    header .btn {
+      background: #323337;
+      border-color: #47484b;
+    }
+    header .brand {
+      font-size: 16px;
+    }
+    header .brand svg {
+      width: 25px;
+      height: 25px;
+    }
+    header .muted {
+      color: #b5b5b8;
+    }
+    #tabs {
+      display: flex;
+      gap: 5px;
+      overflow: auto;
+      margin-top: 14px;
+      scrollbar-width: thin;
+    }
+    #tabs button {
+      flex: 1;
+      min-width: max-content;
+      color: #bbbcc1;
+      padding: 9px 10px;
+      gap: 8px;
+    }
+    #tabs .current {
+      background: #f7f5f0;
+      color: #202123;
+      font-weight: 600;
+    }
+    #tabs .current code {
+      color: #b74a28;
+    }
+    #tabs code {
+      color: #92949a;
+    }
+
+    #tabs code {
+      color: #97999e;
+    }
+    header {
+      padding: 8px 18px;
+      position: relative;
+      z-index: 3;
+    }
+    #tabs {
+      margin: 6px 0 0;
+      scrollbar-width: none;
+    }
+    #tabs button {
+      padding: 7px 10px;
+    }
+    header .btn,
+    header button {
+      padding: 6px 9px;
+    }
+    header .active,
+    header .active:hover {
+      background: #57362b;
+      color: #ffb492;
+    }
+    header .brand {
+      gap: 8px;
+    }
+    header .brand svg {
+      width: 21px;
+      height: 21px;
+    }
+    #review {
+      gap: 3px;
+      min-width: 0;
+    }
+    #review .muted {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    body {
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      color: var(--ink);
+      --r: 11px;
+    }
+    button,
+    select,
+    input {
+      font-size: 13px;
+    }
+    button {
+      padding: 6px 9px;
+    }
+    button:focus-visible {
+      outline: 2px solid var(--a);
+    }
+    .icon svg {
+      width: 16px;
+      height: 16px;
+    }
+    .primary,
+    .primary:hover {
+      background: #b94b29;
+      color: white;
+    }
+    .gold svg {
+      fill: currentColor;
+    }
+    .desktop {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+      background: var(--paper);
+    }
+    .app {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      font-size: 13px;
+    }
+    .projects {
+      width: 226px;
+      background: var(--soft);
+      padding: 17px 14px;
+      line-height: 36px;
+      border-right: 1px solid var(--line);
+    }
+    .projects .flex {
+      margin-bottom: 12px;
+    }
+    .projects .flex svg {
+      width: 23px;
+      height: 23px;
+    }
+    .projects p {
+      padding: 0 12px;
+    }
+    .projects p:first-of-type {
+      background: var(--line);
+      border-radius: 9px;
+    }
+    .projects small {
+      margin: 14px 10px 0;
+    }
+    .app article {
+      flex: 1;
+      padding: 16px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 35px;
+    }
+    .message {
+      align-self: end;
+      padding: 12px 18px;
+      background: var(--soft);
+      border-radius: 14px;
+    }
+    .compose {
+      margin: auto 5% 0;
+      padding: 16px;
+      box-shadow: 0 3px 12px #0001;
+    }
+    .compose p {
+      height: 54px;
+    }
+    .veil {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      background: #15161459;
+      backdrop-filter: blur(1.6px);
+    }
+    [hidden] {
+      display: none !important;
+    }
+    .dark .veil {
+      background: #0008;
+    }
+    .window {
+      width: min(768px, 95vw);
+      height: min(678px, 90%);
+      display: grid;
+      grid-template-rows: 68px minmax(0, 1fr);
+      border-radius: 13px;
+      box-shadow:
+        0 20px 80px #16140e36,
+        0 4px 17px #16140e1a;
+      overflow: hidden;
+    }
+    .bar {
+      border-bottom: 1px solid var(--line);
+      padding: 0 10px 0 17px;
+    }
+    .bar h2 {
+      font-size: 16px;
+    }
+    .search {
+      width: min(318px, 56vw);
+      height: 41px;
+      padding: 0 11px;
+      gap: 7px;
+      border-radius: 9px;
+      color: var(--dim);
+    }
+    .search input {
+      padding: 0;
+      outline: none;
+      border: none;
+      color: var(--ink);
+      width: 100%;
+    }
+    .search:focus-within {
+      border-color: var(--a);
+    }
+    .body {
+      min-width: 0;
+      display: grid;
+      grid-template-columns: 206px minmax(0, 1fr);
+      min-height: 0;
+    }
+    aside {
+      border-right: 1px solid var(--line);
+      padding: 8px;
+      background: color-mix(in srgb, var(--soft) 48%, var(--paper));
+      overflow: auto;
+    }
+    aside button {
+      width: 100%;
+      justify-content: start;
+      padding: 10px 12px;
+      gap: 10px;
+      margin-bottom: 4px;
+      font-size: 14px;
+    }
+    aside svg {
+      color: var(--dim);
+    }
+    aside .active svg {
+      color: inherit;
+    }
+    aside .active {
+      font-weight: 600;
+    }
+    #content {
+      min-width: 0;
+      min-height: 0;
+      padding: 16px;
+      overflow: auto;
+      font-size: 13px;
+      scrollbar-width: thin;
+    }
+    #content h2 {
+      font-size: 17px;
+    }
+    #content h3 {
+      font-size: 14px;
+    }
+    .title {
+      gap: 5px;
+      margin-bottom: 14px;
+    }
+    .title button {
+      font-size: 12px;
+    }
+    .title .tag {
+      background: transparent;
+      padding: 3px;
+    }
+    .title .dot:before {
+      margin: 0;
+    }
+    .tabs {
+      display: flex;
+      background: var(--soft);
+      border-radius: 8px;
+      padding: 3px;
+      gap: 3px;
+    }
+    .tabs button {
+      font-size: 12px;
+      padding: 5px 11px;
+      flex: 1;
+      gap: 4px;
+    }
+    .tabs .chosen {
+      background: var(--paper);
+      box-shadow: 0 1px 4px #0001;
+      font-weight: 600;
+    }
+    .tools {
+      gap: 7px;
+      margin-bottom: 13px;
+    }
+    .tools select,
+    .tools button {
+      font-size: 12px;
+      height: 31px;
+      padding: 4px 7px;
+    }
+    .tools select {
+      max-width: 122px;
+    }
+    .split {
+      display: grid;
+      grid-template-columns: 42% minmax(0, 1fr);
+      align-items: start;
+      gap: 12px;
+    }
+    .book {
+      display: grid;
+      align-content: start;
+      gap: 3px;
+      min-width: 0;
+      max-height: 466px;
+      overflow: auto;
+      scrollbar-width: thin;
+    }
+    .entry {
+      width: 100%;
+      justify-content: start;
+      text-align: left;
+      min-height: 53px;
+      padding: 8px;
+      gap: 8px;
+      min-width: 0;
+    }
+    .entry b {
+      display: block;
+      font-size: 12.5px;
+      white-space: normal;
+      line-height: 1.4;
+      overflow-wrap: anywhere;
+    }
+    .entry small {
+      font-size: 11px;
+      margin-top: 2px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .entry .logo,
+    .mini .logo {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+    }
+    .entry svg,
+    .mini svg {
+      width: 18px;
+      height: 18px;
+    }
+    .entry .gold svg {
+      width: 13px;
+      height: 13px;
+    }
+    .entry.active small {
+      color: inherit;
+      opacity: 0.86;
+    }
+    .entry:not(.active).inactive {
+      color: var(--dim);
+    }
+    .entry .tag {
+      padding: 1px 4px;
+      font-size: 11px;
+    }
+    .entry .tiny {
+      width: 13px;
+      flex: none;
+    }
+    .sub {
+      font-size: 11px;
+      color: var(--dim);
+      margin: 4px 7px 2px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .editor {
+      gap: 15px;
+      padding: 16px;
+      min-width: 0;
+    }
+    .editor .who {
+      border-bottom: 1px solid var(--line);
+      padding-bottom: 13px;
+      gap: 8px;
+    }
+    .who h3 {
+      line-height: 1.35;
+      overflow-wrap: anywhere;
+    }
+    .who code {
+      font-size: 11px;
+      color: var(--dim);
+      overflow-wrap: anywhere;
+    }
+    .who .icon {
+      padding: 4px;
+    }
+    .editor label,
+    .field {
+      display: grid;
+      gap: 6px;
+      font-size: 12px;
+    }
+    .editor label > span,
+    .field > span {
+      font-weight: 500;
+    }
+    .editor select,
+    .editor input {
+      width: 100%;
+      padding: 7px 9px;
+    }
+    .editor .foot {
+      border-top: 1px solid var(--line);
+      padding-top: 12px;
+      gap: 6px;
+    }
+    .foot button {
+      font-size: 12px;
+      padding: 6px 10px;
+    }
+    .editor .tabs button {
+      padding: 5px 4px;
+    }
+    .editor .tabs .chosen {
+      color: var(--a);
+    }
+    .editor .default {
+      justify-content: start;
+      font-size: 12px;
+    }
+    .editor .default svg {
+      width: 15px;
+      height: 15px;
+    }
+    .default.active {
+      color: var(--a);
+    }
+    .editor .muted {
+      font-size: 11px;
+    }
+    .context {
+      position: relative;
+    }
+    .context input {
+      padding-right: 31px;
+    }
+    .context em {
+      position: absolute;
+      right: 10px;
+      top: 8px;
+      color: var(--dim);
+      font-style: normal;
+    }
+    .hero {
+      padding: 12px 14px;
+      margin-bottom: 12px;
+      background: linear-gradient(100deg, var(--tint), var(--soft));
+      overflow: hidden;
+      position: relative;
+      isolation: isolate;
+      border: 1px solid color-mix(in srgb, var(--a) 15%, var(--paper));
+    }
+    .hero .art {
+      position: absolute;
+      right: 0;
+      width: 65%;
+      height: 100%;
+      color: var(--a);
+      z-index: -1;
+    }
+    .hero small {
+      margin: 0 0 2px;
+      color: var(--a);
+    }
+    .hero button {
+      font-size: 12px;
+      padding: 5px 9px;
+    }
+    .v1 .split {
+      gap: 0;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      overflow: hidden;
+      align-items: stretch;
+    }
+    .v1 .book {
+      padding: 7px;
+      background: color-mix(in srgb, var(--soft) 65%, var(--paper));
+      border-right: 1px solid var(--line);
+    }
+    .v1 .editor,
+    .v3 .editor {
+      border: 0;
+    }
+    .v1 .editor {
+      gap: 18px;
+      padding: 18px;
+    }
+    .v2 .entry {
+      min-height: 36px;
+      padding: 7px 10px;
+    }
+    .tree {
+      width: 100%;
+      justify-content: start;
+      color: var(--dim);
+      font-size: 12px;
+      gap: 6px;
+    }
+    .tree svg {
+      width: 14px;
+      height: 14px;
+    }
+    .tree .logo {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+    }
+    .tree.open > svg {
+      transform: rotate(90deg);
+    }
+    .v2 .entry {
+      border-left: 1px solid var(--line);
+      border-radius: 0 7px 7px 0;
+      padding-left: 14px;
+    }
+    .branch {
+      margin-left: 18px;
+    }
+    .v3 .editor {
+      background: var(--soft);
+      gap: 12px;
+    }
+    .v3 .editor .tabs {
+      background: var(--line);
+    }
+    .v3 .book {
+      max-height: 398px;
+    }
+    .v3 .entry {
+      min-height: 46px;
+    }
+    .v4 .book {
+      gap: 6px;
+      max-height: 480px;
+    }
+    .v4 .entry,
+    .v5 .entry {
+      border: 1px solid var(--line);
+    }
+    .v4 .entry.active,
+    .v5 .entry.active {
+      border-color: var(--a);
+    }
+    .v4 .sub {
+      color: var(--a);
+    }
+    .v4 .editor {
+      background: linear-gradient(180deg, color-mix(in srgb, var(--brand) 8%, var(--paper)), var(--paper) 33%);
+    }
+    .ribbon {
+      display: flex;
+      gap: 8px;
+      overflow: auto;
+      scrollbar-width: thin;
+      padding-bottom: 9px;
+    }
+    .ribbon .entry {
+      width: 158px;
+      flex: none;
+      white-space: normal;
+      display: grid;
+      grid-template-columns: 28px 1fr;
+      align-content: start;
+      gap: 6px;
+      height: 91px;
+    }
+    .ribbon b {
+      grid-column: 1/-1;
+    }
+    .wide {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-items: start;
+      gap: 17px 20px;
+    }
+    .wide .who,
+    .wide .foot {
+      grid-column: 1/-1;
+    }
+    .wide .default {
+      align-self: end;
+      height: 35px;
+    }
+    .wide .foot {
+      margin-top: 4px;
+    }
+    .v5 .editor {
+      margin-top: 6px;
+    }
+    .v6 .book {
+      gap: 6px;
+    }
+    .v6 .entry {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 5px;
+      min-height: 51px;
+    }
+    .meter {
+      display: block;
+      height: 4px;
+      border-radius: 6px;
+      background: var(--line);
+      overflow: hidden;
+      grid-column: 1/-1;
+    }
+    .meter i {
+      display: block;
+      height: 100%;
+      border-radius: 6px;
+      background: var(--brand);
+    }
+    .meter.big {
+      height: 7px;
+    }
+    .v6 .entry b {
+      font-size: 12px;
+    }
+    .v6 .num {
+      font-size: 11px;
+    }
+    .sources {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 7px;
+      margin-bottom: 13px;
+    }
+    .sources button {
+      border: 1px solid var(--line);
+      justify-content: start;
+      padding: 10px 8px;
+      text-align: left;
+      white-space: normal;
+      font-size: 12px;
+    }
+    .sources .active {
+      border-color: var(--a);
+    }
+    .v7 .book {
+      gap: 5px;
+    }
+    .v7 .book .entry {
+      border-bottom: 1px solid var(--line);
+    }
+    .v7 .editor {
+      gap: 13px;
+    }
+    .v8 .book {
+      max-height: 159px;
+      gap: 0;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      margin-bottom: 12px;
+    }
+    .v8 .entry,
+    .v9 .entry {
+      min-height: 39px;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 0;
+    }
+    .v8 .entry + .entry,
+    .v9 .unit + .unit {
+      border-top: 1px solid var(--line);
+    }
+    .v8 .editor,
+    .v9 .editor {
+      gap: 13px 18px;
+    }
+    .unit .editor {
+      border: 0;
+      border-radius: 0;
+      padding: 13px 17px;
+      background: color-mix(in srgb, var(--soft) 50%, var(--paper));
+    }
+    .unit .editor .who {
+      display: none;
+    }
+    .v9 .box {
+      overflow: hidden;
+    }
+    .v9 .entry {
+      min-height: 35px;
+      padding-block: 4px;
+    }
+    .v9 .unit .editor {
+      padding-block: 10px;
+    }
+    .v9 .foot {
+      gap: 10px;
+    }
+    .v9 .foot .icon {
+      padding: 3px;
+    }
+    .title .tabs button {
+      flex: auto;
+    }
+    .v9 .entry.active > svg {
+      transform: rotate(90deg);
+    }
+    .v10 .split {
+      grid-template-columns: 52% minmax(0, 1fr);
+    }
+    .v10 .book {
+      gap: 5px;
+    }
+    .line {
+      display: flex;
+      align-items: center;
+      gap: 1px;
+    }
+    .line .entry {
+      flex: 1;
+    }
+    .line .icon {
+      padding: 5px;
+    }
+    .preview {
+      border-radius: 12px;
+      background: var(--soft);
+      padding: 10px;
+      display: grid;
+      gap: 10px;
+    }
+    .menu {
+      box-shadow: 0 5px 14px #00000008;
+      padding: 10px 7px;
+    }
+    .menu button {
+      justify-content: start;
+      padding: 6px;
+      width: 100%;
+      font-size: 12px;
+      white-space: normal;
+      text-align: left;
+    }
+    .menu .sub {
+      margin-top: 8px;
+    }
+    .preview .editor {
+      padding: 10px;
+      gap: 11px;
+    }
+    .preview .who .logo {
+      display: none;
+    }
+    .preview .foot button {
+      padding: 5px;
+    }
+    .preview .tabs button {
+      padding: 5px 3px;
+    }
+    .empty {
+      padding: 45px 10px;
+      color: var(--dim);
+      text-align: center;
+    }
+    .settingrow {
+      padding: 15px;
+      gap: 10px;
+    }
+    .settingrow + .settingrow {
+      border-top: 1px solid var(--line);
+    }
+    .settingrow small {
+      overflow-wrap: anywhere;
+    }
+    .settingrow b {
+      overflow-wrap: anywhere;
+    }
+    .group {
+      margin: 18px 0 9px;
+      color: var(--dim);
+      font-size: 12px;
+    }
+    dialog {
+      color: var(--ink);
+      padding: 22px;
+      width: min(420px, 92vw);
+      box-shadow: 0 14px 60px #0002;
+    }
+    dialog::backdrop {
+      background: #10111455;
+      backdrop-filter: blur(2px);
+    }
+    dialog > .flex:first-child {
+      margin-bottom: 15px;
+    }
+    textarea {
+      width: 100%;
+      resize: vertical;
+    }
+    #toast {
+      position: fixed;
+      bottom: 15px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--ink);
+      color: var(--paper);
+      border-radius: 10px;
+      padding: 9px 15px;
+      box-shadow: 0 4px 18px #0002;
+      pointer-events: none;
+      font-size: 13px;
+    }
+    #toast:empty {
+      display: none;
+    }
+    .mobile {
+      display: none;
+    }
+    .mini .logo {
+      flex: none;
+    }
+    .v10 .editor .tabs button {
+      font-size: 11px;
+    }
+    @media (max-width: 1080px) {
+      #review .muted,
+      header .hide {
+        display: none;
+      }
+    }
+    @media (max-width: 806px) {
+      .body {
+        grid-template-columns: 58px minmax(0, 1fr);
+      }
+      aside button {
+        justify-content: center;
+      }
+      aside span,
+      header b.brandtitle {
+        display: none;
+      }
+      .window {
+        max-width: 620px;
+      }
+      .bar {
+        padding: 0 8px 0 15px;
+      }
+      .app .projects {
+        width: 120px;
+      }
+    }
+    @media (max-width: 648px) {
+      header {
+        padding: 6px;
+      }
+      header .flex {
+        gap: 2px;
+      }
+      header button,
+      header .btn {
+        font-size: 12px;
+        padding: 5px;
+      }
+      header .brand b,
+      #review b,
+      header [data-act="reset"] {
+        display: none;
+      }
+      .window {
+        height: 96%;
+        grid-template-rows: 50px minmax(0, 1fr);
+      }
+      .body {
+        display: flex;
+        flex-direction: column;
+      }
+      aside {
+        display: flex;
+        padding: 3px;
+        border-right: 0;
+        border-bottom: 1px solid var(--line);
+        flex: none;
+      }
+      aside button {
+        margin: 0;
+        padding: 6px;
+      }
+      .search {
+        height: 34px;
+      }
+      #content {
+        padding: 10px;
+        flex: 1;
+      }
+      .split,
+      .v10 .split {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .book,
+      .v3 .book {
+        max-height: 152px;
+      }
+      .wide {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .tools {
+        gap: 4px;
+        flex-wrap: wrap;
+      }
+      .tools select {
+        max-width: 95px;
+      }
+      .title {
+        flex-wrap: wrap;
+      }
+      .title .tabs button {
+        padding: 5px 7px;
+      }
+      .title .tag {
+        font-size: 11px;
+      }
+      .hero {
+        padding: 10px;
+      }
+      .sources button {
+        display: grid;
+        justify-items: center;
+        padding: 6px;
+        justify-content: center;
+      }
+      .v1 .book {
+        border: 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .entry {
+        min-height: 44px;
+      }
+      .v8 .entry .muted,
+      .v9 .entry .muted,
+      .hide {
+        display: none;
+      }
+      .mobile {
+        display: inline;
+      }
+      .settingrow {
+        flex-wrap: wrap;
+        padding: 10px;
+      }
+      .v10 .preview .editor .who .logo {
+        display: grid;
+      }
+      .editor,
+      .v1 .editor {
+        gap: 12px;
+        padding: 13px;
+      }
+    }
+  </style>
+  <header>
+    <div class="flex">
+      <div class="brand"><span id="brand"></span><b>Cosmos</b></div>
+      <span class="muted hide">设置浮窗 / Ⅱ</span>
+      <div class="grow flex" id="review"></div>
+      <button data-act="theme" id="theme"></button><button data-act="reset">重置演示</button
+      ><button class="btn" data-act="notes">评审意见 <span id="count"></span></button>
+    </div>
+    <nav id="tabs"></nav>
+  </header>
+  <div class="desktop">
+    <div class="app" id="app"></div>
+    <div id="veil" class="veil">
+      <main class="box window" role="dialog" aria-label="设置">
+        <div class="bar flex">
+          <h2 class="grow">设置</h2>
+          <label class="search box flex"
+            ><span id="glass"></span
+            ><input type="search" id="q" placeholder="搜索设置" aria-label="搜索设置" /></label
+          ><button class="icon" data-act="dismiss" title="关闭设置 (Esc)" aria-label="关闭设置" id="x"></button>
+        </div>
+        <div class="body">
+          <aside id="nav"></aside>
+          <section id="content"></section>
+        </div>
+      </main>
+    </div>
+  </div>
+  <dialog id="modal"></dialog>
+  <div id="toast" role="status"></div>
+  <script>
+    const $ = (s) => document.querySelector(s),
+      modal = $("#modal");
+    const paths = {
+      search: "M19 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0M17 16l5 6",
+      star: "m12 2 3.1 6.4 7 1-5 5 1.2 7-6.3-3.3-6.3 3.3 1.2-7-5-5 7-1z",
+      right: "m9 6 6 6-6 6",
+      left: "m15 6-6 6 6 6",
+      next: "M5 12h14m-6-6 6 6-6 6",
+      plus: "M12 4v16M4 12h16",
+      close: "M6 6l12 12M18 6 6 18",
+      check: "m4 12 5 5 11-11",
+      moon: "M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z",
+      sun: "M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4",
+      models: "m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5",
+      channel: "M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0zM12 18v4",
+      screen: "M3 4h18v13H3zM8 21h8m-4-4v4",
+      refresh: "M3 11a9 9 0 0 1 15-6l3 3m0-6v6h-6m6 5a9 9 0 0 1-15 6l-3-3m0 6v-6h6",
+      edit: "M4 16 17 3l4 4L8 20l-5 1zM14 6l4 4",
+      eye: "M2 12Q12-4 22 12 12 28 2 12M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
+      off: "M3 3l18 18M9 5q7-2 13 7l-3 4M5 7l-3 5q6 9 14 7",
+      sort: "M7 3v18m-4-4 4 4 4-4M17 21V3m-4 4 4-4 4 4",
+      note: "M4 3h16v18H4zM8 8h8m-8 4h8m-8 4h4",
+    };
+    const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[n]}"/></svg>`;
+    const brand = `<svg viewBox="0 0 128 128"><rect x="3" y="3" width="122" height="122" rx="32" fill="#b84f2e" stroke="none"/><path stroke="#fff2dc" stroke-width="9" d="M73 25A40 40 0 1 0 103 73M44 64a20 20 0 1 0 20-20"/><path fill="#fff2dc" d="M94 17Q95 37 114 38Q95 40 94 59Q92 40 74 38Q92 37 94 17"/></svg>`;
+    $("#brand").outerHTML = brand;
+
+    Object.assign(paths, {
+      general: "M3 6h5m4 0h9M3 18h11m4 0h3M12 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0M18 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
+      palette:
+        "M12 2a10 10 0 0 0 0 20c4 0-1-6 3-6h2a6 6 0 0 0 5-6A10 10 0 0 0 12 2M7 10h.1M10 6h.1M15 7h.1M18 11h.1",
+      hosts: "M3 3h18v7H3zM3 14h18v7H3zM6 6.5h1M6 17.5h1",
+      keys: "M2 5h20v14H2zM6 9h.1M10 9h.1M14 9h.1M18 9h.1M8 15h8",
+    });
+    const plans = [
+      ["经典双栏", "左边选模型，右边改参数。延续上一版 02。"],
+      ["渠道树", "展开渠道找模型，右侧检查器保持不动。"],
+      ["默认优先", "先看新会话会用哪个模型，再编辑当前选项。"],
+      ["星标分区", "收藏置顶，每个模型只出现一次。"],
+      ["横向卡轨", "左右翻卡选模型，参数区使用整行宽度。"],
+      ["规格对照", "比较上下文长度，按容量排序并调整预算。"],
+      ["渠道切换", "先选连接，再查看该渠道的模型和账号。"],
+      ["上下分栏", "上方滚动选模型，下方固定编辑区。"],
+      ["行内展开", "单击展开设置，再次单击收起。"],
+      ["菜单联动", "切换可见性，实时查看会话菜单，也能切到参数。"],
+    ];
+    const providers = ["DeepSeek", "OpenAI", "团队网关"],
+      colors = ["var(--blue)", "var(--good)", "var(--violet)"],
+      states = ["已启用", "已隐藏", "已停用"];
+    const logos = [
+      '<path fill="currentColor" stroke="none" d="M1 9q4-3 10 1l5 3q4 0 4-4l-3-2 1-4 3 3 3-2-1 6q-2 12-13 10Q4 19 1 9M7 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0" fill-rule="evenodd"/>',
+      Array.from(
+        { length: 6 },
+        (_, i) => `<path transform="rotate(${i * 60} 12 12)" d="M9 14V6a4.8 4.8 0 0 1 9-1"/>`,
+      ).join(""),
+      '<path d="m12 2 9 5v10l-9 5-9-5V7zm0 10 9-5M3 7l9 5v10"/>',
+    ];
+    const logo = (i, big = false) =>
+      `<span class="logo ${big ? "big" : ""}" style="--brand:${colors[i]}"><svg viewBox="0 0 24 24">${logos[i]}</svg></span>`;
+    const seed = [
+      ["DeepSeek V4.1 Flash", 0, "deepseek-flash", 1024, "中", 1, 0, 0],
+      ["DeepSeek V4.1 Pro", 0, "deepseek-pro", 1024, "高", 0, 0, 0],
+      ["GPT-5.4", 1, "gpt-5.4", 400, "高", 1, 0, 1],
+      ["GPT-5.4 mini", 1, "gpt-5.4-mini", 400, "中", 0, 0, 1],
+      ["Qwen3 Coder", 2, "qwen3-coder", 256, "关闭", 0, 0, 0],
+      ["GPT-5.3 Codex", 1, "gpt-5.3-codex", 400, "高", 0, 1, 1],
+      ["GLM-5", 2, "glm-5", 128, "中", 0, 2, 0],
+    ];
+    let plan = Math.max(0, Math.min(9, parseInt(location.hash.slice(1), 10) - 1 || 0)),
+      models,
+      def,
+      sel,
+      source,
+      filter,
+      q,
+      channels,
+      sort,
+      expanded,
+      timer;
+    const num = (i) => String(i + 1).padStart(2, "0"),
+      btn = (a, t, c = "", tip = "") =>
+        `<button type="button" data-act="${a}" class="${c}" ${tip ? `title="${tip}" aria-label="${tip}"` : ""}>${t}</button>`,
+      ib = (a, n, t, c = "") => btn(a, icon(n), "icon " + c, t),
+      tag = (s, c = "") => `<span class="tag ${c}">${s}</span>`,
+      join = (a) => a.join(""),
+      grow = '<span class="grow"></span>',
+      cap = (m) => (m.k === 1024 ? "1M" : m.k + "K"),
+      fav = (m) => ib("fav:" + m.i, "star", m.f ? "取消收藏" : "收藏", m.f ? "gold" : "");
+    let votes = {};
+    try {
+      votes = JSON.parse(localStorage.getItem("cosmos.center.modal.v2")) || {};
+    } catch {}
+    function save() {
+      try {
+        localStorage.setItem("cosmos.center.modal.v2", JSON.stringify(votes));
+      } catch {}
+      review();
+    }
+
+    const pages = ["常规", "外观", "模型中心", "主机与连接", "键盘快捷键"],
+      navIcons = ["general", "palette", "models", "hosts", "keys"],
+      efforts = ["关闭", "低", "中", "高"];
+    const accounts = ["API Key · •••• 2481", "订阅账号 · demo@example.com", "兼容 API · gateway.example.com"];
+    let page = 2,
+      folded = new Set(),
+      preview = true;
+    $("#glass").outerHTML = icon("search");
+    $("#x").innerHTML = icon("close");
+    function background() {
+      $("#app").innerHTML =
+        `<div class="projects"><div class="flex">${brand}<b>Cosmos</b>${grow}${icon("edit")}</div>${btn("open", icon("general") + "设置", "btn")}<small>工作区</small><b>⌄　waypoint</b><p>修复指南针方向偏差</p><p>检查定位权限</p><p>更新地图图层</p><small>最近会话</small><p>优化界面交互</p><p>整理构建脚本</p><p>处理缓存过期</p></div><article><div class="flex"><b>修复指南针方向偏差</b>${grow}${btn("open", icon("models") + "模型中心", "btn")}</div><div class="message">修复负角度的方向偏差，并补充回归测试。</div><div><b>Cosmos</b><p>已检查角度转换逻辑，修复了负角度取余的问题。</p><br><code>✓ cargo test · 12 passed</code></div><div class="compose box"><p class="muted">描述你想完成的任务…</p><div class="flex">${icon("plus")}${models[def].name}　·　推理 ${models[def].e}${grow}${icon("next")}</div></div></article>`;
+      $("#app").inert = !$("#veil").hidden;
+    }
+    function reveal(open) {
+      $("#veil").hidden = !open;
+      $("#app").inert = open;
+      if (open) render();
+      else background();
+    }
+    function reset() {
+      models = seed.map(([name, p, id, k, e, f, s, v], i) => ({ name, p, id, k, e, f, s, v, i }));
+      def = 0;
+      switchTo(plan);
+    }
+    function clearFilters() {
+      source = filter = -1;
+      q = "";
+      $("#q").value = "";
+      folded.clear();
+    }
+    function switchTo(i) {
+      plan = (i + 10) % 10;
+      location.hash = num(plan);
+      page = 2;
+      channels = false;
+      sort = 0;
+      preview = true;
+      clearFilters();
+      sel = expanded = def;
+      review();
+      background();
+      reveal(true);
+      $("#content").scrollTop = 0;
+      $("#tabs .current").scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    function review() {
+      const liked = votes[plan]?.liked;
+      $("#theme").innerHTML = icon(document.body.classList.contains("dark") ? "sun" : "moon");
+      $("#theme").title = "切换深浅色";
+      $("#count").textContent = Object.values(votes).filter((v) => v.liked || v.note).length || "";
+      $("#tabs").innerHTML = join(
+        plans.map(([n], i) =>
+          btn(
+            "plan:" + i,
+            `<code>${num(i)}</code>${n}${votes[i]?.liked ? " •" : ""}`,
+            plan === i ? "current" : "",
+          ),
+        ),
+      );
+      $("#review").innerHTML =
+        ib("prev", "left", "上一套 ←") +
+        `<b>${num(plan)}　${plans[plan][0]}</b>` +
+        ib("next", "right", "下一套 →") +
+        `<span class="muted">${plans[plan][1]}</span>` +
+        grow +
+        btn("like", icon("star") + (liked ? "已入选" : "入选"), liked ? "active" : "") +
+        btn("note", icon("edit") + (votes[plan]?.note ? "修改意见" : "写意见"));
+    }
+    function toast(t) {
+      clearTimeout(timer);
+      $("#toast").textContent = t;
+      timer = setTimeout(() => ($("#toast").textContent = ""), 2100);
+    }
+    function results() {
+      return models.filter(
+        (m) =>
+          (source < 0 || m.p === source) &&
+          (filter < 0 || (filter === 3 && m.f) || m.s === filter) &&
+          q
+            .trim()
+            .toLowerCase()
+            .split(/\s+/)
+            .every((w) => `${m.name} ${m.id} ${providers[m.p]}`.toLowerCase().includes(w)),
+      );
+    }
+    const options = (list, value) =>
+      join(list.map((n, i) => `<option value="${i}" ${i === value ? "selected" : ""}>${n}</option>`));
+
+    const art = `<svg class="art" viewBox="0 0 470 140" preserveAspectRatio="xMidYMid slice"><g transform="rotate(-23 235 70)" stroke-width=".8">${join(Array.from({ length: 26 }, (_, i) => `<ellipse cx="${258 + i * 2}" cy="${68 + i * 1.7}" rx="${64 + i * 6}" ry="${36 + i * 2.8}" opacity="${0.44 - i * 0.014}"/>`))}<circle cx="142" cy="70" r="4" fill="currentColor"/><circle cx="240" cy="7" r="2" fill="currentColor"/></g></svg>`;
+
+    function tabBar(names, index, act) {
+      return `<div class="tabs">${join(names.map((n, i) => btn(act + ":" + i, n, i === index ? "chosen" : "")))}</div>`;
+    }
+    function tools(a) {
+      return `<div class="tools">${plan === 6 ? "" : `<select id="source" aria-label="渠道"><option value="-1">全部渠道</option>${options(providers, source)}</select>`}<select id="filter" aria-label="状态"><option value="-1">全部状态</option>${options([...states, "已收藏"], filter)}</select>${grow}${plan === 5 ? btn("sort", icon("sort") + (sort === 1 ? "从小到大" : "从大到小"), "btn") : plan === 4 ? ib("back", "left", "上一个模型") + ib("forward", "right", "下一个模型") : `<span class="muted">${a.length} 个模型</span>`}${ib("refresh", "refresh", "模拟刷新模型")}</div>`;
+    }
+    function defaultButton(m) {
+      return btn(
+        "default:" + m.i,
+        m.i === def ? icon("check") + "新会话默认模型" : icon("plus") + "设为新会话默认",
+        m.i === def ? "default active" : "default btn",
+      );
+    }
+    function editor(m, wide = false) {
+      let max = seed[m.i][3];
+      return `<form class="editor stack box ${wide ? "wide" : ""}" data-index="${m.i}" style="--brand:${colors[m.p]}"><div class="who flex">${logo(m.p)}<div class="grow"><h3>${m.name}</h3><code>${m.id}</code></div>${fav(m)}</div>
+${defaultButton(m)}
+<div class="field"><span>可见性</span><div class="tabs">${join(states.map((s, i) => btn("state:" + i, s.slice(1), m.s === i ? "chosen" : "")))}</div></div>
+<label><span class="flex">上下文长度${grow}<span class="muted">最大 ${max}K</span></span><div class="context"><input name="context" value="${m.k}" required type="number" min="1" max="${max}" aria-label="上下文长度"><em>K</em></div>${plan === 5 ? `<span class="meter big"><i id="meter" style="width:${(100 * m.k) / max}%"></i></span><small id="budget">压缩预算约 ${Math.floor(m.k * 0.8)}K</small>` : ""}</label>
+<div class="field"><span>默认推理强度</span>${tabBar(efforts, efforts.indexOf(m.e), "effort")}</div>
+<div class="flex foot">${plan === 8 ? fav(m) : ""}${btn("auto", "恢复自动", "muted")}${grow}<button type="submit" class="primary">保存设置</button></div></form>`;
+    }
+    function entry(m) {
+      let id = m.i,
+        active = sel === id && (plan !== 8 || expanded === id),
+        cls = "entry " + (active ? "active " : "") + (m.s ? "inactive" : ""),
+        mark = m.i === def ? "默认" : m.s ? states[m.s] : m.f ? "已收藏" : "",
+        star = m.f ? `<span class="gold">${icon("star")}</span>` : "",
+        sub = `<small>${providers[m.p]}${mark ? " · " + mark : ""}</small>`,
+        name = `<b>${m.name}</b>`;
+      let body =
+        logo(m.p) +
+        `<span class="grow">${name}${sub}</span>` +
+        (m.s ? `<span class="tiny">${icon("off")}</span>` : star);
+      if (plan === 1)
+        body = `<span class="grow">${name}</span>` + (m.i === def ? tag("默认", "hot") : m.s ? icon("off") : star);
+      if (plan === 4) body = logo(m.p) + `<small>${mark || providers[m.p]}</small>` + name;
+      if (plan === 5)
+        body =
+          name +
+          `<span class="num">${cap(m)}</span><span class="meter" style="--brand:${colors[m.p]}"><i style="width:${(100 * m.k) / 1024}%"></i></span>`;
+      if (plan === 6)
+        body =
+          `<span class="grow">${name}<small>${cap(m)} · ${m.id}</small></span>` +
+          (mark ? tag(mark, m.i === def ? "hot" : "") : "");
+      if (plan === 7 || plan === 8)
+        body =
+          logo(m.p) +
+          `<span class="grow">${name}</span>${mark ? tag(mark, m.i === def ? "hot" : "") : ""}<span class="muted">${cap(m)}　·　推理 ${m.e}</span>${plan === 8 ? icon("right") : active ? icon("check") : ""}`;
+      const item = btn("select:" + id, body, cls, m.name + " · " + states[m.s]);
+      return plan === 9
+        ? `<div class="line">${item}${ib("visible:" + id, m.s ? "off" : "eye", m.s ? "启用" : "隐藏")}</div>`
+        : item;
+    }
+    const entries = (a) => join(a.map(entry));
+    function book(a) {
+      let rows = entries(a);
+      if (plan === 1)
+        rows = join(
+          providers.map((n, i) => {
+            let group = a.filter((m) => m.p === i);
+            if (!group.length) return "";
+            const open = !folded.has(i);
+            return (
+              btn("fold:" + i, icon("right") + logo(i) + n + grow + group.length, "tree " + (open ? "open" : "")) +
+              (open ? `<div class="branch">${entries(group)}</div>` : "")
+            );
+          }),
+        );
+      if (plan === 3)
+        rows = join(
+          [true, false].map((f) => {
+            let group = a.filter((m) => !!m.f === f);
+            return group.length
+              ? `<div class="sub">${f ? "我的收藏" : "其他模型"} · ${group.length}</div>` + entries(group)
+              : "";
+          }),
+        );
+      if (plan === 6)
+        rows =
+          `<div class="sub">${providers[source]} · 已连接</div>` +
+          rows +
+          btn("account", icon("channel") + "查看连接", "btn");
+      return `<div class="book">${rows}</div>`;
+    }
+    function picker() {
+      let visible = models.filter((m) => !m.s);
+      return `<div class="menu box"><b>　选择模型</b>${join(
+        ["我的收藏", ...providers].map((name, i) => {
+          let group = visible.filter((m) => (i ? !m.f && m.p === i - 1 : m.f));
+          return group.length
+            ? `<div class="sub">${name}</div>` +
+                join(
+                  group.map((m) =>
+                    btn(
+                      "default:" + m.i,
+                      m.name + grow + (def === m.i ? icon("check") : ""),
+                      def === m.i ? "active" : "",
+                    ),
+                  ),
+                )
+            : "";
+        }),
+      )}</div>`;
+    }
+    function layout() {
+      if (plan === 6 && source < 0) source = models[sel].p;
+      const a = results();
+      if (plan === 5) a.sort((x, y) => (sort || -1) * (x.k - y.k));
+      if (a.length && !a.includes(models[sel])) sel = expanded = a[0].i;
+      let m = models[sel],
+        prefix = "";
+      if (plan === 2)
+        prefix = `<div class="hero flex box">${art}<div class="grow"><small>新会话默认模型</small><b>${models[def].name}</b></div>${btn("pick", "更换 " + icon("right"), "btn")}</div>`;
+      if (plan === 6)
+        prefix = `<div class="sources mini">${join(providers.map((n, i) => btn("provider:" + i, logo(i) + `<span>${n}<small>${models.filter((m) => m.p === i).length} 个模型</small></span>`, i === source ? "active" : "")))}</div>`;
+      prefix += tools(a);
+      if (!a.length)
+        return prefix + `<div class="empty">没有匹配的模型<br>${btn("clear", "清除筛选", "active")}</div>`;
+      switch (plan) {
+        case 4:
+          return prefix + `<div class="ribbon">${entries(a)}</div>` + editor(m, true);
+        case 7:
+          return prefix + book(a) + editor(m, true);
+        case 8:
+          return (
+            prefix +
+            `<div class="box">${join(a.map((x) => `<div class="unit">${entry(x)}${expanded === x.i ? editor(x, true) : ""}</div>`))}</div>`
+          );
+        case 9:
+          return (
+            prefix +
+            `<div class="split">${book(a)}<div class="preview">${tabBar(["菜单预览", "参数设置"], preview ? 0 : 1, "preview")}${preview ? picker() + "<small>点眼睛调整可见性，点菜单项设为默认。</small>" : editor(m)}</div></div>`
+          );
+        default:
+          return prefix + `<div class="split">${book(a)}${editor(m)}</div>`;
+      }
+    }
+    function connections() {
+      return `<div class="box">${join(providers.map((n, i) => `<div class="settingrow flex">${logo(i)}<div class="grow"><b>${n}</b><small>${accounts[i]}</small></div><span class="dot on hide">已连接</span>${btn("browse:" + i, models.filter((m) => m.p === i).length + " 个模型 " + icon("right"), "btn")}</div>`))}</div><div class="group">连接信息仅用于演示，不会读取密钥或发送请求。</div>`;
+    }
+    function other() {
+      const rows = [
+        [
+          ["语言", "简体中文"],
+          ["启动时", "继续上次会话"],
+          ["默认工作区", "waypoint"],
+        ],
+        [
+          ["主题", btn("theme", "切换深浅色", "btn")],
+          ["强调色", "陶橙"],
+          ["界面字体", "系统默认"],
+        ],
+        [],
+        [
+          ["此电脑", "已连接"],
+          ["开发主机", "离线"],
+        ],
+        [
+          ["打开设置", "Ctrl + ,"],
+          ["关闭浮窗", "Esc"],
+          ["切换评审方案", "← / →"],
+        ],
+      ];
+      return `<h2>${pages[page]}</h2><div class="group">设置预览</div><div class="box">${join(rows[page].map(([n, t]) => `<div class="settingrow flex">${n}${grow}${t}</div>`))}</div>`;
+    }
+    function render() {
+      const c = $("#content"),
+        scroll = c.querySelector(".book")?.scrollTop || 0;
+      $("#nav").innerHTML = join(
+        pages.map((n, i) =>
+          btn("page:" + i, icon(navIcons[i]) + `<span>${n}</span>`, page === i ? "active" : "", n),
+        ),
+      );
+      c.className = "v" + (plan + 1);
+      c.innerHTML =
+        page !== 2
+          ? other()
+          : `<div class="title"><h2 class="grow">模型中心</h2><span class="tag dot on">此电脑</span>${tabBar(["模型", "渠道与账号"], channels ? 1 : 0, "tab")}</div>` +
+            (channels ? connections() : layout());
+      let bookEl = c.querySelector(".book");
+      if (bookEl) bookEl.scrollTop = scroll;
+      const card = c.querySelector(".ribbon .active");
+      if (card) card.parentNode.scrollLeft = card.offsetLeft - card.parentNode.offsetLeft - 90;
+    }
+    function show(title, html) {
+      modal.innerHTML =
+        `<div class="flex"><h2 class="grow">${title}</h2>${ib("close", "close", "关闭")}</div>` + html;
+      modal.showModal();
+    }
+
+    function feedback() {
+      return plans
+        .map(([n], i) =>
+          votes[i]?.liked || votes[i]?.note
+            ? `浮窗 ${num(i)} ${n}${votes[i].liked ? " ★" : ""}：${votes[i].note || "入选"}`
+            : "",
+        )
+        .filter(Boolean)
+        .join("\n");
+    }
+    document.addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-act]");
+      if (!b) return;
+      const [act, val] = b.dataset.act.split(":"),
+        i = Number(val),
+        m = models[i];
+      switch (act) {
+        case "plan":
+          return switchTo(i);
+        case "prev":
+          return switchTo(plan - 1);
+        case "next":
+          return switchTo(plan + 1);
+        case "theme":
+          document.body.classList.toggle("dark");
+          return review();
+        case "reset":
+          reset();
+          return toast("演示已重置，评审意见保留");
+        case "like":
+          votes[plan] ??= {};
+          votes[plan].liked = !votes[plan].liked;
+          return save();
+        case "note":
+          show(
+            num(plan) + "　" + plans[plan][0],
+            `<div class="stack"><textarea rows="6" id="note" placeholder="想保留什么？哪些地方需要调整？"></textarea>${btn("saveNote", "保存意见", "primary")}</div>`,
+          );
+          $("#note").value = votes[plan]?.note || "";
+          return;
+        case "saveNote":
+          votes[plan] ??= {};
+          votes[plan].note = $("#note").value.trim();
+          save();
+          return modal.close();
+        case "notes":
+          show(
+            "评审意见",
+            `<div class="stack"><small>用「入选」标记方案，也可以逐套写意见。复制后发给我即可。</small><textarea readonly id="summary" rows="8" placeholder="还没有记录"></textarea>${btn("copy", "复制评审意见", "primary")}</div>`,
+          );
+          $("#summary").value = feedback();
+          return;
+        case "copy":
+          $("#summary").select();
+          try {
+            await navigator.clipboard.writeText(feedback());
+            b.textContent = "已复制";
+          } catch {
+            b.textContent = document.execCommand("copy") ? "已复制" : "请按 Ctrl / ⌘ + C 复制";
+          }
+          return;
+
+        case "dismiss":
+          return reveal(false);
+        case "open":
+          page = 2;
+          return reveal(true);
+        case "page":
+          page = i;
+          clearFilters();
+          channels = false;
+          $("#content").scrollTop = 0;
+          break;
+        case "tab":
+          channels = i === 1;
+          clearFilters();
+          break;
+        case "account":
+          channels = true;
+          break;
+        case "browse":
+          clearFilters();
+          channels = false;
+          source = i;
+          break;
+        case "provider":
+          source = i;
+          break;
+        case "clear":
+          clearFilters();
+          break;
+        case "refresh":
+          return toast("演示目录已刷新 · 7 个模型");
+        case "preview":
+          preview = i === 0;
+          break;
+        case "fold":
+          if (folded.has(i)) folded.delete(i);
+          else folded.add(i);
+          break;
+        case "sort":
+          sort = sort === 1 ? -1 : 1;
+          break;
+        case "back":
+        case "forward": {
+          const a = results();
+          if (a.length) sel = a[(a.indexOf(models[sel]) + a.length + (act === "back" ? -1 : 1)) % a.length].i;
+          break;
+        }
+        case "select":
+          sel = i;
+          expanded = expanded === i ? -1 : i;
+          preview = false;
+          break;
+        case "close":
+          return modal.close();
+        case "pick":
+          return show("新会话默认模型", picker());
+        case "fav":
+          m.f = !m.f;
+          break;
+        case "default":
+          if (m.s) return toast("请先启用并保存该模型");
+          if (modal.open) modal.close();
+          if (def === i) return toast("已是默认模型");
+          def = i;
+          toast("新会话默认模型：" + m.name);
+          break;
+        case "visible":
+          if (i === def) return toast("请先切换默认模型");
+          m.s = m.s ? 0 : 1;
+          preview = true;
+          break;
+        case "state":
+        case "effort":
+          if (act === "state" && sel === def && i) return toast("请先切换默认模型");
+          for (const el of b.parentNode.children) el.classList.toggle("chosen", el === b);
+          return;
+        case "auto": {
+          const f = b.closest("form");
+          f.elements.context.value = seed[sel][3];
+          f.elements.context.dispatchEvent(new Event("input", { bubbles: true }));
+          f.querySelector(`[data-act="effort:${efforts.indexOf(seed[sel][4])}"]`).click();
+          return;
+        }
+      }
+      render();
+      if (["select", "provider", "browse"].includes(act))
+        $("#content .entry.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+    document.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const f = e.target,
+        m = models[+f.dataset.index];
+      const chosen = (name) => Number(f.querySelector(`[data-act^="${name}:"].chosen`).dataset.act.split(":")[1]);
+      m.k = Number(f.elements.context.value);
+      m.e = efforts[chosen("effort")];
+      m.s = chosen("state");
+      render();
+      toast("已保存 " + m.name + " 的演示设置");
+    });
+    $("#q").addEventListener("input", (e) => {
+      q = e.target.value;
+      page = 2;
+      channels = false;
+      filter = source = -1;
+      folded.clear();
+      if (plan === 6 && results().length) sel = results()[0].i;
+      render();
+    });
+    document.addEventListener("input", (e) => {
+      if (e.target.name === "context" && $("#meter")) {
+        const k = Math.min(Number(e.target.max), Math.max(0, Number(e.target.value)));
+        $("#meter").style.width = (100 * k) / e.target.max + "%";
+        $("#budget").textContent = "压缩预算约 " + Math.floor(k * 0.8) + "K";
+      }
+    });
+    document.addEventListener("change", (e) => {
+      if (e.target.id === "source") source = +e.target.value;
+      else if (e.target.id === "filter") filter = +e.target.value;
+      else return;
+      render();
+    });
+    $("#veil").addEventListener("click", (e) => {
+      if (e.target.id === "veil") reveal(false);
+    });
+    document.addEventListener("keydown", (e) => {
+      if (modal.open || e.isComposing) return;
+      if (e.key === "Escape") {
+        if (q) {
+          clearFilters();
+          render();
+        } else reveal(false);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === ",") {
+        e.preventDefault();
+        reveal(true);
+        return;
+      }
+      if (e.altKey || e.ctrlKey || e.metaKey || e.target.matches("input,textarea,select")) return;
+      if (["ArrowLeft", "ArrowRight"].includes(e.key)) {
+        e.preventDefault();
+        switchTo(plan + (e.key === "ArrowLeft" ? -1 : 1));
+      }
+    });
+    window.addEventListener("hashchange", () => {
+      let i = Number(location.hash.slice(1)) - 1;
+      if (Number.isInteger(i) && i >= 0 && i < 10 && i !== plan) switchTo(i);
+    });
+    reset();
+  </script>
+</html>

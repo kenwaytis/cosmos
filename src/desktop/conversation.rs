@@ -44,7 +44,6 @@ fn text_block(text: &str) -> Div {
 
 impl Desk {
     pub(super) fn timeline_item(&self, ix: usize, cx: &Context<Self>) -> AnyElement {
-        let p = cx.ink();
         let snap = self.data();
         let item = column().overflow_hidden();
         let content = if let Some(r) = self.timeline.rows.get(ix) {
@@ -127,10 +126,7 @@ impl Desk {
                 }
             }
         } else {
-            item.pt(px(64.)).gap_2().child(div().text_color(p.accent.text).child(glyph(I::Orbit,26.)))
-                .child(div().text_size(px(25.)).font_weight(FontWeight::MEDIUM).child(tr("A fresh session")))
-                .child(label(tr("Describe a task below. Use Shift + Enter for a new line, or ! to run a command."),p.foreground.secondary).text_size(px(14.)))
-                .when_some(self.current(), |d,s| d.child(label(s.path.clone(),p.foreground.muted).mt_2()))
+            return div().into_any_element();
         };
         row()
             .w_full()

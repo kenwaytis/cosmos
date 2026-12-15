@@ -73,18 +73,53 @@ impl Desk {
             return vec![];
         }
         let mut scope = Group::new(Page::Models, "Host", q);
-        scope.push(
-            line()
-                .min_h(px(48.))
-                .child(
-                    label(
-                        tr("Credentials and requests stay on this host."),
-                        p.foreground.secondary,
+        let mut panels = Vec::new();
+        let host_picker = picker(Picker::Host, host, p, cx);
+        if search {
+            scope.push(
+                line()
+                    .child(
+                        label(
+                            tr("Credentials and requests stay on this host."),
+                            p.foreground.secondary,
+                        )
+                        .flex_1(),
                     )
-                    .flex_1(),
-                )
-                .child(picker(Picker::Host, host, p, cx)),
-        );
+                    .child(host_picker),
+            );
+        } else {
+            let mut tabs = row().rounded_lg().p_0p5().bg(p.surface.subtle);
+            for (i, title) in ["Models", "Channels & accounts"].into_iter().enumerate() {
+                tabs = tabs.child(
+                    action(
+                        ("model-tab", i),
+                        title,
+                        Do::Setting(Setting::Tab(i == 1)),
+                        p,
+                        cx,
+                    )
+                    .text_color(p.foreground.secondary)
+                    .when(self.settings.channels == (i == 1), |s| {
+                        s.bg(p.surface.elevated)
+                            .text_color(p.foreground.primary)
+                            .shadow_sm()
+                    }),
+                );
+            }
+            panels.push(
+                line()
+                    .gap_2()
+                    .child(
+                        text(tr("Model center"))
+                            .text_size(px(17.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .flex_1()
+                            .truncate(),
+                    )
+                    .child(host_picker)
+                    .child(tabs),
+            );
+        }
         // A renamed or retargeted host still has its old live connection until restart.
         // Don't send credentials to that endpoint under a newly configured name.
         if n != 0
@@ -102,94 +137,52 @@ impl Desk {
                 }),
                 p.foreground.secondary,
             ));
-            return scope.render(p).into_iter().collect();
+            panels.extend(scope.render(p));
+            return panels;
         }
         if !machine.online {
             scope.push(label(
                 tr("Connection lost · reconnecting automatically"),
                 p.status.error,
             ));
-            return scope.render(p).into_iter().collect();
+            panels.extend(scope.render(p));
+            return panels;
         }
         if !cat.status.is_empty() {
             scope.push(label(diagnostic(&cat.status), p.status.error));
         }
-        if !search {
-            scope.push(
+        panels.extend(scope.render(p));
+        if !search && show_channels {
+            panels.push(
                 line()
-                    .py_1()
                     .child(
-                        command(
-                            "tab-models",
-                            "Models",
-                            Do::Setting(Setting::Tab(false)),
-                            p,
-                            cx,
+                        label(
+                            tr("Credentials and requests stay on this host."),
+                            p.foreground.secondary,
                         )
-                        .when(show_models, |s| {
-                            s.bg(p.interaction.selected)
-                                .text_color(p.interaction.selected_foreground)
-                        }),
+                        .flex_1(),
                     )
-                    .child(
-                        command(
-                            "tab-channels",
-                            "Channels",
-                            Do::Setting(Setting::Tab(true)),
-                            p,
-                            cx,
-                        )
-                        .when(show_channels, |s| {
-                            s.bg(p.interaction.selected)
-                                .text_color(p.interaction.selected_foreground)
-                        }),
-                    )
-                    .child(grow())
-                    .child(action(
-                        "refresh-tab",
-                        if machine.pending {
-                            "Refreshing…"
-                        } else {
-                            "Refresh models"
-                        },
-                        Do::Manage("refresh".into(), String::new()),
-                        p,
-                        cx,
-                    )),
+                    .child(self.refresh_models(machine.pending, cx)),
             );
         }
         if show_models && model_match {
-            if let Some(model) = data.models.first() {
-                defaults.push(
-                    line()
-                        .min_h(px(54.))
-                        .child(text(tr("Default model")).flex_1())
-                        .child(picker(Picker::Model, &model_title(data, model), p, cx)),
-                );
+            if search {
+                if let Some(model) = data.models.first() {
+                    defaults.push(
+                        line()
+                            .min_h(px(46.))
+                            .child(text(tr("Default model")).flex_1())
+                            .child(picker(Picker::Model, &model_title(data, model), p, cx)),
+                    );
+                }
+                self.directory_rows(&mut directory, data, cx);
+            } else {
+                if let Some(model) = data.models.first() {
+                    panels.push(self.default_card(data, model, cx));
+                }
+                panels.push(self.model_filters(machine.pending, cx));
+                panels.push(self.model_directory(data, cx));
             }
-            if !search && !cat.directory.is_empty() {
-                directory.push(
-                    line()
-                        .py_1()
-                        .child(picker(
-                            Picker::Channel,
-                            if self.settings.filter.is_empty() {
-                                tr("All channels")
-                            } else {
-                                &self.settings.filter
-                            },
-                            p,
-                            cx,
-                        ))
-                        .child(picker(
-                            Picker::Visibility,
-                            tr(MODEL_FILTERS[self.settings.visibility]),
-                            p,
-                            cx,
-                        )),
-                );
-            }
-            self.directory_rows(&mut directory, data, cx);
         }
         if show_channels && channels_match {
             self.channel_rows(&mut channels, data, cx);
@@ -320,10 +313,12 @@ impl Desk {
                 ));
             }
         }
-        [scope, defaults, directory, channels, chat, deep, usage]
-            .into_iter()
-            .filter_map(|g| g.render(p))
-            .collect()
+        panels.extend(
+            [defaults, directory, channels, chat, deep, usage]
+                .into_iter()
+                .filter_map(|g| g.render(p)),
+        );
+        panels
     }
     pub(super) fn connections(&self, q: &str, cx: &Context<Self>) -> Vec<Div> {
         let p = cx.ink();
@@ -459,14 +454,6 @@ impl Desk {
         let p = cx.ink();
         let mut content = stack().gap_2();
         let (title, confirm, action) = match sheet {
-            Sheet::Model(route) => {
-                content = content.child(self.model_editor(route, cx));
-                (
-                    "Model settings",
-                    "Save",
-                    Do::Setting(Setting::SaveModel(route.clone())),
-                )
-            }
             Sheet::Channel(id) => {
                 content = content
                     .child(label(tr("Channel name"), p.foreground.secondary))

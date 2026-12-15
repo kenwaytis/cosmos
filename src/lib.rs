@@ -90,6 +90,8 @@ pub struct Host {
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct Model {
+    #[serde(skip)]
+    pub(crate) legacy_sample: bool,
     #[serde(default)]
     pub vision: bool,
     #[serde(skip)]
@@ -145,6 +147,32 @@ impl Config {
     }
     pub fn parse(text: &str) -> Result<Self> {
         let mut c: Self = toml::from_str(text)?;
+        // Only the old generated trio had these two enabled examples. Match
+        // parsed values so a TOML reformat does not bring them back. New
+        // templates require deliberate uncommenting, so honor that choice.
+        if let [stock, openai, local, ..] = c.models.as_mut_slice()
+            && stock.name == "DeepSeek"
+            && openai.name == "OpenAI"
+            && local.name == "Local"
+            && !text.contains("# Optional examples:")
+        {
+            let plain = |m: &Model| {
+                m.api.is_empty()
+                    && m.extra.is_null()
+                    && m.headers.is_empty()
+                    && m.context_chars.is_none()
+                    && !m.vision
+                    && m.stream_usage
+            };
+            openai.legacy_sample = plain(openai)
+                && openai.id == "gpt-4.1"
+                && openai.url == "https://api.openai.com/v1/chat/completions"
+                && openai.key_env.as_deref() == Some("OPENAI_API_KEY");
+            local.legacy_sample = plain(local)
+                && local.id == "qwen3:8b"
+                && local.url == "http://127.0.0.1:11434/v1/chat/completions"
+                && local.key_env.is_none();
+        }
         ensure!(
             !c.cell || !c.models.is_empty(),
             "define at least one [[models]]"

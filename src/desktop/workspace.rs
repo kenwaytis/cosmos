@@ -1,9 +1,153 @@
 use super::*;
 impl Desk {
+    fn project_button(&self, s: &Session, cx: &Context<Self>) -> Div {
+        let p = cx.ink();
+        let anchor = self.project_anchor.clone();
+        let tip = format!("{} · {}", self.hosts[self.host].name, s.path);
+        row()
+            .min_w_0()
+            .on_children_prepainted(move |bounds, _, _| {
+                if let Some(b) = bounds.first() {
+                    anchor.set(*b);
+                }
+            })
+            .child(
+                click("project", Do::Open(Menu::Projects), cx)
+                    .min_w_0()
+                    .h(px(32.))
+                    .px_3()
+                    .gap_2()
+                    .rounded_lg()
+                    .hover(move |d| d.bg(p.interaction.hover))
+                    .when(self.menu == Menu::Projects, |d| d.bg(p.interaction.hover))
+                    .when(self.menu != Menu::Projects, |d| {
+                        d.tooltip(move |w, cx| {
+                            gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                        })
+                    })
+                    .child(glyph(I::FolderOpen, 16.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(leaf(&s.path)),
+                    )
+                    .child(glyph(I::ChevronDown, 13.)),
+            )
+    }
+
+    fn project_popup(&self, win: &Window, cx: &Context<Self>) -> AnyElement {
+        let p = cx.ink();
+        let anchor = self.project_anchor.get();
+        let room = anchor
+            .top()
+            .max(win.viewport_size().height - anchor.bottom());
+        let current = self.current();
+        let mut card = col()
+            .id("projects")
+            .w(px(360.))
+            .max_h((room - px(24.)).min(px(360.)))
+            .overflow_y_scroll()
+            .p_1()
+            .rounded_lg()
+            .shadow_lg()
+            .border_1()
+            .border_color(p.border.default)
+            .bg(p.surface.elevated)
+            .occlude();
+        for (n, host) in self.hosts.iter().enumerate() {
+            let name = if n == 0 {
+                tr("This computer")
+            } else {
+                &host.name
+            };
+            card = card.child(
+                row()
+                    .flex_shrink_0()
+                    .px_2()
+                    .gap_2()
+                    .text_color(p.foreground.secondary)
+                    .child(glyph(if n == 0 { I::Monitor } else { I::Server }, 14.))
+                    .child(
+                        grow()
+                            .truncate()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(name.to_owned()),
+                    )
+                    .child(self.button(("new-project", n), I::Plus, "", Do::HostNew(n), cx)),
+            );
+            for s in self.projects(n) {
+                let selected = n == self.host && current.is_some_and(|cur| cur.path == s.path);
+                let path = s.path.clone();
+                card = card.child(
+                    click(
+                        format!("project-{n}-{path}"),
+                        Do::Create(n, path.clone()),
+                        cx,
+                    )
+                    .flex_shrink_0()
+                    .px_2()
+                    .py_1()
+                    .gap_2()
+                    .rounded_md()
+                    .when(selected, |d| {
+                        d.bg(p.interaction.selected)
+                            .text_color(p.interaction.selected_foreground)
+                    })
+                    .when(!selected, |d| d.hover(move |d| d.bg(p.interaction.hover)))
+                    .child(glyph(I::Folder, 15.))
+                    .child(
+                        col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().child(leaf(&path)))
+                            .child(
+                                label(
+                                    path.clone(),
+                                    if selected {
+                                        p.interaction.selected_foreground
+                                    } else {
+                                        p.foreground.secondary
+                                    },
+                                )
+                                .text_size(px(12.))
+                                .truncate(),
+                            ),
+                    )
+                    .when(selected, |d| d.child(glyph(I::Check, 14.)))
+                    .tooltip(move |w, cx| {
+                        gpui_component::tooltip::Tooltip::new(path.clone()).build(w, cx)
+                    }),
+                );
+            }
+        }
+        div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .child(
+                click("dismiss-projects", Do::Open(Menu::Closed), cx)
+                    .absolute()
+                    .inset_0()
+                    .cursor_default(),
+            )
+            .child(
+                anchored()
+                    .anchor(Anchor::TopLeft)
+                    .attach(anchor, Anchor::BottomLeft)
+                    .offset(point(px(0.), px(6.)))
+                    .snap_to_window_with_margin(px(8.))
+                    .child(card),
+            )
+            .into_any_element()
+    }
     pub(super) fn composer(&self, s: &Session, compact: bool, cx: &Context<Self>) -> AnyElement {
         let p = cx.ink();
         let busy = s.state == "running";
-        let mut area = conversation::column().pt_2().gap_2();
+        let blank = self.blank().is_some();
+        let mut area = conversation::column().gap_2().when(!blank, |d| d.pt_2());
         let queue = if self.data().id == s.id {
             self.data().queue.as_slice()
         } else {
@@ -74,28 +218,36 @@ impl Desk {
             .map(|d| &d.images)
             .or_else(|| self.images.get(&(self.host, self.id.clone())))
             .map_or(0, Vec::len);
-        if count > 0 {
-            area = area.child(
-                row()
-                    .gap_2()
-                    .child(label(format!("{} × {count}", tr("Image")), p.accent.text))
-                    .child(self.button("clear-images", I::X, "Remove", Do::ClearImages, cx)),
-            );
+        if blank || count > 0 {
+            let mut tools = row().gap_2();
+            if blank {
+                tools = tools.mb_1().child(self.project_button(s, cx)).child(grow());
+            }
+            if count > 0 {
+                tools = tools
+                    .child(
+                        label(format!("{} × {count}", tr("Image")), p.accent.text).flex_shrink_0(),
+                    )
+                    .child(self.button("clear-images", I::X, "Remove", Do::ClearImages, cx));
+            }
+            area = area.child(tools);
         }
         let input = col()
             .w_full()
-            .rounded_xl()
+            .rounded(px(16.))
             .border_1()
             .border_color(if self.question().is_some() {
                 p.status.waiting
             } else if busy {
                 p.status.running
+            } else if blank {
+                p.border.strong
             } else {
                 p.border.default
             })
             .bg(p.surface.input)
             .shadow_sm()
-            .p_2()
+            .p(px(10.))
             .gap_2()
             .child(
                 Textarea::new(&self.editor)
@@ -112,7 +264,7 @@ impl Desk {
                         self.data().agent(&s.model).is_none_or(|a| a.id == "cell"),
                         |d| d.child(self.button("attach", I::Plus, "", Do::Attach, cx)),
                     )
-                    .when(self.blank().is_none(), |d| {
+                    .when(!blank, |d| {
                         d.child(self.button(
                             "links",
                             I::MessageSquare,
@@ -172,7 +324,7 @@ impl Desk {
                     )),
             );
         area = area.child(input);
-        if let Some(a) = self.data().agent(&s.model).filter(|a| a.id != "cell") {
+        if !blank && let Some(a) = self.data().agent(&s.model).filter(|a| a.id != "cell") {
             let u = &s.usage;
             let mut line = row()
                 .w_full()
@@ -192,7 +344,7 @@ impl Desk {
                 }
             }
             area = area.child(line.pb_2());
-        } else {
+        } else if !blank {
             area = area.child(self.bar.clone());
         }
         row()
@@ -209,6 +361,7 @@ impl Desk {
             Menu::Agents => "Agent center",
             Menu::Links => "Session connections",
             Menu::New => "New session",
+            Menu::Projects => return self.project_popup(win, cx),
             Menu::Dispatch => "Run across projects",
             Menu::Rename => "Rename session",
             Menu::Find => "Find a session",
@@ -591,7 +744,7 @@ impl Desk {
                         cx,
                     ))
             }
-            Menu::Closed | Menu::Settings(_) | Menu::Model | Menu::Effort => {}
+            Menu::Closed | Menu::Projects | Menu::Settings(_) | Menu::Model | Menu::Effort => {}
         }
         if self.menu == Menu::New
             && let Some(dir) = &self.directory
@@ -741,9 +894,20 @@ fn title_bar(win: &Window, p: &Ink) -> impl IntoElement {
 
 impl Render for Desk {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_model_editor(win, cx);
         self.bar.update(cx, |bar, _| bar.configure(self));
         let p = cx.ink();
         let narrow = win.viewport_size().width < px(900.);
+        let mut remaining = 0.;
+        if let Some(start) = self.promoted {
+            let elapsed = start.elapsed().as_secs_f32() / 0.2;
+            if elapsed < 1. {
+                remaining = (1. - elapsed).powi(3);
+                win.request_animation_frame();
+            } else {
+                self.promoted = None;
+            }
+        }
         let mut header = row()
             .h(px(57.))
             .px_4()
@@ -768,8 +932,9 @@ impl Render for Desk {
         if self.menu == Menu::Tree {
             main = main.child(self.tree_page(win, cx));
         } else if let Some(s) = self.current() {
+            let blank = self.blank().is_some();
             header = header
-                .when(!narrow, |d| {
+                .when(!blank && !narrow, |d| {
                     d.child(
                         label(leaf(&s.path), p.foreground.secondary)
                             .text_size(px(14.))
@@ -786,7 +951,7 @@ impl Render for Desk {
                     grow()
                         .truncate()
                         .font_weight(FontWeight::MEDIUM)
-                        .child(session_title(&s.title)),
+                        .when(!blank, |d| d.child(session_title(&s.title))),
                 )
                 .when(!self.machines[self.host].online, |d| {
                     d.child(
@@ -798,19 +963,55 @@ impl Render for Desk {
                         .truncate(),
                     )
                 })
-                .when(self.blank().is_none(), |d| {
+                .when(!blank, |d| {
                     d.child(self.button("tree-page", I::GitFork, "", Do::Open(Menu::Tree), cx))
                         .child(self.button("tail", I::ArrowDown, "", Do::Bottom, cx))
                 })
                 .child(self.button("more", I::Ellipsis, "", Do::Open(Menu::Actions), cx));
-            main = main.child(header);
-            if self.blank().is_some() || self.data().id == self.id {
-                main = main.child(
-                    col()
-                        .relative()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
+            let width =
+                win.viewport_size().width - px(if !self.prefs.hide_sidebar { 254. } else { 0. });
+            let short = win.viewport_size().height < px(620.);
+            let brand_height = if short { 68. } else { 120. };
+            let mut body = col().flex_1().min_h_0().w_full();
+            // Equal flexible space above and below the start group. On publication
+            // give that space to the timeline without replacing the editor.
+            if blank {
+                let size = if short { 38. } else { 54. };
+                body = body
+                    .bg(linear_gradient(
+                        145.,
+                        linear_color_stop(p.accent.fill.opacity(0.055), 0.),
+                        linear_color_stop(p.accent.fill.opacity(0.), 0.72),
+                    ))
+                    .child(grow().min_h_0())
+                    .child(
+                        col()
+                            .h(px(brand_height))
+                            .min_h_0()
+                            .overflow_hidden()
+                            .items_center()
+                            .child(
+                                row()
+                                    .gap(px(14.))
+                                    .line_height(px(size))
+                                    .text_size(px(size * 0.78))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(mark(size))
+                                    .child("Cosmos"),
+                            ),
+                    );
+                remaining = 1.;
+            } else {
+                // Compensate for the removed brand and selector and the new
+                // metrics row at the start of the slide (two 40px rows).
+                let mut messages = col()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex_basis(px((brand_height + 80.) * remaining));
+                if self.data().id == self.id {
+                    messages = messages
                         .child(
                             list(
                                 self.list.clone(),
@@ -821,14 +1022,15 @@ impl Render for Desk {
                             .min_h_0()
                             .px(px(10.)),
                         )
-                        .child(self.navigation(cx)),
-                );
-            } else {
-                main = main.child(grow());
+                        .child(self.navigation(cx));
+                }
+                body = body.child(messages);
             }
-            let width =
-                win.viewport_size().width - px(if !self.prefs.hide_sidebar { 254. } else { 0. });
-            main = main.child(self.composer(s, width < px(690.), cx));
+            body = body.child(self.composer(s, width < px(690.), cx));
+            if remaining > 0. {
+                body = body.child(grow().min_h_0().flex_grow(remaining));
+            }
+            main = main.child(header).child(body);
         } else {
             header = header
                 .child(grow().child(tr("Overview")))

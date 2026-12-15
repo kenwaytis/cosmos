@@ -281,6 +281,7 @@ impl Providers {
                 }
 
                 models.push(Model {
+                    legacy_sample: false,
                     vision: c.vision,
                     name,
                     id: c.id.clone(),
@@ -561,6 +562,78 @@ impl Providers {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn stock_routes_are_not_duplicate_choices() -> Result<()> {
+        let providers = Providers::new(false)?;
+        let samples = r#"[[models]]
+name = "OpenAI"
+id = "gpt-4.1"
+url = "https://api.openai.com/v1/chat/completions"
+key_env = "OPENAI_API_KEY"
+
+[[models]]
+name = "Local"
+id = "qwen3:8b"
+url = "http://127.0.0.1:11434/v1/chat/completions""#;
+        let old = format!(
+            "{}\n{samples}",
+            TEMPLATE.split("# Optional examples:").next().unwrap()
+        );
+        let mut cfg = Config::parse(&old)?;
+        let custom = Config::parse(&old.replace("qwen3:8b", "my-model"))?;
+        assert!(providers.available(&custom).0.metadata["Local"].visible());
+        let explicit = Config::parse(&format!("{TEMPLATE}\n{samples}"))?;
+        assert!(providers.available(&explicit).0.metadata["Local"].visible());
+        {
+            let mut state = providers.lock();
+            state.vault.key = "test".into();
+            state.vault.models.insert(
+                "deepseek".into(),
+                parse(
+                    json!({"data":[{"id":"deepseek-flash","name":"DeepSeek V4.1 Flash"}]}),
+                    false,
+                )?,
+            );
+        }
+        for preferred in ["DeepSeek", "DeepSeek/deepseek-flash"] {
+            providers.lock().vault.preferred = preferred.into();
+            let (cat, routes) = providers.available(&cfg);
+            assert_eq!(routes[0].name, preferred);
+            assert_eq!(
+                cat.directory
+                    .iter()
+                    .filter(|n| cat.metadata[*n].id == "deepseek-flash")
+                    .count(),
+                1
+            );
+            assert_eq!(
+                routes
+                    .iter()
+                    .filter(|m| m.id == "deepseek-flash" && m.capabilities.visible())
+                    .count(),
+                1
+            );
+            assert!(cat.metadata.contains_key("DeepSeek/deepseek-flash"));
+            assert!(!cat.metadata["Local"].visible());
+            assert_eq!(
+                cat.metadata["OpenAI"].visible(),
+                std::env::var("OPENAI_API_KEY").is_ok_and(|k| !k.trim().is_empty())
+            );
+        }
+        let local = providers.available(&cfg).0.metadata["Local"].route.clone();
+        providers
+            .lock()
+            .vault
+            .preferences
+            .insert(local.clone(), ModelPreferences::default());
+        assert!(providers.available(&cfg).0.metadata["Local"].visible());
+        providers.lock().vault.preferences.remove(&local);
+        providers.lock().vault.preferred = "Local".into();
+        assert!(providers.available(&cfg).0.metadata["Local"].visible());
+        cfg.models[0].extra = json!({"temperature":0.5});
+        assert_eq!(providers.available(&cfg).0.directory.len(), 4);
+        Ok(())
+    }
     #[test]
     fn subscription_replays_only_for_same_account_and_maps_priority() -> Result<()> {
         let cfg = Config::parse(TEMPLATE)?;

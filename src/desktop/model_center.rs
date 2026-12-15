@@ -5,6 +5,224 @@ fn capacity(n: Option<u64>) -> String {
     n.map_or_else(|| tr("Unknown").into(), crate::formatter::tokens)
 }
 impl Desk {
+    pub(super) fn refresh_models(&self, pending: bool, cx: &Context<Self>) -> Stateful<Div> {
+        self.button(
+            "refresh-models",
+            I::RefreshCw,
+            if pending {
+                "Refreshing…"
+            } else {
+                "Refresh models"
+            },
+            Do::Manage("refresh".into(), String::new()),
+            cx,
+        )
+    }
+    pub(super) fn default_card(&self, data: &Snapshot, name: &str, cx: &Context<Self>) -> Div {
+        let p = cx.ink();
+        let (display, provider) = data
+            .catalog
+            .metadata
+            .get(name)
+            .map_or((name, ""), |c| (c.display.as_str(), c.provider.as_str()));
+        let mut card = line()
+            .relative()
+            .overflow_hidden()
+            .min_h(px(68.))
+            .rounded_lg()
+            .px_4()
+            .bg(p.accent.subtle);
+        // Concentric orbits are clipped to the card, behind the controls.
+        for i in 0..9 {
+            let r = 32. + i as f32 * 7.;
+            card = card.child(
+                div()
+                    .absolute()
+                    .size(px(r * 2.))
+                    .right(px(153. - r))
+                    .top(px(61. - r))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(p.accent.text.opacity(0.14)),
+            );
+        }
+        card.child(
+            stack()
+                .flex_1()
+                .gap_1()
+                .child(label(tr("New session default"), p.accent.text))
+                .child(
+                    line()
+                        .gap_2()
+                        .child(
+                            text(display.to_owned())
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .truncate(),
+                        )
+                        .when(!provider.is_empty(), |s| {
+                            s.child(label(provider.to_owned(), p.foreground.secondary).truncate())
+                        }),
+                ),
+        )
+        .child(picker(Picker::Model, tr("Switch"), p, cx))
+    }
+    pub(super) fn model_filters(&self, pending: bool, cx: &Context<Self>) -> Div {
+        let p = cx.ink();
+        line()
+            .gap_2()
+            .flex_wrap()
+            .child(picker(
+                Picker::Channel,
+                if self.settings.filter.is_empty() {
+                    tr("All channels")
+                } else {
+                    &self.settings.filter
+                },
+                p,
+                cx,
+            ))
+            .child(picker(
+                Picker::Visibility,
+                tr(MODEL_FILTERS[self.settings.visibility]),
+                p,
+                cx,
+            ))
+            .child(grow())
+            .child(self.refresh_models(pending, cx))
+    }
+    pub(super) fn model_directory(&self, data: &Snapshot, cx: &Context<Self>) -> Div {
+        let p = cx.ink();
+        let cat = &data.catalog;
+        let mut providers = std::collections::BTreeMap::new();
+        let mut selected = None;
+        for name in &cat.directory {
+            let Some(c) = cat.metadata.get(name).filter(|c| self.settings.includes(c)) else {
+                continue;
+            };
+            if c.route == self.settings.selected_model {
+                selected = Some((name, c));
+            }
+            providers
+                .entry(&c.provider)
+                .or_insert_with(Vec::new)
+                .push((name, c));
+        }
+        let Some((name, c)) = selected else {
+            return label(tr("No models found"), p.foreground.secondary)
+                .py_4()
+                .text_center();
+        };
+        let mut tree = col()
+            .id("model-tree")
+            .overflow_y_scroll()
+            .max_h(px(412.))
+            .w(relative(0.40))
+            .min_w_0()
+            .flex_shrink_0()
+            .gap_1();
+        for (provider, models) in providers {
+            let folded = self.settings.folded.contains(provider);
+            tree = tree.child(
+                click(
+                    format!("provider-{provider}"),
+                    Do::Setting(Setting::FoldProvider(provider.clone())),
+                    cx,
+                )
+                .flex_shrink_0()
+                .rounded_md()
+                .px_1()
+                .py_1()
+                .gap_2()
+                .hover(move |s| s.bg(p.interaction.hover))
+                .text_color(p.foreground.secondary)
+                .child(glyph(
+                    if folded {
+                        I::ChevronRight
+                    } else {
+                        I::ChevronDown
+                    },
+                    14.,
+                ))
+                .child(glyph(I::Boxes, 15.))
+                .child(
+                    label(provider.clone(), p.foreground.primary)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .flex_1()
+                        .min_w_0()
+                        .truncate(),
+                )
+                .child(label(models.len().to_string(), p.foreground.secondary)),
+            );
+            if folded {
+                continue;
+            }
+            let mut branch = stack()
+                .ml_3()
+                .pl_1()
+                .border_l_1()
+                .border_color(p.border.default)
+                .gap_0p5();
+            for (key, m) in models {
+                let active = key == name;
+                let badge = if m.preferences.disabled {
+                    "Disabled"
+                } else if m.preferences.hidden {
+                    "Hidden"
+                } else if data.models.first() == Some(key) {
+                    "Default"
+                } else {
+                    ""
+                };
+                let tip = format!("{} · {} · {}", m.display, m.id, capacity(m.window()));
+                branch = branch.child(
+                    click(
+                        format!("model-{}", m.route),
+                        Do::Setting(Setting::SelectModel(m.route.clone())),
+                        cx,
+                    )
+                    .min_w_0()
+                    .h(px(34.))
+                    .px_2()
+                    .gap_1()
+                    .rounded_md()
+                    .when(active, |s| {
+                        s.bg(p.interaction.selected)
+                            .text_color(p.interaction.selected_foreground)
+                    })
+                    .when(!active, |s| s.hover(move |s| s.bg(p.interaction.hover)))
+                    .child(
+                        text(m.display.clone())
+                            .text_size(px(13.))
+                            .flex_1()
+                            .truncate(),
+                    )
+                    .when(m.preferences.favorite, |s| s.child(glyph(I::Star, 12.)))
+                    .when(!badge.is_empty(), |s| {
+                        s.child(
+                            label(
+                                tr(badge),
+                                if m.visible() {
+                                    p.accent.text
+                                } else {
+                                    p.foreground.secondary
+                                },
+                            )
+                            .text_size(px(11.))
+                            .flex_shrink_0(),
+                        )
+                    })
+                    .tooltip(move |w, cx| {
+                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                    }),
+                );
+            }
+            tree = tree.child(branch);
+        }
+        line()
+            .items_start()
+            .child(tree)
+            .child(self.model_editor(data, name, c, cx))
+    }
     pub(super) fn directory_rows(&self, g: &mut Group<'_>, data: &Snapshot, cx: &Context<Self>) {
         let p = cx.ink();
         let cat = &data.catalog;
@@ -13,26 +231,12 @@ impl Desk {
             .iter()
             .filter_map(|name| cat.metadata.get(name))
             .filter(|c| {
-                (!g.query.is_empty()
-                    || match self.settings.visibility {
-                        1 => c.preferences.favorite,
-                        2 => c.visible(),
-                        3 => c.preferences.hidden,
-                        4 => c.preferences.disabled,
-                        _ => true,
-                    })
-                    && (self.settings.filter.is_empty()
-                        || !g.query.is_empty()
-                        || self.settings.filter == c.provider)
-                    && (g.matches(&[&c.provider, &c.display, &c.id, "Context length"])
-                        || c.priority && g.matches(&["Fast mode"])
-                        || !c.levels.is_empty() && g.matches(&["Reasoning"])
-                        || c.preferences.favorite && g.matches(&["Favorites"]))
+                g.matches(&[&c.provider, &c.display, &c.id, "Context length"])
+                    || c.priority && g.matches(&["Fast mode"])
+                    || !c.levels.is_empty() && g.matches(&["Reasoning"])
+                    || c.preferences.favorite && g.matches(&["Favorites"])
             })
             .collect::<Vec<_>>();
-        if names.is_empty() && g.query.is_empty() {
-            g.push(label(tr("No models found"), p.foreground.secondary).py_2());
-        }
         names.sort_by_key(|c| (!c.preferences.favorite, &c.provider));
         for (i, c) in names.into_iter().enumerate() {
             let mode = if c.preferences.disabled {
@@ -44,7 +248,7 @@ impl Desk {
             };
             let mut summary = vec![capacity(c.window())];
             if !c.levels.is_empty() {
-                summary.push(effort_label(c.level("")))
+                summary.push(tr(&effort_label(c.level(""))).to_string())
             }
             if c.priority && c.preferences.fast {
                 summary.push("Fast".into())
@@ -52,7 +256,7 @@ impl Desk {
             g.push(
                 click(
                     ("configure-model", i),
-                    Do::Setting(Setting::Sheet(Sheet::Model(c.route.clone()))),
+                    Do::Setting(Setting::SelectModel(c.route.clone())),
                     cx,
                 )
                 .py_2()
@@ -153,18 +357,78 @@ impl Desk {
                 ),
         );
     }
-    pub(super) fn model_editor(&self, route: &str, cx: &Context<Self>) -> Div {
+    fn model_editor(
+        &self,
+        data: &Snapshot,
+        name: &str,
+        c: &cosmos_agent::Capability,
+        cx: &Context<Self>,
+    ) -> Div {
         let p = cx.ink();
         let draft = &self.settings.model;
-        let Some(c) = self.machines[self.settings.scope]
-            .data
-            .catalog
-            .metadata
-            .values()
-            .find(|c| c.route == route)
-        else {
-            return text(tr("model not found"));
+        let default = data.models.first().is_some_and(|n| n == name);
+        let favorite = if draft.favorite {
+            p.accent.text
+        } else {
+            p.foreground.muted
         };
+        let mut body = stack()
+            .flex_1()
+            .p_3()
+            .rounded_lg()
+            .border_1()
+            .border_color(p.border.default)
+            .gap_2()
+            .child(
+                line()
+                    .gap_1()
+                    .pb_2()
+                    .border_b_1()
+                    .border_color(p.border.default)
+                    .child(
+                        stack()
+                            .flex_1()
+                            .child(
+                                text(c.display.clone())
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate(),
+                            )
+                            .child(label(c.id.clone(), p.foreground.secondary).truncate()),
+                    )
+                    .child(
+                        self.button("favorite", I::Star, "", Do::Setting(Setting::Favorite), cx)
+                            .text_color(favorite)
+                            .when(draft.favorite, |s| s.bg(p.accent.subtle))
+                            .tooltip(|w, cx| {
+                                gpui_component::tooltip::Tooltip::new(tr("Favorites")).build(w, cx)
+                            }),
+                    ),
+            );
+        if default {
+            body = body.child(
+                line()
+                    .gap_2()
+                    .rounded_md()
+                    .px_2()
+                    .h(px(28.))
+                    .bg(p.accent.subtle)
+                    .text_color(p.accent.text)
+                    .child(glyph(I::Check, 14.))
+                    .child(label(tr("New session default"), p.accent.text)),
+            );
+        } else if c.visible() {
+            body = body.child(
+                self.button(
+                    "set-default",
+                    I::Plus,
+                    "Set as default",
+                    Do::Manage("default".into(), name.to_owned()),
+                    cx,
+                )
+                .justify_start()
+                .bg(p.surface.subtle),
+            );
+        }
         let state = if draft.disabled {
             2
         } else if draft.hidden {
@@ -172,7 +436,12 @@ impl Desk {
         } else {
             0
         };
-        let mut modes = line().gap_1();
+        let mut modes = line()
+            .gap_0p5()
+            .p_0p5()
+            .rounded_lg()
+            .bg(p.surface.subtle)
+            .flex_wrap();
         for (i, title) in ["Enabled", "Hidden", "Disabled"].into_iter().enumerate() {
             modes = modes.child(
                 action(
@@ -182,10 +451,10 @@ impl Desk {
                     p,
                     cx,
                 )
-                .when(state == i, |s| {
-                    s.bg(p.interaction.selected)
-                        .text_color(p.interaction.selected_foreground)
-                })
+                .justify_center()
+                .text_size(px(12.))
+                .flex_grow(1.)
+                .when(state == i, |s| s.bg(p.surface.elevated).shadow_sm())
                 .when(state != i, |s| s.text_color(p.foreground.secondary)),
             );
         }
@@ -197,64 +466,65 @@ impl Desk {
                 .filter(|n| c.valid_window(*n))
                 .map(Some)
         };
-        let mut body = stack()
-            .gap_2()
-            .child(text(format!("{} · {}", c.display, c.provider)).truncate())
-            .child(
-                line()
-                    .child(modes)
-                    .child(grow())
-                    .child(label(tr("Favorites"), p.foreground.secondary))
-                    .child(toggle("favorite", draft.favorite, Setting::Favorite, p, cx)),
-            )
-            .child(heading("Context length", p).mt_1())
-            .child(
-                line()
-                    .flex_wrap()
-                    .child(label(
-                        format!("{} {}", tr("Recommended"), capacity(c.recommended)),
-                        p.foreground.secondary,
-                    ))
-                    .child(label(
-                        format!(
-                            "{} {}",
-                            tr("Known maximum"),
-                            capacity(c.maximum.filter(|_| c.reported_maximum))
-                        ),
-                        p.foreground.secondary,
-                    ))
-                    .child(label(
-                        format!("{} {}", tr("In use"), capacity(c.window())),
-                        p.accent.text,
-                    )),
-            )
-            .child(Input::new(&self.settings.tokens).bg(p.surface.input))
-            .when_some(preview, |s, window| {
-                s.child(label(
-                    format!(
-                        "{} {} · {} {}",
-                        tr("After saving"),
-                        capacity(window),
-                        tr("Compression budget"),
-                        capacity(Some(c.budget_for(window)))
-                    ),
-                    p.foreground.secondary,
-                ))
-            })
-            .child(label(
-                tr("Blank follows discovery. Verify larger windows with your provider."),
-                p.foreground.secondary,
-            ));
+        let max = c.maximum.filter(|_| c.reported_maximum);
+        let hint = format!(
+            "{} {} · {} {} · {} {}\n{}",
+            tr("Recommended"),
+            capacity(c.recommended),
+            tr("Known maximum"),
+            capacity(max),
+            tr("In use"),
+            capacity(c.window()),
+            tr("Blank follows discovery. Verify larger windows with your provider.")
+        );
+        body = body.child(modes).child(
+            stack()
+                .gap_1()
+                .child(
+                    line()
+                        .gap_1()
+                        .child(label(tr("Context length"), p.foreground.primary).flex_1())
+                        .child(label(
+                            format!("{} {}", tr("In use"), capacity(c.window())),
+                            p.foreground.secondary,
+                        )),
+                )
+                .child(
+                    div()
+                        .id("context-input")
+                        .child(Input::new(&self.settings.tokens).bg(p.surface.input))
+                        .tooltip(move |w, cx| {
+                            gpui_component::tooltip::Tooltip::new(hint.clone()).build(w, cx)
+                        }),
+                )
+                .when_some(preview, |s, window| {
+                    s.child(
+                        label(
+                            format!(
+                                "{} {} · {} {}",
+                                tr("After saving"),
+                                capacity(window),
+                                tr("Compression budget"),
+                                capacity(Some(c.budget_for(window)))
+                            ),
+                            p.foreground.secondary,
+                        )
+                        .text_size(px(11.)),
+                    )
+                }),
+        );
         if !c.levels.is_empty() {
-            let mut options = line().flex_wrap().gap_1();
+            let mut options = line()
+                .flex_wrap()
+                .gap_0p5()
+                .rounded_lg()
+                .p_0p5()
+                .bg(p.surface.subtle);
             for (i, id) in std::iter::once(None)
                 .chain(c.levels.iter().map(Some))
                 .enumerate()
             {
-                let title = id.map_or_else(
-                    || format!("{} · {}", tr("Default"), effort_label(&c.default_level)),
-                    |s| effort_label(s),
-                );
+                let title = id.map_or_else(|| tr("Default").to_string(), |s| effort_label(s));
                 let selected = draft.effort.as_ref() == id;
                 options = options.child(
                     action(
@@ -264,29 +534,65 @@ impl Desk {
                         p,
                         cx,
                     )
-                    .when(selected, |s| {
-                        s.bg(p.interaction.selected)
-                            .text_color(p.interaction.selected_foreground)
-                    })
+                    .text_size(px(12.))
+                    .px_1()
+                    .justify_center()
+                    .flex_grow(1.)
+                    .when(selected, |s| s.bg(p.surface.elevated).shadow_sm())
                     .when(!selected, |s| s.text_color(p.foreground.secondary)),
                 );
             }
-            body = body.child(heading("Default effort", p)).child(options);
+            body = body.child(
+                stack()
+                    .gap_1()
+                    .child(label(
+                        format!(
+                            "{} · {}",
+                            tr("Default effort"),
+                            tr(&effort_label(&c.default_level))
+                        ),
+                        p.foreground.primary,
+                    ))
+                    .child(options),
+            );
         }
         if c.priority {
             body = body.child(
                 line()
-                    .py_1()
-                    .child(text(tr("Fast mode")).flex_1())
+                    .child(label(tr("Fast mode"), p.foreground.primary).flex_1())
                     .child(toggle("default-fast", draft.fast, Setting::Fast, p, cx)),
-            )
+            );
         }
-        body.child(line().child(action(
-            "auto-model",
-            "Restore automatic parameters",
-            Do::Setting(Setting::Auto),
-            p,
-            cx,
-        )))
+        if !self.settings.message.is_empty() {
+            body = body.child(label(clip(&self.settings.message, 180), p.status.error));
+        } else if preview.is_none() {
+            body = body.child(label(tr("Invalid context length"), p.status.error));
+        }
+        body.child(
+            line()
+                .gap_1()
+                .flex_wrap()
+                .pt_2()
+                .border_t_1()
+                .border_color(p.border.default)
+                .child(
+                    action(
+                        "auto-model",
+                        "Restore auto",
+                        Do::Setting(Setting::Auto),
+                        p,
+                        cx,
+                    )
+                    .text_color(p.foreground.secondary),
+                )
+                .child(grow())
+                .child(self.primary(
+                    "save-model",
+                    I::Check,
+                    "Save",
+                    Do::Setting(Setting::SaveModel(c.route.clone())),
+                    cx,
+                )),
+        )
     }
 }

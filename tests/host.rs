@@ -529,7 +529,9 @@ fn compatible_channel_round_trip_and_host_owned_preferences() {
 fn configuration_rejects_ambiguous_names() {
     assert!(Config::parse(TEMPLATE).is_ok());
     assert!(Config::parse(&format!("{TEMPLATE}\n[[extensions]]\nslot='tool'\nname='edit'\ncommand='echo a'\ndescription='b'")).is_err());
-    assert!(Config::parse(&TEMPLATE.replace("OpenAI", "DeepSeek")).is_err());
+    assert_eq!(Config::parse(TEMPLATE).unwrap().models.len(), 1);
+    let duplicate = "[[models]]\nname='DeepSeek'\nid='other'\nurl='http://localhost'";
+    assert!(Config::parse(&format!("{TEMPLATE}\n{duplicate}")).is_err());
 }
 
 #[cfg(windows)]

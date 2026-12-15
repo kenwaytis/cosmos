@@ -104,6 +104,7 @@ pub(super) fn populate(cat: &mut Catalog, models: &mut Vec<Model>, v: &Vault) {
             let mut capabilities = c.clone();
             capabilities.provider = ch.info.name.clone();
             models.push(Model {
+                legacy_sample: false,
                 vision: c.vision,
                 capabilities,
                 account: String::new(),
@@ -122,7 +123,7 @@ pub(super) fn populate(cat: &mut Catalog, models: &mut Vec<Model>, v: &Vault) {
             });
         }
     }
-    for m in models {
+    for m in models.iter_mut() {
         let key = route(m);
         let c = &mut m.capabilities;
         if c.id.is_empty() {
@@ -141,11 +142,63 @@ pub(super) fn populate(cat: &mut Catalog, models: &mut Vec<Model>, v: &Vault) {
         if m.api == "chatgpt" {
             c.provider = "OpenAI".into();
         }
-        c.preferences = v.preferences.get(&key).cloned().unwrap_or_default();
+        c.preferences = v
+            .preferences
+            .get(&key)
+            .cloned()
+            .unwrap_or_else(|| ModelPreferences {
+                hidden: m.legacy_sample
+                    && cat.preferred != m.name
+                    && m.key_env
+                        .as_ref()
+                        .is_none_or(|k| std::env::var(k).map_or(true, |v| v.trim().is_empty())),
+                ..Default::default()
+            });
         c.route = key;
         cat.directory.push(m.name.clone());
         cat.metadata.insert(m.name.clone(), c.clone());
     }
+    merge_stock_flash(cat, models, v);
+}
+
+fn merge_stock_flash(cat: &mut Catalog, models: &mut [Model], v: &Vault) {
+    // Keep both names resolvable for saved sessions, but publish only one choice
+    // for the stock Flash route and its automatically discovered counterpart.
+    let Some(stock) = models.iter().position(|m| {
+        m.name == "DeepSeek"
+            && m.api == "deepseek"
+            && m.id == "deepseek-flash"
+            && m.extra.is_null()
+            && m.headers.is_empty()
+            && !m.vision
+            && m.stream_usage
+            && m.context_chars.is_none()
+    }) else {
+        return;
+    };
+    let Some(auto) = models.iter().position(|m| {
+        m.name == "DeepSeek/deepseek-flash" && m.api == "deepseek" && m.key_env.is_none()
+    }) else {
+        return;
+    };
+    let use_auto = cat.preferred == models[auto].name
+        || (cat.preferred != models[stock].name
+            && v.preferences.contains_key(&models[auto].capabilities.route)
+            && !v
+                .preferences
+                .contains_key(&models[stock].capabilities.route));
+    let (keep, alias) = if use_auto {
+        (auto, stock)
+    } else {
+        (stock, auto)
+    };
+    let mut prefs = models[keep].capabilities.preferences.clone();
+    prefs.hidden = true;
+    let alias = &mut models[alias];
+    alias.capabilities.preferences = prefs;
+    cat.directory.retain(|n| n != &alias.name);
+    cat.metadata
+        .insert(alias.name.clone(), alias.capabilities.clone());
 }
 impl Providers {
     pub async fn save_preferences(&self, cfg: &Config, value: &str) -> Result<Reply> {
@@ -173,7 +226,12 @@ impl Providers {
             "Choose another default model first"
         );
         self.change(|v| {
-            if p == ModelPreferences::default() {
+            if p == ModelPreferences::default()
+                && !cfg
+                    .models
+                    .iter()
+                    .any(|m| m.legacy_sample && &m.name == name)
+            {
                 v.preferences.remove(&key);
             } else {
                 v.preferences.insert(key, p);

@@ -30,6 +30,7 @@ use std::collections::{HashMap, HashSet};
 enum Menu {
     Closed,
     New,
+    Projects,
     Find,
     Tree,
     Rename,
@@ -148,6 +149,8 @@ struct Desk {
     prefs: Prefs,
     menu: Menu,
     model_menu: view::ModelMenu,
+    project_anchor: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    promoted: Option<std::time::Instant>,
     field: Entity<InputState>,
     settings: Settings,
     key: Entity<InputState>,
@@ -316,6 +319,8 @@ impl Desk {
             menu: Menu::Closed,
             field,
             model_menu: Default::default(),
+            project_anchor: Default::default(),
+            promoted: None,
             settings: Settings::new(win, cx),
             key: cx.new(|cx| {
                 InputState::new(win, cx)
@@ -400,7 +405,7 @@ impl Desk {
                     }
                     let old = self.list.item_count();
                     let first = self.timeline.update(&d);
-                    let len = self.timeline.rows.len().max(1);
+                    let len = self.timeline.rows.len();
                     if reset || old == 0 {
                         self.list.reset(len);
                         self.list.set_follow_mode(self.prefs.follow_mode());
@@ -729,6 +734,7 @@ impl Desk {
             Do::ProviderHost(n) => {
                 self.reset_key(win, cx);
                 self.settings.scope = n;
+                self.settings.reset_directory();
                 self.settings.visibility = 0;
                 self.settings.filter.clear();
                 self.settings.top();
@@ -907,7 +913,8 @@ impl Desk {
                 self.rail_jump = None;
                 self.timeline = Default::default();
                 let blank = self.blank().is_some();
-                self.list.reset(usize::from(blank));
+                self.list.reset(0);
+                self.promoted = None;
                 let _ = self.links[n].try_send(Intent::Focus(if blank {
                     String::new()
                 } else {
@@ -991,7 +998,7 @@ impl Desk {
                         id: self.id.clone(),
                     });
                 }
-                if menu == Menu::Effort {
+                if matches!(menu, Menu::Projects | Menu::Effort) {
                     self.focus.focus(win, cx);
                 }
                 if menu == Menu::Model {

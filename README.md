@@ -2,21 +2,21 @@
 
 # Cosmos
 
-**v0.6.3 · Simpler session controls** — [Setup, capabilities, SSH grants and real verification](docs/runtime.md). A single conversation can use Cosmos Cell, Pi, Codex and Claude Code. Upgrade Desktop and Hosts together (protocol v4). [Stable downloads](https://github.com/kenwaytis/cosmos/releases/latest) · [Upgrade and limitations](RELEASE.md)
+**v0.6.5 · Model center and new sessions** — [Setup, capabilities, SSH grants and real verification](docs/runtime.md). A single conversation can use Cosmos Cell, Pi, Codex and Claude Code. Upgrade Desktop and Hosts together (protocol v4). [Stable downloads](https://github.com/kenwaytis/cosmos/releases/latest) · [Upgrade and limitations](RELEASE.md)
 
 **Run coding agents from a native desktop app or the command line, locally or over SSH.** Start a task in the desktop app, close the window, and follow the same session from a terminal. The host runs alongside your checkout and keeps the conversation, tool results and queued work in one append-only JSONL file per session. No cloud coordinator is required.
 
-[Download v0.6.3](https://github.com/kenwaytis/cosmos/releases/tag/v0.6.3) · [中文使用指南](docs/guide.zh.md) · [Architecture](docs/architecture.md) · [Extensions](docs/extensions.md) · [Verification & limits](docs/verification.md)
+[Download v0.6.5](https://github.com/kenwaytis/cosmos/releases/tag/v0.6.5) · [中文使用指南](docs/guide.zh.md) · [Architecture](docs/architecture.md) · [Extensions](docs/extensions.md) · [Verification & limits](docs/verification.md)
 
 | Platform | Download | Contents |
 | --- | --- | --- |
-| Windows x64 | [Setup](https://github.com/kenwaytis/cosmos/releases/download/v0.6.3/cosmos-windows-x64-setup.exe) · [ZIP](https://github.com/kenwaytis/cosmos/releases/download/v0.6.3/cosmos-windows-x64.zip) | Desktop, CLI and host |
-| Linux x86-64 Desktop | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.6.3/cosmos-linux-x86_64-gnu.tar.gz) | Desktop, CLI and host (GNU) |
-| Linux x86-64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.6.3/cosmos-linux-x86_64-musl.tar.gz) | CLI and headless host (musl) |
-| Linux ARM64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.6.3/cosmos-linux-aarch64-musl.tar.gz) | CLI and headless host (musl) |
-| macOS Apple silicon | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.6.3/cosmos-macos-arm64.tar.gz) | Desktop, CLI and host (not notarized) |
+| Windows x64 | [Setup](https://github.com/kenwaytis/cosmos/releases/download/v0.6.5/cosmos-windows-x64-setup.exe) · [ZIP](https://github.com/kenwaytis/cosmos/releases/download/v0.6.5/cosmos-windows-x64.zip) | Desktop, CLI and host |
+| Linux x86-64 Desktop | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.6.5/cosmos-linux-x86_64-gnu.tar.gz) | Desktop, CLI and host (GNU) |
+| Linux x86-64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.6.5/cosmos-linux-x86_64-musl.tar.gz) | CLI and headless host (musl) |
+| Linux ARM64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.6.5/cosmos-linux-aarch64-musl.tar.gz) | CLI and headless host (musl) |
+| macOS Apple silicon | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.6.5/cosmos-macos-arm64.tar.gz) | Desktop, CLI and host (not notarized) |
 
-Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/download/v0.6.3/SHA256SUMS) using PowerShell `Get-FileHash` or Linux `sha256sum`. The packages are unsigned. `cosmos updates` checks GitHub on demand without installing anything. Stable clients see only stable releases. Candidates also see newer prereleases of the same major.minor.patch. SSH always selects the exact client tag, independent of update discovery.
+Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/download/v0.6.5/SHA256SUMS) using PowerShell `Get-FileHash` or Linux `sha256sum`. The packages are unsigned. `cosmos updates` checks GitHub on demand without installing anything. Stable clients see only stable releases. Candidates also see newer prereleases of the same major.minor.patch. SSH always selects the exact client tag, independent of update discovery.
 
 ![Native Conversation Tree showing a different branch without moving Head](docs/conversation-tree.png)
 
@@ -52,7 +52,7 @@ If tasks are running, retry when ready or cancel. **Force upgrade** / **Force un
 - The right-edge marks in chat jump to user messages on the current branch. Hover for previews; scroll the rail independently for longer histories.
 - **New session** (Ctrl/⌘ + N) opens the current or last project’s existing draft; no Host session until the first send. Use the **+** next to a Host to choose another directory.
 
-Update Desktop, CLI and Hosts together. Cosmos 0.6.3 uses protocol v4 and log v2; older clients cannot answer questions. Rename extensions called `ask_user` before upgrading. [Release notes](RELEASE.md)
+Update Desktop, CLI and Hosts together. Cosmos 0.6.5 uses protocol v4 and log v2; older clients cannot answer questions. Rename extensions called `ask_user` before upgrading. [Release notes](RELEASE.md)
 
 ## v0.4.1 · OpenAI subscription prompt caching
 
@@ -75,7 +75,7 @@ The per-user Windows installer creates a Start menu shortcut. Choose a folder, d
 **Windows desktop**
 
 1. Extract the ZIP. Keep both executables together and open `cosmos-desktop.exe`.
-2. In **Settings → Model center**, select the host, configure a provider and choose a default model. In **Channels**, add a compatible or local Chat Completions server by base URL. For servers without `/models`, set the `Local` URL and model ID in `~/.cosmos/config.toml` and run `cosmos reload`. See [example configuration](config.example.toml).
+2. In **Settings → Model center**, select the host, configure a provider and choose a default model. In **Channels & accounts**, add a compatible or local Chat Completions server by base URL. For servers without `/models`, set the `Local` URL and model ID in `~/.cosmos/config.toml` and run `cosmos reload`. See [example configuration](config.example.toml).
 3. Choose **Open folder**, select a trusted repository and ask: *Where are the tests, and how do I run them? Do not edit files.* To try the terminal without a model, enter `!git status --short` instead.
 4. Add the extracted directory to `PATH`. Run `cosmos ls` to find the session ID, then `cosmos watch SESSION_ID` to follow it after closing the window.
 
@@ -123,13 +123,13 @@ Each host authenticates independently. Use **Model center** for the selected mac
 
 Open **Settings** with the gear or Ctrl/⌘ + comma. Search across all five pages with Ctrl/⌘ + F while settings are open. Desktop preferences are saved immediately. **Hosts & connections** manages SSH destinations; new destinations connect on save; reopen Cosmos after edits or removals. **General → Configuration file → Open folder location** opens the local configuration directory in the system file manager. Use an external editor for additional models and extensions. Use `api = "responses"` for an API-key Responses endpoint or `vision = true` for image-capable Chat Completions. The first configured model normally supplies the initial default; the host preference takes precedence. Set `key_env` to an environment variable **name**, never its value. `cosmos reload` rereads TOML; use `cosmos refresh` to rediscover providers. Changing the daemon environment requires an idle `cosmos shutdown` and relaunch. A model is not needed for `!` commands. For manual upgrades (including ZIP and SSH), close old clients and shut down the idle Host before replacing binaries. See [protocol v4](docs/architecture.md#wire-contract-v4).
 
-Use **Model center → Models** to filter by channel or visibility, star a model, set its defaults, or override the automatic context window. A hidden model can still run in an existing conversation; a disabled one cannot. Click the bottom-right model name to adjust the current conversation, or press Ctrl/⌘ + M to search directly. Per-model choices survive switching; **Session actions → Reset model parameters** restores inheritance. Fast requests priority service only when the subscription advertises it. A custom context window changes compression and the usage percentage, not the provider’s actual capacity.
+In [Settings → Model center](docs/model-lab/settings-native.png), the top card controls the default for new sessions. Expand a channel on the left and use the inspector on the right to change favorites, visibility, reasoning and context. Choose **Save** before selecting another model. New profiles leave the OpenAI and Local TOML examples commented out. In older profiles, check the **Hidden** filter to re-enable unused template entries. A hidden model can still run in an existing conversation; a disabled one cannot. Click the bottom-right model name to adjust the current conversation, or press Ctrl/⌘ + M to search directly. Per-model choices survive switching; **Session actions → Reset model parameters** restores inheritance. Fast requests priority service only when the subscription advertises it. A custom context window changes compression and the usage percentage, not the provider’s actual capacity.
 
 Use the model names returned by your own host. The examples below assume the corresponding providers are configured.
 
 ```sh
 cosmos models --json
-cosmos run --model DeepSeek/deepseek-flash --image ./assets/cosmos.png 'Describe this icon.'
+cosmos run --model DeepSeek --image ./assets/cosmos.png 'Describe this icon.'
 cosmos set SESSION_ID effort high
 cosmos run --model Local 'Inspect this checkout and explain the test entry points.'
 cosmos run --detach 'Investigate the failing tests. Do not edit yet.'

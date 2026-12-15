@@ -1,0 +1,1378 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Cosmos · 模型中心 / 10 套交互方案</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #e7e6e2;
+      color: #232423;
+      font:
+        14px/1.5 Inter,
+        -apple-system,
+        BlinkMacSystemFont,
+        "Segoe UI",
+        "PingFang SC",
+        "Microsoft YaHei",
+        sans-serif;
+      --paper: #fff;
+      --soft: #f6f6f4;
+      --line: #e6e6e2;
+      --dim: #717470;
+      --ink: #222421;
+      --a: #b74a28;
+      --tint: #fbeee7;
+      --good: #19825c;
+      --blue: #3566d3;
+      --violet: #8056ce;
+      --r: 13px;
+    }
+    body.dark {
+      color-scheme: dark;
+      background: #171819;
+      --paper: #252628;
+      --soft: #2e3032;
+      --line: #404245;
+      --dim: #abaeaf;
+      --ink: #f2f1ed;
+      --a: #ff9c76;
+      --tint: #463128;
+      --good: #66d2a6;
+      --blue: #82aaff;
+      --violet: #be9aff;
+    }
+    button,
+    select,
+    input,
+    textarea {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: 0;
+      outline-offset: 3px;
+      min-width: 0;
+    }
+    button,
+    select {
+      cursor: pointer;
+    }
+    button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 7px 11px;
+      border-radius: 8px;
+      white-space: nowrap;
+      transition: background 0.14s;
+    }
+    button:hover {
+      background: var(--soft);
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    svg {
+      width: 17px;
+      height: 17px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.7;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex: none;
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 25px;
+      letter-spacing: -0.8px;
+    }
+    h2 {
+      font-size: 18px;
+      letter-spacing: -0.35px;
+    }
+    h3 {
+      font-size: 15px;
+    }
+    b,
+    strong {
+      font-weight: 600;
+    }
+    small,
+    .muted {
+      color: var(--dim);
+      font-size: 12px;
+    }
+    small {
+      display: block;
+      margin-top: 3px;
+    }
+    code,
+    .num {
+      font:
+        12px ui-monospace,
+        Consolas,
+        monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .flex,
+    .tools,
+    .row,
+    .title,
+    .brand,
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .wrap {
+      flex-wrap: wrap;
+    }
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
+    .stack {
+      display: grid;
+      gap: 14px;
+      align-content: start;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .box,
+    dialog {
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: var(--r);
+    }
+    .pad {
+      padding: 19px;
+    }
+    .btn,
+    select,
+    input,
+    textarea {
+      border: 1px solid var(--line);
+      background: var(--paper);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 13px;
+    }
+    select {
+      padding-right: 5px;
+    }
+    .primary,
+    .primary:hover {
+      background: var(--ink);
+      color: var(--paper);
+      font-weight: 500;
+    }
+    .primary:hover {
+      opacity: 0.87;
+    }
+    .icon {
+      padding: 7px;
+      color: var(--dim);
+    }
+    .tag {
+      background: var(--soft);
+      font-size: 12px;
+      color: var(--dim);
+      border-radius: 6px;
+      padding: 3px 8px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    .active,
+    .tag.hot,
+    button.active:hover {
+      color: var(--a);
+      background: var(--tint);
+    }
+    .on {
+      color: var(--good);
+    }
+    .dot:before {
+      content: "";
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      background: currentColor;
+      border-radius: 50%;
+      margin-right: 6px;
+      vertical-align: 2px;
+    }
+    .gold {
+      color: #da9727;
+    }
+    .gold svg {
+      fill: currentColor;
+    }
+    .logo {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: color-mix(in srgb, currentColor 9%, var(--paper));
+      color: var(--brand);
+      display: inline-grid;
+      place-items: center;
+      flex: none;
+    }
+    .logo svg {
+      width: 22px;
+      height: 22px;
+    }
+    .logo.big {
+      width: 46px;
+      height: 46px;
+      border-radius: 14px;
+    }
+    .logo.big svg {
+      width: 30px;
+      height: 30px;
+    }
+    /* Review controls are separate from the simulated desktop. */
+    header {
+      background: #202123;
+      color: #faf9f6;
+      padding: 14px max(18px, calc((100vw - 1260px) / 2)) 12px;
+      font-size: 13px;
+    }
+    header button:hover,
+    header .btn {
+      background: #323337;
+      border-color: #47484b;
+    }
+    header .brand {
+      font-size: 16px;
+    }
+    header .brand svg {
+      width: 25px;
+      height: 25px;
+    }
+    header .muted {
+      color: #b5b5b8;
+    }
+    #tabs {
+      display: flex;
+      gap: 5px;
+      overflow: auto;
+      margin-top: 14px;
+      scrollbar-width: thin;
+    }
+    #tabs button {
+      flex: 1;
+      min-width: max-content;
+      color: #bbbcc1;
+      padding: 9px 10px;
+      gap: 8px;
+    }
+    #tabs .current {
+      background: #f7f5f0;
+      color: #202123;
+      font-weight: 600;
+    }
+    #tabs .current code {
+      color: #b74a28;
+    }
+    #tabs code {
+      color: #92949a;
+    }
+    .review {
+      max-width: 1260px;
+      margin: 0 auto;
+      padding: 15px 0;
+      color: var(--ink);
+    }
+    .review .muted {
+      font-size: 13px;
+    }
+    .review button:hover {
+      background: var(--paper);
+    }
+    main {
+      max-width: 1260px;
+      margin: auto;
+      color: var(--ink);
+      display: grid;
+      grid-template-columns: 184px 1fr;
+      min-height: 710px;
+      border-radius: 17px;
+      background: var(--paper);
+      overflow: hidden;
+      box-shadow:
+        0 12px 36px #1010120d,
+        0 1px 3px #10101217;
+      margin-bottom: 30px;
+    }
+    aside {
+      background: var(--soft);
+      padding: 26px 13px;
+      border-right: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    aside .brand {
+      font-size: 17px;
+      padding: 0 12px 18px;
+    }
+    aside .brand svg {
+      width: 26px;
+      height: 26px;
+    }
+    aside .muted {
+      padding: 12px;
+    }
+    aside button {
+      justify-content: start;
+      padding: 10px 13px;
+      gap: 11px;
+    }
+    aside button.active {
+      background: var(--paper);
+      box-shadow: 0 1px 4px #1111;
+      font-weight: 600;
+    }
+    aside .host {
+      border-top: 1px solid var(--line);
+      padding: 18px 8px 0;
+      margin-top: auto;
+    }
+    .content {
+      min-width: 0;
+      padding: 30px clamp(20px, 3vw, 44px) 38px;
+    }
+    .toolbar {
+      margin: 22px 0 14px;
+    }
+    .search {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: var(--paper);
+      padding: 0 12px;
+      color: var(--dim);
+      min-width: 130px;
+      flex: 1;
+    }
+    .search input {
+      background: none;
+      border: 0;
+      padding: 9px 0;
+      flex: 1;
+      outline: none;
+      color: var(--ink);
+    }
+    .search:focus-within {
+      border-color: var(--a);
+    }
+    .title {
+      margin-bottom: 24px;
+    }
+    .title p {
+      margin-top: 4px;
+      font-size: 13px;
+      color: var(--dim);
+    }
+    .hero {
+      position: relative;
+      isolation: isolate;
+      background: linear-gradient(110deg, var(--soft), var(--tint));
+      border: 1px solid color-mix(in srgb, var(--a) 16%, var(--paper));
+      overflow: hidden;
+      border-radius: 15px;
+      padding: 21px 24px;
+      display: flex;
+      align-items: center;
+      gap: 18px;
+    }
+    .hero h2 {
+      font-size: 22px;
+      margin: 5px 0;
+    }
+    .hero .art {
+      position: absolute;
+      inset: 0 0 0 auto;
+      width: 55%;
+      height: 100%;
+      color: var(--a);
+      z-index: -1;
+    }
+    .hero .eyebrow {
+      color: var(--a);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .hero button {
+      box-shadow: 0 2px 5px #00000009;
+    }
+    .row {
+      padding: 13px 15px;
+      gap: 13px;
+      min-width: 0;
+    }
+    .row + .row,
+    .row + details,
+    details + details {
+      border-top: 1px solid var(--line);
+    }
+    .row:hover,
+    .tile:hover,
+    summary:hover {
+      background: var(--soft);
+    }
+    .row .name,
+    .name {
+      justify-content: start;
+      text-align: left;
+      white-space: normal;
+      padding: 0;
+      overflow-wrap: anywhere;
+    }
+    .name:hover {
+      background: none;
+      color: var(--a);
+    }
+    .row .cap {
+      width: 80px;
+      text-align: right;
+    }
+    .row .level {
+      width: 70px;
+    }
+    .row .status {
+      width: 60px;
+      font-size: 12px;
+    }
+    .row .grow,
+    .tile h3 {
+      overflow-wrap: anywhere;
+    }
+    .row.compact {
+      padding: 10px;
+      gap: 9px;
+    }
+    .row.compact .logo {
+      width: 29px;
+      height: 29px;
+    }
+    .section {
+      margin: 21px 0 10px;
+    }
+    .empty {
+      padding: 32px 14px;
+      text-align: center;
+      color: var(--dim);
+      font-size: 13px;
+    }
+    .split {
+      display: grid;
+      grid-template-columns: minmax(260px, 4fr) minmax(290px, 5fr);
+      gap: 18px;
+      align-items: start;
+    }
+    .selected,
+    .selected:hover {
+      background: var(--tint);
+      box-shadow: inset 3px 0 var(--a);
+    }
+    .editor label,
+    .field {
+      display: grid;
+      gap: 7px;
+      font-size: 13px;
+    }
+    .editor {
+      gap: 18px;
+    }
+    .editor .field {
+      border-top: 1px solid var(--line);
+      padding-top: 15px;
+    }
+    .editor code {
+      overflow-wrap: anywhere;
+      color: var(--dim);
+    }
+    .editor .tag {
+      justify-self: start;
+    }
+    .segment {
+      display: flex;
+      gap: 3px;
+      border-radius: 9px;
+      background: var(--soft);
+      padding: 3px;
+    }
+    .segment button {
+      flex: 1;
+      font-size: 13px;
+    }
+    .segment .chosen {
+      background: var(--paper);
+      box-shadow: 0 1px 4px #0001;
+      color: var(--a);
+    }
+    .tile {
+      padding: 18px;
+      display: grid;
+      gap: 15px;
+      transition: box-shadow 0.15s;
+      align-content: space-between;
+    }
+    .tile:hover {
+      box-shadow: 0 5px 16px #00000009;
+    }
+    .tile.featured {
+      border-color: var(--a);
+      background: linear-gradient(145deg, var(--tint), var(--paper));
+    }
+    .tile footer {
+      border-top: 1px solid var(--line);
+      padding-top: 12px;
+    }
+    .tile .name {
+      font-size: 16px;
+    }
+    .folder {
+      display: grid;
+      grid-template-columns: 210px 1fr;
+      gap: 23px;
+      align-items: start;
+    }
+    .folder nav {
+      display: grid;
+      gap: 6px;
+    }
+    .folder nav button {
+      justify-content: start;
+    }
+    .folder nav .logo {
+      width: 25px;
+      height: 25px;
+    }
+    .lane {
+      background: var(--soft);
+      padding: 11px;
+      border-radius: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-height: 360px;
+    }
+    .lane .tile {
+      padding: 13px;
+      gap: 10px;
+    }
+    .lane .tile:hover {
+      background: var(--paper);
+    }
+    .lane .tile .name {
+      font-size: 14px;
+    }
+    .scroll {
+      overflow: auto;
+    }
+    table {
+      width: 100%;
+      white-space: nowrap;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 13px;
+    }
+    th,
+    td {
+      padding: 12px;
+      border-bottom: 1px solid var(--line);
+    }
+    th {
+      background: var(--soft);
+      font-weight: 500;
+      color: var(--dim);
+    }
+    th button {
+      padding: 0;
+    }
+    tr:last-child td {
+      border: 0;
+    }
+    tr:hover {
+      background: var(--soft);
+    }
+    .meter {
+      width: 86px;
+      height: 4px;
+      background: var(--line);
+      border-radius: 4px;
+      margin-top: 6px;
+    }
+    .meter div {
+      height: 100%;
+      border-radius: 4px;
+      background: var(--a);
+    }
+    .command {
+      max-width: 700px;
+      margin: 12px auto 0;
+      padding: 12px;
+      box-shadow: 0 10px 38px #0000000c;
+    }
+    .command .search {
+      padding: 6px 10px;
+      border: 0;
+      background: var(--soft);
+    }
+    .command .search input {
+      font-size: 16px;
+    }
+    .command .row {
+      padding: 9px 10px;
+      border: 0;
+      border-radius: 8px;
+    }
+    .command .toolbar {
+      margin: 0 0 12px;
+    }
+    .shelf {
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    }
+    .shelf .tile {
+      background: linear-gradient(135deg, color-mix(in srgb, var(--brand) 10%, var(--paper)), var(--paper));
+    }
+    summary {
+      list-style: none;
+      cursor: pointer;
+    }
+    summary::-webkit-details-marker {
+      display: none;
+    }
+    details[open] summary {
+      background: var(--soft);
+    }
+    details[open] summary > svg {
+      transform: rotate(90deg);
+    }
+    .inner {
+      padding: 20px 24px;
+    }
+    .inner .editor {
+      grid-template-columns: 1fr 1fr;
+    }
+    .inner .editor > *:not(label) {
+      grid-column: 1/-1;
+    }
+    .phone {
+      padding: 22px;
+      background: var(--soft);
+      border-radius: 16px;
+    }
+    .popup {
+      margin: 16px auto 0;
+      max-width: 300px;
+      padding: 12px;
+      box-shadow: 0 8px 24px #0001;
+    }
+    .popup button {
+      justify-content: start;
+      width: 100%;
+      font-size: 13px;
+    }
+    .popup small {
+      padding: 7px 10px;
+    }
+    .popup .logo {
+      width: 22px;
+      height: 22px;
+    }
+    .popup .logo svg {
+      width: 16px;
+      height: 16px;
+    }
+    dialog {
+      color: var(--ink);
+      width: min(440px, 95vw);
+      padding: 24px;
+      box-shadow: 0 14px 60px #0002;
+    }
+    dialog::backdrop {
+      background: #10111455;
+      backdrop-filter: blur(2px);
+    }
+    dialog > .flex:first-child {
+      margin-bottom: 20px;
+    }
+    textarea {
+      width: 100%;
+      resize: vertical;
+    }
+    #toast {
+      position: fixed;
+      bottom: 25px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--ink);
+      color: var(--paper);
+      border-radius: 10px;
+      padding: 10px 18px;
+      box-shadow: 0 4px 18px #0002;
+    }
+    #toast:empty {
+      display: none;
+    }
+    @media (max-width: 1290px) {
+      main,
+      .review {
+        margin-inline: 16px;
+      }
+    }
+    @media (max-width: 1050px) {
+      main {
+        grid-template-columns: 1fr;
+      }
+      aside {
+        display: none;
+      }
+      .grid:not(.lanegrid) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .review .muted {
+        font-size: 12px;
+      }
+    }
+    @media (max-width: 760px) {
+      .hide,
+      .row .level,
+      .row .cap,
+      .row .status,
+      .review .muted {
+        display: none;
+      }
+      main,
+      .review {
+        margin-inline: 8px;
+      }
+      .content {
+        padding: 18px 12px;
+      }
+      .title,
+      .toolbar,
+      .hero {
+        flex-wrap: wrap;
+      }
+      .title p {
+        font-size: 12px;
+      }
+      .title {
+        gap: 6px;
+      }
+      .title h1 {
+        font-size: 20px;
+      }
+      .title button {
+        padding: 7px;
+      }
+      .hero {
+        padding: 15px;
+      }
+      .hero h2 {
+        font-size: 18px;
+      }
+      .hero .art {
+        opacity: 0.35;
+      }
+      .search {
+        flex-basis: 100%;
+      }
+      .grid,
+      .grid:not(.lanegrid),
+      .split,
+      .folder,
+      .inner .editor {
+        grid-template-columns: 1fr;
+      }
+      .row {
+        gap: 6px;
+        padding: 11px 8px;
+      }
+      .row button.icon {
+        padding: 4px;
+      }
+      .lane {
+        min-height: 0;
+      }
+      .folder nav {
+        display: flex;
+        flex-wrap: wrap;
+      }
+      .folder nav button {
+        font-size: 12px;
+        padding: 5px;
+      }
+      .review {
+        gap: 4px;
+      }
+      .review button,
+      header button {
+        padding: 6px;
+      }
+      .brand {
+        gap: 6px;
+      }
+      header {
+        padding: 10px;
+      }
+      .tools {
+        gap: 5px;
+      }
+      .inner {
+        padding: 14px;
+      }
+      .pad {
+        padding: 14px;
+      }
+      .phone {
+        padding: 10px;
+      }
+      .command {
+        padding: 5px;
+      }
+      .row .logo {
+        width: 25px;
+        height: 25px;
+      }
+      .row .logo svg {
+        width: 18px;
+      }
+      .row {
+        font-size: 13px;
+      }
+      .row .tag {
+        font-size: 11px;
+        padding: 3px 4px;
+      }
+      .title .muted {
+        display: none;
+      }
+    }
+  </style>
+  <header>
+    <div class="flex">
+      <div class="brand"><span id="brand"></span><b>Cosmos</b></div>
+      <span class="muted hide">/　模型中心设计评审　·　交互样稿</span>
+      <div class="grow"></div>
+      <button data-act="theme" id="theme"></button><button data-act="reset">重置演示</button
+      ><button class="btn" data-act="notes">评审意见 <span id="count"></span></button>
+    </div>
+    <nav id="tabs"></nav>
+  </header>
+  <div class="review flex" id="review"></div>
+  <main>
+    <aside id="side"></aside>
+    <section class="content" id="content"></section>
+  </main>
+  <dialog id="modal"></dialog>
+  <div id="toast" role="status"></div>
+  <script>
+    const $ = (s) => document.querySelector(s),
+      modal = $("#modal");
+    const paths = {
+      search: "M19 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0M17 16l5 6",
+      star: "m12 2 3.1 6.4 7 1-5 5 1.2 7-6.3-3.3-6.3 3.3 1.2-7-5-5 7-1z",
+      right: "m9 6 6 6-6 6",
+      left: "m15 6-6 6 6 6",
+      next: "M5 12h14m-6-6 6 6-6 6",
+      plus: "M12 4v16M4 12h16",
+      close: "M6 6l12 12M18 6 6 18",
+      check: "m4 12 5 5 11-11",
+      moon: "M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z",
+      sun: "M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4",
+      models: "m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5",
+      channel: "M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0zM12 18v4",
+      screen: "M3 4h18v13H3zM8 21h8m-4-4v4",
+      refresh: "M3 11a9 9 0 0 1 15-6l3 3m0-6v6h-6m6 5a9 9 0 0 1-15 6l-3-3m0 6v-6h6",
+      edit: "M4 16 17 3l4 4L8 20l-5 1zM14 6l4 4",
+      eye: "M2 12Q12-4 22 12 12 28 2 12M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
+      off: "M3 3l18 18M9 5q7-2 13 7l-3 4M5 7l-3 5q6 9 14 7",
+      sort: "M7 3v18m-4-4 4 4 4-4M17 21V3m-4 4 4-4 4 4",
+      note: "M4 3h16v18H4zM8 8h8m-8 4h8m-8 4h4",
+    };
+    const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[n]}"/></svg>`;
+    const brand = `<svg viewBox="0 0 128 128"><rect x="3" y="3" width="122" height="122" rx="32" fill="#b84f2e" stroke="none"/><path stroke="#fff2dc" stroke-width="9" d="M73 25A40 40 0 1 0 103 73M44 64a20 20 0 1 0 20-20"/><path fill="#fff2dc" d="M94 17Q95 37 114 38Q95 40 94 59Q92 40 74 38Q92 37 94 17"/></svg>`;
+    $("#brand").outerHTML = brand;
+    const plans = [
+      ["概览清单", "先确认新会话默认模型，再管理完整列表。"],
+      ["双栏检查器", "左侧切换模型，右侧连续调整参数，无需反复开关弹窗。"],
+      ["模型卡片", "以卡片展示能力和来源，适合少量模型。"],
+      ["渠道目录", "按接入渠道浏览，连接信息和所属模型放在一起。"],
+      ["状态看板", "按可见性分栏，拖动卡片改变状态。"],
+      ["能力矩阵", "横向对比规格，点击表头按上下文或名称排序。"],
+      ["快捷面板", "搜索后用 ↑ ↓ 定位，按 Enter 设为默认，星标保留常用模型。"],
+      ["常用优先", "收藏放在上层，完整目录留在下方。"],
+      ["就地展开", "点击一行就能编辑，保留上下模型作为参照。"],
+      ["选择器预览", "左边管理，右边实时查看会话中的模型菜单。"],
+    ];
+    const providers = ["DeepSeek", "OpenAI", "团队网关"],
+      colors = ["var(--blue)", "var(--good)", "var(--violet)"],
+      states = ["已启用", "已隐藏", "已停用"];
+    const logos = [
+      '<path fill="currentColor" stroke="none" d="M1 9q4-3 10 1l5 3q4 0 4-4l-3-2 1-4 3 3 3-2-1 6q-2 12-13 10Q4 19 1 9M7 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0" fill-rule="evenodd"/>',
+      Array.from(
+        { length: 6 },
+        (_, i) => `<path transform="rotate(${i * 60} 12 12)" d="M9 14V6a4.8 4.8 0 0 1 9-1"/>`,
+      ).join(""),
+      '<path d="m12 2 9 5v10l-9 5-9-5V7zm0 10 9-5M3 7l9 5v10"/>',
+    ];
+    const logo = (i, big = false) =>
+      `<span class="logo ${big ? "big" : ""}" style="--brand:${colors[i]}"><svg viewBox="0 0 24 24">${logos[i]}</svg></span>`;
+    const seed = [
+      ["DeepSeek V4.1 Flash", 0, "deepseek-flash", 1024, "中", 1, 0, 0],
+      ["DeepSeek V4.1 Pro", 0, "deepseek-pro", 1024, "高", 0, 0, 0],
+      ["GPT-5.4", 1, "gpt-5.4", 400, "高", 1, 0, 1],
+      ["GPT-5.4 mini", 1, "gpt-5.4-mini", 400, "中", 0, 0, 1],
+      ["Qwen3 Coder", 2, "qwen3-coder", 256, "关闭", 0, 0, 0],
+      ["GPT-5.3 Codex", 1, "gpt-5.3-codex", 400, "高", 0, 1, 1],
+      ["GLM-5", 2, "glm-5", 128, "中", 0, 2, 0],
+    ];
+    let plan = Math.max(0, Math.min(9, parseInt(location.hash.slice(1), 10) - 1 || 0)),
+      models,
+      def,
+      sel,
+      source,
+      filter,
+      q,
+      channels,
+      sort,
+      cursor,
+      expanded,
+      timer;
+    const num = (i) => String(i + 1).padStart(2, "0"),
+      btn = (a, t, c = "", tip = "") =>
+        `<button type="button" data-act="${a}" class="${c}" ${tip ? `title="${tip}" aria-label="${tip}"` : ""}>${t}</button>`,
+      ib = (a, n, t, c = "") => btn(a, icon(n), "icon " + c, t),
+      tag = (s, c = "") => `<span class="tag ${c}">${s}</span>`,
+      join = (a) => a.join(""),
+      grow = '<span class="grow"></span>',
+      empty = '<div class="empty">没有匹配的模型</div>',
+      cap = (m) => (m.k === 1024 ? "1M" : m.k + "K"),
+      fav = (m) => ib("fav:" + m.i, "star", m.f ? "取消收藏" : "收藏", m.f ? "gold" : ""),
+      badge = (m) => (m.i === def ? tag("默认", "hot") : ""),
+      status = (m) => `<span class="status dot ${m.s ? "muted" : "on"}">${states[m.s]}</span>`,
+      label = (m) => `<b>${m.name}</b>`,
+      nameBtn = (m) => btn("edit:" + m.i, label(m), "name"),
+      setBtn = (m) =>
+        btn(
+          "default:" + m.i,
+          m.i === def ? icon("check") + "新会话默认" : "设为默认",
+          m.i === def ? "active" : "btn",
+        );
+    let votes = {};
+    try {
+      votes = JSON.parse(localStorage.getItem("cosmos.center.review.v1")) || {};
+    } catch {}
+    function save() {
+      try {
+        localStorage.setItem("cosmos.center.review.v1", JSON.stringify(votes));
+      } catch {}
+      review();
+    }
+    function reset() {
+      models = seed.map(([name, p, id, k, e, f, s, v], i) => ({ name, p, id, k, e, f, s, v, i }));
+      def = 0;
+      switchTo(plan);
+    }
+    function switchTo(i) {
+      plan = (i + 10) % 10;
+      location.hash = num(plan);
+      q = "";
+      source = filter = -1;
+      sel = expanded = def;
+      channels = false;
+      sort = 0;
+      cursor = 0;
+      review();
+      render();
+      $("#tabs .current").scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    function review() {
+      const liked = votes[plan]?.liked;
+      $("#theme").innerHTML = icon(document.body.classList.contains("dark") ? "sun" : "moon");
+      $("#theme").title = "切换深浅色";
+      $("#count").textContent = Object.values(votes).filter((v) => v.liked || v.note).length || "";
+      $("#tabs").innerHTML = join(
+        plans.map(([n], i) =>
+          btn(
+            "plan:" + i,
+            `<code>${num(i)}</code>${n}${votes[i]?.liked ? " •" : ""}`,
+            plan === i ? "current" : "",
+          ),
+        ),
+      );
+      $("#review").innerHTML =
+        ib("prev", "left", "上一套 ←") +
+        `<b>${num(plan)}　${plans[plan][0]}</b>` +
+        ib("next", "right", "下一套 →") +
+        `<span class="muted">${plans[plan][1]}</span>` +
+        grow +
+        btn("like", icon("star") + (liked ? "已入选" : "入选"), liked ? "active" : "") +
+        btn("note", icon("edit") + (votes[plan]?.note ? "修改意见" : "写意见"));
+    }
+    function toast(t) {
+      clearTimeout(timer);
+      $("#toast").textContent = t;
+      timer = setTimeout(() => ($("#toast").textContent = ""), 2100);
+    }
+    function results() {
+      return models.filter(
+        (m) =>
+          (source < 0 || m.p === source) &&
+          (filter < 0 || (filter === 3 && m.f) || m.s === filter) &&
+          q
+            .trim()
+            .toLowerCase()
+            .split(/\s+/)
+            .every((w) => `${m.name} ${m.id} ${providers[m.p]}`.toLowerCase().includes(w)),
+      );
+    }
+    const options = (list, value) =>
+      join(list.map((n, i) => `<option value="${i}" ${i === value ? "selected" : ""}>${n}</option>`));
+    function tools() {
+      return `<div class="toolbar"><label class="search">${icon("search")}<input type="search" id="q" placeholder="搜索模型、ID 或渠道" aria-label="搜索模型"></label>${plan !== 3 ? `<select id="source" aria-label="渠道"><option value="-1">全部渠道</option>${options(providers, source)}</select>` : ""}${plan !== 4 ? `<select id="filter" aria-label="状态"><option value="-1">全部状态</option>${options([...states, "已收藏"], filter)}</select>` : ""}</div>`;
+    }
+    const art = `<svg class="art" viewBox="0 0 470 140" preserveAspectRatio="xMidYMid slice"><g transform="rotate(-23 235 70)" stroke-width=".8">${join(Array.from({ length: 26 }, (_, i) => `<ellipse cx="${258 + i * 2}" cy="${68 + i * 1.7}" rx="${64 + i * 6}" ry="${36 + i * 2.8}" opacity="${0.44 - i * 0.014}"/>`))}<circle cx="142" cy="70" r="4" fill="currentColor"/><circle cx="240" cy="7" r="2" fill="currentColor"/></g></svg>`;
+    function hero() {
+      let m = models[def];
+      return `<div class="hero">${art}<div class="grow"><div class="eyebrow">新会话默认模型</div><h2>${m.name}</h2><span class="muted">${providers[m.p]}　 /　${cap(m)} 上下文　 /　推理 · ${m.e}</span></div>${btn("pick", "更换模型 " + icon("right"), "btn")}</div>`;
+    }
+    const section = (t, n = "") => `<div class="section flex"><h3>${t}</h3><span class="muted">${n}</span></div>`;
+    function row(m, compact = false) {
+      return `<div class="row ${compact ? "compact" : ""} ${plan === 1 && m.i === sel ? "selected" : ""}">${logo(m.p)}<div class="grow">${nameBtn(m)}<small>${providers[m.p]}　·　${m.id}</small></div>${badge(m)}${compact ? (m.s ? tag(states[m.s]) : "") : `<span class="cap num">${cap(m)}</span><span class="level muted">推理 · ${m.e}</span>${status(m)}`}${fav(m)}${plan === 9 ? ib("visible:" + m.i, m.s ? "off" : "eye", m.s ? "启用" : "隐藏") : ib("edit:" + m.i, "right", "配置 " + m.name)}</div>`;
+    }
+    const list = (a, compact = false) => `<div class="box">${join(a.map((m) => row(m, compact))) || empty}</div>`;
+    function tile(m) {
+      return `<div class="box tile ${def === m.i ? "featured" : ""}" style="--brand:${colors[m.p]}" draggable="${plan === 4}" data-index="${m.i}"><div class="flex">${logo(m.p, plan !== 4)}<span class="muted">${providers[m.p]}</span>${grow}${badge(m)}${fav(m)}</div><div>${nameBtn(m)}<small>${m.id}</small></div><div class="flex wrap">${tag(cap(m) + " 上下文")}${tag("推理 · " + m.e)}${m.v ? tag("视觉") : ""}</div>${plan === 4 ? `<select aria-label="模型状态" data-state="${m.i}">${options(states, m.s)}</select>` : `<footer class="flex">${status(m)}${grow}${btn("edit:" + m.i, "配置 " + icon("right"), "btn")}</footer>`}</div>`;
+    }
+    function editor(m) {
+      return `<form class="stack editor" data-index="${m.i}"><div class="flex">${logo(m.p, true)}<div class="grow"><h3>${m.name}</h3><code>${m.id}</code></div>${fav(m)}</div><div class="field">可见性<select name="state" ${m.i === def ? "disabled" : ""}>${options(states, m.s)}</select>${m.i === def ? "<small>更换默认模型后可以隐藏或停用此项。</small>" : ""}</div><label>上下文长度（K）<input required type="number" name="context" min="1" max="${seed[m.i][3]}" value="${m.k}"></label><label>默认推理强度<select name="effort">${["关闭", "低", "中", "高"].map((e) => `<option ${m.e === e ? "selected" : ""}>${e}</option>`).join("")}</select></label><div class="flex wrap">${setBtn(m)}${grow}${btn("auto:" + m.i, "恢复自动")}<button class="primary">保存</button></div></form>`;
+    }
+    function picker() {
+      let visible = models.filter((m) => !m.s);
+      return `<div class="box popup"><b>选择模型</b>${join(
+        ["我的收藏", ...providers].map((t, i) => {
+          let a = visible.filter((m) => (i ? !m.f && m.p === i - 1 : m.f));
+          return a.length
+            ? `<small>${t}</small>` +
+                join(
+                  a.map((m) =>
+                    btn(
+                      "default:" + m.i,
+                      logo(m.p) + m.name + grow + (def === m.i ? icon("check") : ""),
+                      def === m.i ? "active" : "",
+                    ),
+                  ),
+                )
+            : "";
+        }),
+      )}</div>`;
+    }
+    function matrix(a) {
+      a.sort((a, b) => Math.sign(sort) * (Math.abs(sort) === 1 ? a.name.localeCompare(b.name) : a.k - b.k));
+      return `<div class="box scroll"><table><thead><tr><th>${btn("sort:1", "模型" + icon("sort"))}</th><th>渠道</th><th>${btn("sort:2", "上下文" + icon("sort"))}</th><th>视觉</th><th>推理</th><th>状态</th><th>收藏</th></tr></thead><tbody>${join(a.map((m) => `<tr><td>${nameBtn(m)} ${badge(m)}</td><td>${providers[m.p]}</td><td>${cap(m)}<div class="meter"><div style="width:${m.k / 10.24}%"></div></div></td><td>${m.v ? icon("check") : "—"}</td><td>${m.e}</td><td>${status(m)}</td><td>${fav(m)}</td></tr>`))}</tbody></table>${a.length ? "" : empty}</div>`;
+    }
+    function layout() {
+      const a = results(),
+        t = tools();
+      switch (plan) {
+        case 0:
+          return hero() + t + list(a);
+        case 1: {
+          if (a.length && !a.includes(models[sel])) sel = a[0].i;
+          return (
+            t +
+            (a.length
+              ? `<div class="split">${list(a, true)}<div class="box pad">${editor(models[sel])}</div></div>`
+              : empty)
+          );
+        }
+        case 2:
+          return t + `<div class="grid">${join(a.map(tile)) || empty}</div>`;
+        case 3:
+          return `<div class="folder"><nav class="box pad"><small>接入渠道</small>${join(["全部模型", ...providers].map((n, i) => btn("source:" + (i - 1), (i ? logo(i - 1) : icon("models")) + n + grow + (i ? models.filter((m) => m.p === i - 1).length : models.length), source === i - 1 ? "active" : "")))}${btn("channels", icon("channel") + "管理连接", "btn")}</nav><div><div class="flex">${source < 0 ? "<h2>全部模型</h2>" : logo(source, true) + `<h2>${providers[source]}</h2>`}${grow}<span class="on dot">${source < 0 ? "3 个渠道已连接" : "已连接"}</span></div>${t}${list(a)}</div></div>`;
+        case 4:
+          return (
+            t +
+            `<div class="grid lanegrid">${join(
+              states.map((s, i) => {
+                let rows = a.filter((m) => m.s === i);
+                return `<div class="lane" data-lane="${i}"><div class="flex pad"><b class="dot ${i === 0 ? "on" : ""}">${s}</b>${grow}${rows.length}</div>${join(rows.map(tile)) || '<div class="empty">拖到这里</div>'}</div>`;
+              }),
+            )}</div>`
+          );
+        case 5:
+          return t + matrix(a);
+        case 6:
+          return `<div class="command box">${t}${join(a.map((m, i) => `<div class="row ${cursor === i ? "selected" : ""}">${logo(m.p)}<div class="grow">${nameBtn(m)}</div>${badge(m)}${m.s ? tag(states[m.s]) : ""}<span class="muted hide">${cap(m)} · ${providers[m.p]}</span>${fav(m)}${ib("default:" + m.i, "check", "设为默认")}</div>`)) || empty}<div class="section muted">　↑ ↓ 选择　　Enter 设为默认　　点击名称配置参数</div></div>`;
+        case 7: {
+          let top = a.filter((m) => m.f);
+          return (
+            section("我的收藏", top.length) +
+            `<div class="grid shelf">${join(top.map(tile)) || "<small>点击星标，把常用模型放在这里。</small>"}</div>` +
+            t +
+            section("其他模型") +
+            list(a.filter((m) => !m.f))
+          );
+        }
+        case 8:
+          return (
+            t +
+            `<div class="box">${join(a.map((m) => `<details data-expand="${m.i}" ${expanded === m.i ? "open" : ""}><summary class="row">${logo(m.p)}<b class="grow">${m.name}</b>${badge(m)}<span class="muted hide">${providers[m.p]}　 /　${cap(m)}</span>${status(m)}${icon("right")}</summary><div class="inner">${editor(m)}</div></details>`)) || empty}</div>`
+          );
+        case 9:
+          return `<div class="split" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr))"><div>${t}${list(a, true)}</div><div class="phone"><h3>会话菜单预览</h3><small>点眼睛改变可见性，点右侧模型设为默认。</small>${picker()}</div></div>`;
+      }
+    }
+    function channelPage() {
+      return `<div class="stack">${join(providers.map((n, i) => `<div class="box pad"><div class="flex wrap">${logo(i, true)}<div class="grow"><h3>${n}</h3><small>${["API Key · •••• 2481", "订阅账号 · demo@example.com", "兼容 API · gateway.example.com"][i]}</small></div><span class="on dot">已连接</span>${btn("browse:" + i, models.filter((m) => m.p === i).length + " 个模型 " + icon("right"), "btn")}</div></div>`))}<small>演示渠道与规格仅供评审，不会读取密钥或发起网络请求。</small></div>`;
+    }
+    function render() {
+      const m = models[def];
+      $("#side").innerHTML =
+        `<div class="brand">${brand}<b>Cosmos</b></div><div class="muted">设置　 /　模型中心</div>${btn("models", icon("models") + "模型管理", channels ? "" : "active")}${btn("channels", icon("channel") + "渠道与账号", channels ? "active" : "")}${btn("pick", icon("check") + "新会话默认")}<div class="host flex">${icon("screen")}<div>此电脑<small class="on dot">已连接</small></div></div>`;
+      $("#content").innerHTML =
+        `<div class="title"><div class="grow"><h1>${channels ? "渠道与账号" : "模型中心"}</h1><p>${channels ? "此电脑 · 连接凭据保存在当前主机" : `此电脑　·　${models.filter((m) => !m.s).length} 个可选模型　·　3 个渠道`}</p></div>${btn(channels ? "models" : "channels", icon(channels ? "models" : "channel") + (channels ? "模型" : "渠道"), "btn")}${channels ? "" : ib("refresh", "refresh", "模拟刷新模型") + btn("pick", plan === 0 ? icon("eye") + "选择器预览" : "默认模型 " + icon("right"), "primary")}</div>` +
+        (channels ? channelPage() : `<div id="layout">${layout()}</div>`);
+      if ($("#q")) $("#q").value = q;
+    }
+    function show(title, html) {
+      modal.innerHTML =
+        `<div class="flex"><h2 class="grow">${title}</h2>${ib("close", "close", "关闭")}</div>` + html;
+      modal.showModal();
+    }
+    function changeState(i, s) {
+      if (i === def && s) {
+        toast("请先更换新会话默认模型");
+        render();
+        return;
+      }
+      models[i].s = s;
+      render();
+    }
+    function feedback() {
+      return plans
+        .map(([n], i) =>
+          votes[i]?.liked || votes[i]?.note
+            ? `${num(i)} ${n}${votes[i].liked ? " ★" : ""}：${votes[i].note || "入选"}`
+            : "",
+        )
+        .filter(Boolean)
+        .join("\n");
+    }
+    document.addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-act]");
+      if (!b) return;
+      const [act, val] = b.dataset.act.split(":"),
+        i = Number(val),
+        m = models[i];
+      switch (act) {
+        case "plan":
+          return switchTo(i);
+        case "prev":
+          return switchTo(plan - 1);
+        case "next":
+          return switchTo(plan + 1);
+        case "theme":
+          document.body.classList.toggle("dark");
+          return review();
+        case "reset":
+          reset();
+          return toast("演示已重置，评审意见保留");
+        case "like":
+          votes[plan] ??= {};
+          votes[plan].liked = !votes[plan].liked;
+          return save();
+        case "note":
+          show(
+            num(plan) + "　" + plans[plan][0],
+            `<div class="stack"><textarea rows="6" id="note" placeholder="想保留什么？哪些地方需要调整？"></textarea>${btn("saveNote", "保存意见", "primary")}</div>`,
+          );
+          $("#note").value = votes[plan]?.note || "";
+          return;
+        case "saveNote":
+          votes[plan] ??= {};
+          votes[plan].note = $("#note").value.trim();
+          save();
+          return modal.close();
+        case "notes":
+          show(
+            "评审意见",
+            `<div class="stack"><small>用「入选」标记方案，也可以逐套写意见。复制后发给我即可。</small><textarea readonly id="summary" rows="8" placeholder="还没有记录"></textarea>${btn("copy", "复制评审意见", "primary")}</div>`,
+          );
+          $("#summary").value = feedback();
+          return;
+        case "copy":
+          $("#summary").select();
+          try {
+            await navigator.clipboard.writeText(feedback());
+            b.textContent = "已复制";
+          } catch {
+            b.textContent = document.execCommand("copy") ? "已复制" : "请按 Ctrl / ⌘ + C 复制";
+          }
+          return;
+        case "models":
+        case "channels":
+          channels = act === "channels";
+          break;
+        case "browse":
+          channels = false;
+          q = "";
+          filter = -1;
+          source = i;
+          break;
+        case "source":
+          source = i;
+          break;
+        case "refresh":
+          return toast("演示目录已刷新 · 共 7 个模型");
+        case "close":
+          return modal.close();
+        case "pick":
+          return show("新会话默认模型", picker());
+        case "sort":
+          sort = sort === i ? -i : i;
+          break;
+        case "edit":
+          if (plan === 1) {
+            sel = i;
+            break;
+          }
+          return show("模型设置", editor(m));
+        case "auto": {
+          let form = b.closest("form");
+          form.elements.context.value = seed[i][3];
+          form.elements.effort.value = seed[i][4];
+          return;
+        }
+        case "fav":
+          m.f = !m.f;
+          if (modal.open) {
+            b.classList.toggle("gold");
+            b.title = m.f ? "取消收藏" : "收藏";
+          }
+          break;
+        case "default":
+          if (m.s) {
+            toast("请先启用模型");
+            return;
+          }
+          def = i;
+          modal.close();
+          toast("新会话默认模型：" + m.name);
+          break;
+        case "visible":
+          return changeState(i, m.s ? 0 : 1);
+      }
+      render();
+    });
+    document.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const f = e.target,
+        m = models[f.dataset.index];
+      m.k = Number(f.elements.context.value);
+      m.e = f.elements.effort.value;
+      m.s = Number(f.elements.state.value);
+      modal.close();
+      render();
+      toast("演示设置已保存");
+    });
+    document.addEventListener("input", (e) => {
+      if (e.target.id !== "q" || e.isComposing) return;
+      q = e.target.value;
+      cursor = 0;
+      const el = e.target.closest(".toolbar");
+      const temp = document.createElement("div");
+      temp.innerHTML = layout();
+      temp.querySelector(".toolbar").replaceWith(el);
+      $("#layout").replaceChildren(...temp.childNodes);
+      $("#q").focus();
+    });
+    document.addEventListener("change", (e) => {
+      let el = e.target;
+      if (el.dataset.state) return changeState(+el.dataset.state, +el.value);
+      if (el.id === "source") source = +el.value;
+      else if (el.id === "filter") filter = +el.value;
+      else return;
+      cursor = 0;
+      render();
+    });
+    document.addEventListener(
+      "toggle",
+      (e) => {
+        if (e.target.tagName !== "DETAILS") return;
+        const d = e.target;
+        if (d.open) {
+          expanded = +d.dataset.expand;
+          document.querySelectorAll("details[open]").forEach((el) => {
+            if (el !== d) el.open = false;
+          });
+        } else if (expanded === +d.dataset.expand) expanded = -1;
+      },
+      true,
+    );
+    document.addEventListener("dragstart", (e) => {
+      const card = e.target.closest("[draggable=true]");
+      if (card) e.dataTransfer.setData("text/plain", card.dataset.index);
+    });
+    document.addEventListener("dragover", (e) => {
+      if (e.target.closest("[data-lane]")) e.preventDefault();
+    });
+    document.addEventListener("drop", (e) => {
+      const lane = e.target.closest("[data-lane]"),
+        v = e.dataTransfer.getData("text/plain");
+      if (lane && /^\d$/.test(v) && models[v]) {
+        e.preventDefault();
+        changeState(+v, +lane.dataset.lane);
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (modal.open || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+      const k = e.key;
+      if (
+        plan === 6 &&
+        !channels &&
+        ["ArrowUp", "ArrowDown", "Enter"].includes(k) &&
+        ["BODY", "INPUT"].includes(e.target.tagName)
+      ) {
+        const a = results();
+        if (!a.length) return;
+        e.preventDefault();
+        cursor = (cursor + a.length + (k === "ArrowUp" ? -1 : k === "ArrowDown" ? 1 : 0)) % a.length;
+        if (k === "Enter") return $(`[data-act="default:${a[cursor].i}"]`).click();
+        render();
+        $("#q").focus();
+        return;
+      }
+      if (!e.target.matches("input,textarea,select") && ["ArrowLeft", "ArrowRight"].includes(k))
+        switchTo(plan + (k === "ArrowLeft" ? -1 : 1));
+    });
+    window.addEventListener("hashchange", () => {
+      let i = Number(location.hash.slice(1)) - 1;
+      if (Number.isInteger(i) && i >= 0 && i < 10 && i !== plan) switchTo(i);
+    });
+    reset();
+  </script>
+</html>

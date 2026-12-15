@@ -228,16 +228,19 @@ impl Desk {
                     .insert((n, id.clone()), std::mem::take(&mut d.images));
             }
             if self.host == n && self.id == *id {
-                promote = Some(id.clone());
+                promote = Some((id.clone(), d.sending));
             }
             false
         });
         if dirty {
             self.persist_blanks();
         }
-        if let Some(id) = promote {
+        if let Some((id, sending)) = promote {
             self.id.clear();
             self.act(Do::Select(n, id), win, cx);
+            if sending {
+                self.promoted = Some(std::time::Instant::now());
+            }
         }
     }
     pub fn resume_blank(&self, n: usize) -> bool {

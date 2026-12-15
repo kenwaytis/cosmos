@@ -7,16 +7,17 @@ url = "https://api.deepseek.com/chat/completions"
 key_env = "DEEPSEEK_API_KEY"
 # extra = { temperature = 0.2 }
 
-[[models]]
-name = "OpenAI"
-id = "gpt-4.1"
-url = "https://api.openai.com/v1/chat/completions"
-key_env = "OPENAI_API_KEY"
+# Optional examples: uncomment only the model you use.
+# [[models]]
+# name = "OpenAI"
+# id = "gpt-4.1"
+# url = "https://api.openai.com/v1/chat/completions"
+# key_env = "OPENAI_API_KEY"
 
-[[models]]
-name = "Local"
-id = "qwen3:8b"
-url = "http://127.0.0.1:11434/v1/chat/completions"
+# [[models]]
+# name = "Local"
+# id = "qwen3:8b"
+# url = "http://127.0.0.1:11434/v1/chat/completions"
 
 # stream_usage = false  # for servers which reject stream_options
 
