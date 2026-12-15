@@ -516,11 +516,13 @@ impl Desk {
             .child(label(clock(e.at), p.foreground.muted).flex_shrink_0());
         let actions = row()
             .gap_1()
-            .child(
-                self.button(("copy", ix), I::Copy, "", Do::Copy(text.to_owned()), cx)
-                    .h(px(24.))
-                    .px_1(),
-            )
+            .when(!text.is_empty(), |d| {
+                d.child(
+                    self.button(("copy", ix), I::Copy, "", Do::Copy(text.to_owned()), cx)
+                        .h(px(24.))
+                        .px_1(),
+                )
+            })
             .when(e.id > 0, |d| {
                 d.child(
                     self.button(
@@ -569,7 +571,7 @@ impl Desk {
                         .min_w_0()
                         .items_end()
                         .gap_1()
-                        .child(body)
+                        .when(!text.is_empty(), |d| d.child(body))
                         .child(actions),
                 )
             } else {

@@ -268,22 +268,66 @@ impl Desk {
                     .child(grow()),
             );
         }
-        let count = self
-            .blank()
-            .map(|d| &d.images)
-            .or_else(|| self.images.get(&(self.host, self.id.clone())))
-            .map_or(0, Vec::len);
-        if count > 0 {
-            area = area.child(
-                row()
-                    .gap_2()
-                    .child(
-                        label(format!("{} × {count}", tr("Image")), p.accent.text).flex_shrink_0(),
-                    )
-                    .child(self.button("clear-images", I::X, "Remove", Do::ClearImages, cx)),
-            );
+        if self.attaching() {
+            area = area.child(label(tr("Adding images…"), p.foreground.muted));
+        }
+        if !self.attached().is_empty() {
+            let mut strip = row()
+                .id("draft-images")
+                .w_full()
+                .gap_2()
+                .overflow_x_scroll();
+            for index in 0..self.attached().len() {
+                let src = crate::media::Source::Draft(
+                    self.host,
+                    self.id.clone(),
+                    self.attachments.revision,
+                    index,
+                );
+                let muted = p.foreground.muted;
+                strip = strip.child(
+                    div()
+                        .relative()
+                        .flex_shrink_0()
+                        .size(px(80.))
+                        .rounded_lg()
+                        .overflow_hidden()
+                        .bg(p.surface.input)
+                        .child(
+                            img(Self::picture(Some(src.clone()), cx.weak_entity()))
+                                .id(("draft-image", index))
+                                .size_full()
+                                .object_fit(ObjectFit::Contain)
+                                .cursor_pointer()
+                                .with_loading(move || label(tr("Image"), muted).into_any_element())
+                                .with_fallback(move || {
+                                    label(tr("Invalid or oversized image"), muted)
+                                        .into_any_element()
+                                })
+                                .on_click(cx.listener(move |d, _, _, cx| d.zoom(&src, cx))),
+                        )
+                        .child(
+                            self.button(
+                                ("remove-image", index),
+                                I::X,
+                                "",
+                                Do::RemoveImage(index),
+                                cx,
+                            )
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .size(px(24.))
+                            .px_0()
+                            .bg(p.surface.canvas)
+                            .rounded_full(),
+                        ),
+                );
+            }
+            area = area.child(strip);
         }
         let input = col()
+            .capture_action(cx.listener(Self::paste_image))
             // Textarea consumes ↑ as MoveUp before key-down bubbles to the desk.
             .capture_action(cx.listener(|s, _: &gpui_component::input::MoveUp, w, cx| {
                 if s.menu == Menu::Closed
@@ -1086,6 +1130,31 @@ impl Render for Desk {
                     .child(div().h(px(offset * remaining)).min_h_0());
             }
             main = main.child(header).child(body);
+            if self.accepts_images() && self.menu == Menu::Closed && self.media.zoom.is_none() {
+                main = main
+                    .relative()
+                    .on_drop(cx.listener(|desk, paths: &ExternalPaths, _, cx| {
+                        desk.attach(
+                            (desk.host, desk.id.clone()),
+                            crate::attachments::Input::Paths(paths.0.to_vec()),
+                            cx,
+                        );
+                    }))
+                    .child(
+                        col()
+                            .absolute()
+                            .inset_0()
+                            .items_center()
+                            .justify_center()
+                            .opacity(0.)
+                            .drag_over::<ExternalPaths>(|style, _, _, _| style.opacity(1.))
+                            .bg(p.surface.canvas.opacity(0.88))
+                            .border_2()
+                            .border_color(p.accent.fill)
+                            .rounded(px(PAGE_RADIUS))
+                            .child(label(tr("Drop to attach images"), p.accent.text)),
+                    );
+            }
         } else {
             header = header
                 .child(grow().child(tr("Overview")))

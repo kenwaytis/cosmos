@@ -13,6 +13,7 @@ pub type Connection = Arc<tokio::sync::Mutex<Option<Client>>>;
 pub enum Source {
     Host(usize, String, ImageRef),
     Web(reqwest::Url),
+    Draft(usize, String, u64, usize),
 }
 impl Source {
     pub fn markdown(host: usize, id: &str, url: &str) -> Option<Self> {
@@ -21,9 +22,15 @@ impl Source {
             Target::Path(path) => Some(Self::Host(host, id.into(), ImageRef::Workspace(path))),
         }
     }
-    async fn bytes(self, host: Host, connection: Connection) -> Result<Vec<u8>> {
-        match self {
-            Self::Web(url) => download(url).await,
+    async fn bytes(
+        self,
+        host: Host,
+        connection: Connection,
+        local: Option<String>,
+    ) -> Result<Vec<u8>> {
+        let data = match self {
+            Self::Draft(..) => local.context("Missing image")?,
+            Self::Web(url) => return download(url).await,
             Self::Host(_, id, source) => {
                 let mut slot = connection.lock().await;
                 // Only return the client after reading a complete reply. Cancellation
@@ -41,11 +48,11 @@ impl Source {
                     *slot = Some(client);
                 }
                 drop(slot);
-                let data = response?.text;
-                let (_, s) = data.split_once(";base64,").context("Missing image")?;
-                Ok(base64::engine::general_purpose::STANDARD.decode(s)?)
+                response?.text
             }
-        }
+        };
+        let (_, s) = data.split_once(";base64,").context("Missing image")?;
+        Ok(base64::engine::general_purpose::STANDARD.decode(s)?)
     }
 }
 
@@ -181,7 +188,15 @@ impl Desk {
             return None;
         }
         let src = src.clone();
+        let mut local = None;
         let n = match &src {
+            Source::Draft(n, id, revision, index) => {
+                if *n != self.host || *id != self.id || *revision != self.attachments.revision {
+                    return None;
+                }
+                local = Some(self.attached().get(*index)?.clone());
+                *n
+            }
             Source::Host(n, ..) if !self.machines[*n].online => return None,
             Source::Host(n, ..) => *n,
             Source::Web(_) => self.host,
@@ -191,9 +206,11 @@ impl Desk {
         self.media.pending.push(src.clone());
         let fetch = src.clone();
         let task = self.pool.runtime.spawn(async move {
-            let bytes =
-                tokio::time::timeout(Duration::from_secs(20), fetch.bytes(host, connection))
-                    .await??;
+            let bytes = tokio::time::timeout(
+                Duration::from_secs(20),
+                fetch.bytes(host, connection, local),
+            )
+            .await??;
             tokio::task::spawn_blocking(move || {
                 Ok::<_, anyhow::Error>(Loaded {
                     thumb: decode(&bytes, false)?,

@@ -571,3 +571,5 @@ Changes|更改|變更|変更
 Staged changes|已暂存的更改|已暫存的變更|ステージ済みの変更
 History|提交历史|提交歷史|コミット履歴
 Stage changes and enter a commit message first|请先暂存更改并填写提交信息|請先暫存變更並填寫提交訊息|変更をステージしてコミットメッセージを入力してください
+Drop to attach images|松开以添加图片附件|放開以加入圖片附件|ドロップして画像を添付
+Adding images…|正在添加图片…|正在加入圖片…|画像を追加中…

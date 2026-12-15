@@ -646,7 +646,6 @@ pub fn clip(s: &str, n: usize) -> String {
 
 /// Load local image bytes once. History must not silently change when files do.
 pub fn image_url(path: &std::path::Path) -> Result<Option<String>> {
-    use base64::Engine;
     use std::io::Read;
     if !path.is_file() {
         return Ok(None);
@@ -654,8 +653,24 @@ pub fn image_url(path: &std::path::Path) -> Result<Option<String>> {
     let mut f = fs::File::open(path)?;
     let mut head = [0; 12];
     let count = f.read(&mut head)?;
-    if count < 8 {
+    if image_mime(&head[..count]).is_none() {
         return Ok(None);
+    }
+    ensure!(
+        f.metadata()?.len() <= MAX_IMAGE_BYTES as u64,
+        "Image exceeds 8 MiB"
+    );
+    let mut bytes = head[..count].to_vec();
+    f.take((MAX_IMAGE_BYTES + 1 - count) as u64)
+        .read_to_end(&mut bytes)?;
+    image_data_url(&bytes)
+}
+
+const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+
+fn image_mime(head: &[u8]) -> Option<&'static str> {
+    if head.len() < 8 {
+        return None;
     }
     let mime = if head.starts_with(b"\x89PNG\r\n\x1a\n") {
         "png"
@@ -663,16 +678,21 @@ pub fn image_url(path: &std::path::Path) -> Result<Option<String>> {
         "jpeg"
     } else if head.starts_with(b"GIF8") {
         "gif"
-    } else if head.starts_with(b"RIFF") && head.ends_with(b"WEBP") {
+    } else if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP") {
         "webp"
     } else {
+        return None;
+    };
+    Some(mime)
+}
+
+/// Encode clipboard and local images with the same signature and size checks.
+pub fn image_data_url(bytes: &[u8]) -> Result<Option<String>> {
+    use base64::Engine;
+    let Some(mime) = image_mime(bytes) else {
         return Ok(None);
     };
-    const MAX: usize = 8 * 1024 * 1024;
-    ensure!(f.metadata()?.len() <= MAX as u64, "Image exceeds 8 MiB");
-    let mut bytes = head[..count].to_vec();
-    f.take((MAX + 1 - count) as u64).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() <= MAX, "Image exceeds 8 MiB");
+    ensure!(bytes.len() <= MAX_IMAGE_BYTES, "Image exceeds 8 MiB");
     Ok(Some(format!(
         "data:image/{mime};base64,{}",
         base64::engine::general_purpose::STANDARD.encode(bytes)

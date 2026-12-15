@@ -3,6 +3,7 @@ const CUSTOM_TITLE_BAR: bool = cfg!(any(windows, target_os = "linux"));
 const WINDOW_TITLE: &str = concat!("Cosmos ", env!("CARGO_PKG_VERSION"));
 
 mod appearance;
+mod attachments;
 mod drafts;
 mod theme;
 mod updates;
@@ -67,7 +68,7 @@ enum Do {
     Create(usize, String),
     Pick,
     Attach,
-    ClearImages,
+    RemoveImage(usize),
     Language(String),
     Login(String),
     Manage(String, String),
@@ -185,6 +186,7 @@ struct Desk {
     field: Entity<InputState>,
     settings: Settings,
     key: Entity<InputState>,
+    attachments: attachments::Attachments,
     images: HashMap<(usize, String), Vec<String>>,
     recalling: HashSet<(usize, String)>,
     directory: Option<cosmos_agent::Directory>,
@@ -367,6 +369,7 @@ impl Desk {
                     .masked(true)
                     .placeholder(tr("DeepSeek API Key"))
             }),
+            attachments: Default::default(),
             images: HashMap::new(),
             recalling: HashSet::new(),
             directory: None,
@@ -423,9 +426,13 @@ impl Desk {
         cx: &mut Context<Self>,
     ) {
         if !images.is_empty() {
+            self.attachments.revision += 1;
             let saved = self.images.entry(key.clone()).or_default();
             images.append(saved);
             *saved = images;
+        }
+        if text.is_empty() {
+            return;
         }
         if self.host == key.0 && self.id == key.1 {
             let draft = self.editor.read(cx).value();
@@ -912,72 +919,14 @@ impl Desk {
                 });
                 cx.spawn(async move |this, cx| {
                     if let Ok(Ok(Some(paths))) = paths.await {
-                        if paths.len() > 8 {
-                            let _ = this.update(cx, |desk, cx| {
-                                desk.error = tr("Invalid or oversized image").into();
-                                cx.notify()
-                            });
-                            return;
-                        }
-                        let urls = cx
-                            .background_executor()
-                            .spawn(async move {
-                                paths
-                                    .iter()
-                                    .map(|p| {
-                                        cosmos_agent::image_url(p).and_then(|url| {
-                                            url.ok_or_else(|| {
-                                                anyhow::anyhow!("Invalid or oversized image")
-                                            })
-                                        })
-                                    })
-                                    .collect::<anyhow::Result<Vec<_>>>()
-                            })
-                            .await;
                         let _ = this.update(cx, |desk, cx| {
-                            match urls {
-                                Ok(urls) => {
-                                    if desk.recalling.contains(&key) {
-                                        desk.error = tr("Recall in progress").into();
-                                        cx.notify();
-                                        return;
-                                    }
-                                    let blank = desk.blanks.get_mut(&key.1);
-                                    let project = blank.is_some();
-                                    let saved = match blank {
-                                        Some(d) => &mut d.images,
-                                        None => desk.images.entry(key).or_default(),
-                                    };
-                                    if saved.len() + urls.len() > 8
-                                        || saved.iter().chain(&urls).map(String::len).sum::<usize>()
-                                            > 24 * 1024 * 1024
-                                    {
-                                        desk.error = tr("Invalid or oversized image").into()
-                                    } else {
-                                        saved.extend(urls);
-                                        if project {
-                                            desk.persist_blanks();
-                                        }
-                                    }
-                                }
-                                Err(e) => desk.error = diagnostic(&e.to_string()),
-                            }
-                            cx.notify()
+                            desk.attach(key, attachments::Input::Paths(paths), cx);
                         });
                     }
                 })
                 .detach();
             }
-            Do::ClearImages => {
-                if let Some(d) = self.blanks.get_mut(&self.id) {
-                    if !d.sending {
-                        d.images.clear();
-                        self.persist_blanks();
-                    }
-                } else {
-                    self.images.remove(&(self.host, self.id.clone()));
-                }
-            }
+            Do::RemoveImage(index) => self.remove_image(index),
             Do::Select(n, id) => {
                 self.reset_key(win, cx);
                 self.jump = None;
@@ -1206,7 +1155,10 @@ impl Desk {
             }
             Do::Recall(key) => {
                 let k = (self.host, self.id.clone());
-                if self.recalling.contains(&k) || !self.machines[self.host].online {
+                if self.attaching()
+                    || self.recalling.contains(&k)
+                    || !self.machines[self.host].online
+                {
                     return;
                 }
                 let images = self.images.get(&k).map(Vec::as_slice).unwrap_or_default();
@@ -1226,7 +1178,7 @@ impl Desk {
                     return;
                 }
                 let value = self.editor.read(cx).value().trim().to_owned();
-                if value.is_empty() || !self.machines[self.host].online {
+                if self.attaching() || !self.machines[self.host].online {
                     return;
                 }
                 let (mode, text) = if let Some(cmd) = value.strip_prefix('!') {
@@ -1234,7 +1186,7 @@ impl Desk {
                 } else {
                     (if steer { "steer" } else { "follow" }, value)
                 };
-                if text.is_empty() {
+                if text.is_empty() && (mode == "shell" || self.attached().is_empty()) {
                     return;
                 }
                 if self.blank().is_some() {
@@ -1245,6 +1197,9 @@ impl Desk {
                 let images = if mode == "shell" {
                     vec![]
                 } else {
+                    if !self.attached().is_empty() {
+                        self.attachments.revision += 1;
+                    }
                     self.images
                         .remove(&(self.host, self.id.clone()))
                         .unwrap_or_default()

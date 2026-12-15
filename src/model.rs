@@ -28,7 +28,10 @@ fn message(e: &Entry, role: &str, vision: bool) -> Value {
     let imgs = images(e);
     if !imgs.is_empty() {
         if vision {
-            let mut parts = vec![json!({"type":"text","text":e.text})];
+            let mut parts = Vec::new();
+            if !e.text.trim().is_empty() {
+                parts.push(json!({"type":"text","text":e.text}));
+            }
             parts.extend(
                 imgs.into_iter()
                     .map(|url| json!({"type":"image_url","image_url":{"url":url}})),

@@ -1111,6 +1111,39 @@ done
 }
 
 #[test]
+fn image_only_start_and_submit_deliver_no_placeholder_text() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let lab = Lab::new(&format!(
+        "[[models]]\nname='fixture'\nid='fixture'\nurl='http://{}/chat'\nvision=true\n",
+        listener.local_addr().unwrap()
+    ));
+    let image = cosmos_agent::image_data_url(include_bytes!("../assets/cosmos.png"))
+        .unwrap()
+        .unwrap();
+    let id = "abcdef1234567890abcdef1234567890";
+    for op in ["start", "submit"] {
+        let mut request = json!({"op":op,"id":id,"mode":"follow","text":"","images":[]});
+        if op == "start" {
+            request["path"] = json!(lab.dir.path());
+            request["model"] = json!("fixture");
+        }
+        assert!(!lab.relay(request.clone()).error.is_empty());
+        request["images"] = json!([image]);
+        let reply = lab.relay(request);
+        assert!(reply.error.is_empty(), "{}", reply.error);
+        let body = respond(&listener, json!({"content":"ok"}));
+        let messages = body["messages"].as_array().unwrap();
+        let user = messages.iter().rev().find(|m| m["role"] == "user").unwrap();
+        assert_eq!(
+            user["content"],
+            json!([{"type":"image_url","image_url":{"url":image}}])
+        );
+        lab.run(&["watch", id]);
+        assert!(!lab.snapshot(id).sessions[0].title.is_empty());
+    }
+}
+
+#[test]
 fn image_requests_are_scoped_and_keep_sync_redacted() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let lab = Lab::new(&format!(

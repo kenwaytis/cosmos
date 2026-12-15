@@ -598,8 +598,14 @@ impl Engine {
         let mut start_hash = String::new();
         let initialization = match &req {
             Request::New { path, .. } | Request::Start { path, .. } => {
-                if let Request::Start { id, text, .. } = &req {
-                    ensure!(!text.trim().is_empty(), "empty message");
+                if let Request::Start {
+                    id, text, images, ..
+                } = &req
+                {
+                    ensure!(
+                        !text.trim().is_empty() || !images.is_empty(),
+                        "empty message"
+                    );
                     start_hash = context::fingerprint(&serde_json::to_string(&req)?);
                     if self.lock().store.published(id, &start_hash)? {
                         return Ok(Reply {
@@ -681,7 +687,10 @@ impl Engine {
                     r.id = id;
                     return Ok(r);
                 }
-                ensure!(!text.trim().is_empty(), "empty message");
+                ensure!(
+                    !text.trim().is_empty() || !images.is_empty(),
+                    "empty message"
+                );
                 ensure!(
                     matches!(mode.as_str(), "follow" | "steer" | "shell"),
                     "unknown mode"
@@ -775,7 +784,10 @@ impl Engine {
                     matches!(mode.as_str(), "steer" | "follow" | "compact" | "shell"),
                     "unknown mode"
                 );
-                ensure!(!text.trim().is_empty(), "empty message");
+                ensure!(
+                    !text.trim().is_empty() || !images.is_empty(),
+                    "empty message"
+                );
                 ensure!(
                     branch.is_none_or(|b| b == s.branch),
                     "Branch changed; review the new path before sending"

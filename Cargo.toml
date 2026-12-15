@@ -17,7 +17,7 @@ required-features = ["desktop"]
 
 [features]
 default = ["desktop"]
-desktop = ["dep:image", "dep:markdown", "dep:regex", "dep:percent-encoding", "dep:gpui", "dep:gpui_platform", "dep:gpui-component", "dep:gpui-base", "dep:gpui-kit-assets", "dep:async-channel", "dep:toml_edit", "dep:notify"]
+desktop = ["dep:arboard", "dep:image", "dep:markdown", "dep:regex", "dep:percent-encoding", "dep:gpui", "dep:gpui_platform", "dep:gpui-component", "dep:gpui-base", "dep:gpui-kit-assets", "dep:async-channel", "dep:toml_edit", "dep:notify"]
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
@@ -25,8 +25,11 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Threading", "Win32_UI_WindowsAndMessaging",
 ] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "3.7", optional = true, default-features = false, features = ["wayland-data-control"] }
+
 [dependencies]
-image = {version="0.25", optional=true, default-features=false, features=["png","jpeg","gif","webp"]}
+image = {version="0.25", optional=true, default-features=false, features=["png","jpeg","gif","webp","bmp","tiff"]}
 markdown = {version="1", optional=true}
 regex = {version="1", optional=true}
 percent-encoding = {version="2", optional=true}

@@ -385,7 +385,7 @@ impl Journal {
                 if start {
                     s.state = "running".into();
                     s.updated = at;
-                    if s.title == "New session" {
+                    if s.title == "New session" && !item.text.trim().is_empty() {
                         self.provisional_title = item.id == 1;
                         s.title = clip(item.text.lines().next().unwrap_or("").trim(), 80);
                     }
