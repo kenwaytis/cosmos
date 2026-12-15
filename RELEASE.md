@@ -1,19 +1,19 @@
-# Image Input and ChatGPT Usage Limits
+# Manage Sessions from the Sidebar
 
-**Cosmos 0.7.1** makes it easier to share screenshots and check ChatGPT subscription limits without leaving a conversation.
+**Cosmos 0.7.2** adds two actions to saved sessions in the left sidebar. Hover over a row to reveal them in place of the timestamp.
 
-- **Image input.** Paste a screenshot or drag image files into the conversation. Click a thumbnail to preview it or × to remove it. With an image-capable model, you can send images without adding text. External CLI agents remain text-only.
-- **Subscription limits.** In Cosmos Cell or Codex sessions, click the stacked icon below the composer. Authorize separately with the same ChatGPT account and workspace you use for chat. Cosmos does not read your CLI login. Credentials are stored on the session Host, so only authorize Hosts you trust. Disconnecting does not sign you out of chat.
-- **Desktop navigation.** Drag the inner edge of either sidebar to resize it. Session rows and collapsed project badges now show agent status consistently. Copy and fork actions sit below each user message on the right.
+- **Rename** with the pencil, then press Enter or click Save. Editing another session leaves your current conversation open.
+- **Delete** with the trash icon. Check the session title, Host and project before confirming. This permanently removes the session history, including its branches, but does not delete project files. Deleting the active session returns you to the workspace overview.
+- **Deletion safeguards.** Stop active work, clear queued messages and disconnect linked sessions first. If new messages arrive while the confirmation is open, review the session and try again.
 
-Host protocol v4 and journal v2 are unchanged from 0.7.0.
+Host protocol v4 and journal v2 are unchanged. Deletion requires a 0.7.2 Host.
 
-[中文使用指南](https://github.com/kenwaytis/cosmos/blob/v0.7.1/docs/guide.zh.md)
+[中文使用指南](https://github.com/kenwaytis/cosmos/blob/v0.7.2/docs/guide.zh.md)
 
 ## Upgrade Desktop and Hosts together
 
 1. Finish active tasks, save drafts and close all clients. On **each machine**, stop idle Hosts with the **old** `cosmos shutdown`. Back up the entire `COSMOS_HOME` (default `~/.cosmos`), including configuration, credentials and sessions. Protect these backups. Back up external agents' native stores separately.
-2. Install **0.7.1** on both sides. Host Protocol **v4** is incompatible with v3. The session journal stays at v2; older readers cannot replay the new queue timing events. To roll back, restore the backup rather than pointing old binaries at a profile written by the new version.
+2. Install **0.7.2** on both sides. Host Protocol **v4** is incompatible with v3. The session journal stays at v2; older readers cannot replay the new queue timing events. To roll back, restore the backup rather than pointing old binaries at a profile written by the new version.
 3. For managed Windows and Linux SSH Hosts, leave `hosts.binary` unset. Desktop checks the installed Host and, if needed, downloads the matching archive and `SHA256SUMS` from **this tag**, not Latest. It installs only the executable. Busy Hosts are not forcibly stopped. If you use a manual binary or service, upgrade and restart it yourself. Reconnect and check Agent Center on the target machine.
 4. `cosmos updates` checks for newer stable builds and never installs an update.
 
