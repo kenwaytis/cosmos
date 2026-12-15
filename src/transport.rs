@@ -1,4 +1,5 @@
 //! One ordered stream per client. SSH only carries frames; it never owns a turn.
+mod agent_transfer;
 mod release;
 pub use release::available_update;
 #[cfg(feature = "desktop")]

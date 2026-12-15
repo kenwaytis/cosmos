@@ -1048,3 +1048,64 @@ fn metrics_count_every_attempt_not_frames_replays_or_waiting() {
     assert_eq!(t.usage.total, 224);
     assert_eq!(t.ttft_samples, 2);
 }
+
+#[cfg(unix)]
+#[test]
+fn managed_agent_rollback_and_external_source_survive_rediscovery() {
+    use std::os::unix::fs::PermissionsExt;
+    let lab = Lab::new(TEMPLATE);
+    let root = lab.dir.path().join("agents/codex");
+    let external = lab.dir.path().join("external codex");
+    let fake = |path: &std::path::Path, version: &str| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            path,
+            r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 'codex-cli VERSION'; exit; fi
+while read -r msg; do
+case "$msg" in
+*'"method":"initialize"'*) echo '{"id":1,"result":{}}';;
+*'account/read'*) echo '{"id":3,"result":{}}';;
+*'model/list'*) echo '{"id":2,"result":{"data":[{"model":"demo"}]}}';;
+esac
+done
+"#
+            .replace("VERSION", version),
+        )
+        .unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    fake(&external, "3.0.0");
+    for v in ["1.0.0", "2.0.0"] {
+        fake(&root.join(v).join("bin/codex"), v);
+    }
+    let state = root.join("state.json");
+    fs::write(&state,json!({"preference":"managed","current":"2.0.0","previous":"1.0.0","auto_update":true,"checked":chrono::Utc::now().timestamp_millis()}).to_string()).unwrap();
+    lab.relay(json!({"op":"discover"}));
+    let run =
+        |args: &[&str]| serde_json::from_str::<cosmos_agent::AgentInfo>(&lab.run(args)).unwrap();
+    let previous = run(&["agent", "codex", "rollback"]);
+    assert_eq!(previous.managed, "1.0.0");
+    assert_eq!(previous.previous, "2.0.0");
+    assert!(!previous.auto_update);
+    assert!(previous.routes.contains(&"agent:codex/demo".into()));
+    let chosen = run(&["agent", "codex", "select", external.to_str().unwrap()]);
+    assert_eq!(chosen.version, "codex-cli 3.0.0");
+    let uninstalled = run(&["agent", "codex", "uninstall"]);
+    assert_eq!(uninstalled.preference, "custom");
+    assert!(uninstalled.managed.is_empty());
+    assert!(external.exists());
+    assert!(!root.join("1.0.0").exists() && !root.join("2.0.0").exists());
+    fs::remove_file(external).unwrap();
+    lab.relay(json!({"op":"discover"}));
+    let info = lab
+        .relay(json!({"op":"sync","id":"","revision":0,"after":0}))
+        .snapshot
+        .unwrap()
+        .agents
+        .into_iter()
+        .find(|a| a.id == "codex")
+        .unwrap();
+    assert!(info.path.is_empty());
+    assert_eq!(info.preference, "custom");
+}

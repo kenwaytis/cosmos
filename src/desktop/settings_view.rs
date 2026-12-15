@@ -3,6 +3,8 @@ use super::*;
 use std::{cell::Cell, rc::Rc};
 #[path = "settings_accounts.rs"]
 mod accounts;
+#[path = "settings_agents.rs"]
+mod agents;
 #[path = "appearance_view.rs"]
 mod appearance;
 #[path = "model_center.rs"]
@@ -496,6 +498,7 @@ impl Desk {
                 Page::General => I::SlidersHorizontal,
                 Page::Appearance => I::Palette,
                 Page::Models => I::Boxes,
+                Page::Agents => I::Orbit,
                 Page::Hosts => I::Server,
                 Page::Keys => I::Keyboard,
             };
@@ -534,6 +537,7 @@ impl Desk {
                 Page::General => self.general(&q, cx),
                 Page::Appearance => self.appearance(&q, cx),
                 Page::Models => self.models(&q, cx),
+                Page::Agents => self.agents(&q, cx),
                 Page::Hosts => self.connections(&q, cx),
                 Page::Keys => self.shortcuts(&q, cx),
             };

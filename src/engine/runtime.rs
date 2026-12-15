@@ -6,6 +6,8 @@ use tokio::{
     process::{Child, ChildStdin, ChildStdout, Command},
     time::timeout,
 };
+#[cfg(any(windows, test))]
+mod appx;
 mod drivers;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -48,6 +50,8 @@ impl Adapter {
 #[derive(Clone)]
 pub(super) struct Driver {
     kind: Adapter,
+    sources: Vec<AgentSource>,
+    config: managed::Config,
     path: PathBuf,
     version: String,
     models: Vec<Capability>,
@@ -56,31 +60,50 @@ pub(super) struct Driver {
 #[derive(Clone)]
 pub(super) struct Registry(Vec<Driver>);
 impl Registry {
+    pub(super) fn has_app(&self) -> bool {
+        self.0
+            .iter()
+            .any(|d| d.sources.iter().any(|s| s.id == "desktop_app"))
+    }
+    pub(super) fn installed(&self, id: &str) -> bool {
+        self.0
+            .iter()
+            .any(|d| d.kind.id() == id && !d.path.as_os_str().is_empty())
+    }
+    pub(super) fn sources(&self, id: &str) -> Vec<AgentSource> {
+        self.0
+            .iter()
+            .find(|d| d.kind.id() == id)
+            .map(|d| d.sources.clone())
+            .unwrap_or_default()
+    }
+    pub(super) fn reload(&mut self, id: &str) -> Result<()> {
+        self.replace(Driver::load(adapter(id)?));
+        Ok(())
+    }
+    pub(super) fn update_config(&mut self, id: &str, config: managed::Config) {
+        if let Some(d) = self.0.iter_mut().find(|d| d.kind.id() == id) {
+            d.config = config;
+        }
+    }
+    pub(super) fn keep_newer(&mut self, current: &Self) {
+        for (d, live) in self.0.iter_mut().zip(&current.0) {
+            if d.config.preference != live.config.preference
+                || d.config.current != live.config.current
+                || d.config.custom != live.config.custom
+            {
+                *d = live.clone();
+            } else {
+                d.config = live.config.clone();
+            }
+        }
+    }
+
     pub(super) fn new() -> Self {
         Self(
             [Cell, Pi, Codex, Claude]
                 .into_iter()
-                .map(|kind| {
-                    let path = locate(kind).unwrap_or_default();
-                    let status = if path.as_os_str().is_empty() {
-                        "Not found"
-                    } else if kind == Cell {
-                        "Built in"
-                    } else {
-                        "Native config · not checked"
-                    };
-                    Driver {
-                        kind,
-                        path,
-                        version: if kind == Cell {
-                            env!("CARGO_PKG_VERSION").into()
-                        } else {
-                            String::new()
-                        },
-                        models: vec![],
-                        status: status.into(),
-                    }
-                })
+                .map(Driver::load)
                 .collect(),
         )
     }
@@ -89,15 +112,7 @@ impl Registry {
             self.0
                 .iter_mut()
                 .filter(|d| d.kind != Cell && d.path.is_file())
-                .map(|d| async move {
-                    d.status = match timeout(Duration::from_secs(20), d.probe()).await {
-                        Ok(Ok(())) => {
-                            format!("Protocol OK · {} models · {}", d.models.len(), d.status)
-                        }
-                        Ok(Err(_)) => "Probe failed · check CLI and native settings".into(),
-                        Err(_) => "Probe timed out".into(),
-                    };
-                }),
+                .map(Driver::detect),
         )
         .await;
         self
@@ -116,6 +131,13 @@ impl Registry {
         let mut agents = vec![];
         for d in &self.0 {
             let mut info = AgentInfo {
+                sources: d.sources.clone(),
+                preference: d.config.preference.clone(),
+                custom_path: d.config.custom.clone(),
+                managed: d.config.current.clone(),
+                latest: d.config.latest.clone(),
+                previous: d.config.previous.clone(),
+                auto_update: d.config.auto_update,
                 setup: match d.kind {
                     Cell => "",
                     Pi => "https://pi.dev/",
@@ -163,6 +185,20 @@ impl Registry {
         }
         (cat, routes, agents)
     }
+    pub(super) fn replace(&mut self, d: Driver) {
+        let kind = d.kind;
+        if let Some(slot) = self.0.iter_mut().find(|s| s.kind == kind) {
+            *slot = d;
+        }
+    }
+    pub(super) async fn refresh(id: &str) -> Result<Driver> {
+        let kind = adapter(id)?;
+        let mut d = Driver::load(kind);
+        if d.path.is_file() {
+            d.detect().await;
+        }
+        Ok(d)
+    }
     pub(super) fn resolve(&self, route: &str) -> Driver {
         self.0
             .iter()
@@ -173,9 +209,31 @@ impl Registry {
 }
 
 // Never run a .cmd through cmd.exe, nor search the untrusted project directory.
-fn locate(kind: Adapter) -> Option<PathBuf> {
+fn sources(kind: Adapter, config: &managed::Config) -> Vec<AgentSource> {
+    let mut found = vec![];
+    let mut add = |source: &str, name: &str, path: PathBuf| {
+        if !path.is_absolute() || !path.is_file() {
+            return;
+        }
+        let path = path.display().to_string();
+        if source.is_empty() && found.iter().any(|s: &AgentSource| s.path == path) {
+            return;
+        }
+        found.push(AgentSource {
+            id: if source.is_empty() {
+                format!("external:{path}")
+            } else {
+                source.into()
+            },
+            name: name.into(),
+            path,
+        });
+    };
     if kind == Cell {
-        return std::env::current_exe().ok();
+        if let Ok(p) = std::env::current_exe() {
+            add("builtin", "Built in", p)
+        }
+        return found;
     }
     let id = kind.id();
     let mut dirs: Vec<_> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
@@ -190,9 +248,7 @@ fn locate(kind: Adapter) -> Option<PathBuf> {
     }
     for dir in dirs {
         let exe = dir.join(format!("{id}{}", std::env::consts::EXE_SUFFIX));
-        if exe.is_file() {
-            return Some(exe);
-        }
+        add("", "System installation", exe);
         if cfg!(windows) {
             let npm = dir.join("node_modules");
             let candidate = match kind {
@@ -218,17 +274,141 @@ fn locate(kind: Adapter) -> Option<PathBuf> {
                 }
                 _ => continue,
             };
-            if candidate.is_file() {
-                return Some(candidate);
-            }
+            add("", "npm", candidate);
         }
     }
-    None
+    #[cfg(windows)]
+    if kind == Codex
+        && let Some(local) = dirs::data_local_dir()
+    {
+        add(
+            "",
+            "System installation",
+            local.join("Programs/OpenAI/Codex/bin/codex.exe"),
+        );
+    }
+    if let Some(path) = config.binary(id) {
+        add("managed", "Cosmos managed", path);
+    }
+    #[cfg(windows)]
+    if kind == Codex {
+        for path in appx::candidates() {
+            add("desktop_app", "ChatGPT App", path);
+        }
+    }
+    if !config.custom.is_empty() {
+        add("custom", "Custom path", config.custom.clone().into());
+    }
+    found
+}
+fn adapter(id: &str) -> Result<Adapter> {
+    [Pi, Codex, Claude]
+        .into_iter()
+        .find(|k| k.id() == id)
+        .context("Unknown agent")
+}
+pub(super) async fn verify(id: &str, path: PathBuf, version: &str) -> Result<()> {
+    let mut d = Driver::load(adapter(id)?);
+    d.path = path;
+    timeout(Duration::from_secs(25), d.probe(false))
+        .await
+        .context("Agent verification timeout")??;
+    ensure!(
+        d.version
+            .split_whitespace()
+            .any(|s| s.trim_start_matches('v') == version),
+        "Installed agent version mismatch: {}",
+        d.version
+    );
+    Ok(())
 }
 impl Driver {
+    fn load(kind: Adapter) -> Self {
+        let config = managed::Config::read(kind.id()).unwrap_or_else(|_| managed::Config {
+            preference: "invalid".into(),
+            ..Default::default()
+        });
+        let sources = sources(kind, &config);
+        let path = sources
+            .iter()
+            .find(|s| config.accepts(s))
+            .map(|s| PathBuf::from(&s.path))
+            .unwrap_or_default();
+        let status = if path.as_os_str().is_empty() && config.preference != "auto" {
+            "Preferred source unavailable"
+        } else if path.as_os_str().is_empty() {
+            "Not found"
+        } else if kind == Cell {
+            "Built in"
+        } else {
+            "Native config · not checked"
+        };
+        Self {
+            kind,
+            path,
+            sources,
+            config,
+            version: if kind == Cell {
+                env!("CARGO_PKG_VERSION").into()
+            } else {
+                String::new()
+            },
+            models: vec![],
+            status: status.into(),
+        }
+    }
+    async fn detect(&mut self) {
+        let mut first = None;
+        for candidate in self.sources.clone() {
+            if !self.config.accepts(&candidate) {
+                continue;
+            }
+            self.path = candidate.path.into();
+            self.models.clear();
+            self.version.clear();
+            match timeout(Duration::from_secs(20), self.probe(true)).await {
+                Ok(Ok(())) => {
+                    self.status = format!(
+                        "Protocol OK · {} models · {}",
+                        self.models.len(),
+                        self.status
+                    );
+                    return;
+                }
+                Ok(Err(_)) => self.status = "Probe failed · check CLI and native settings".into(),
+                Err(_) => self.status = "Probe timed out".into(),
+            }
+            self.models.clear();
+            first.get_or_insert_with(|| self.clone());
+            // An explicit source can have several layouts, never try a different source.
+            if !matches!(self.config.preference.as_str(), "auto" | "desktop_app") {
+                break;
+            }
+        }
+        if let Some(driver) = first {
+            *self = driver;
+        }
+    }
+
     fn command(&self) -> Result<Command> {
+        #[cfg(windows)]
+        let updated = if self.kind == Codex
+            && !self.path.is_file()
+            && self
+                .sources
+                .iter()
+                .any(|s| s.id == "desktop_app" && Path::new(&s.path) == self.path)
+        {
+            appx::candidates().into_iter().find(|p| p.is_file())
+        } else {
+            None
+        };
+        #[cfg(windows)]
+        let path = updated.as_ref().unwrap_or(&self.path);
+        #[cfg(not(windows))]
+        let path = &self.path;
         ensure!(
-            self.path.is_file(),
+            path.is_file(),
             "{} is not installed on this Host",
             self.kind.name()
         );
@@ -242,14 +422,17 @@ impl Driver {
             c.arg(&self.path);
             c
         } else {
-            Command::new(&self.path)
+            Command::new(path)
         };
         #[cfg(windows)]
         cmd.creation_flags(0x08000000);
+        if self.kind == Claude && path.starts_with(home().join("agents/claude")) {
+            cmd.env("DISABLE_AUTOUPDATER", "1");
+        }
         cmd.kill_on_drop(true).stderr(Stdio::null());
         Ok(cmd)
     }
-    async fn probe(&mut self) -> Result<()> {
+    async fn probe(&mut self, list_models: bool) -> Result<()> {
         let mut cmd = self.command()?;
         cmd.current_dir(home());
         let out = cmd.arg("--version").stdin(Stdio::null()).output().await?;
@@ -278,6 +461,22 @@ impl Driver {
             }
             Cell => unreachable!(),
         };
+        // An installation needs a working protocol, not an account or a model list.
+        if !list_models {
+            match self.kind {
+                Codex => rpc.codex_init().await?,
+                Claude => {
+                    rpc.request(claude_init()).await?;
+                }
+                Pi => {
+                    rpc.request(json!({"id":"state","type":"get_state"}))
+                        .await?;
+                }
+                Cell => unreachable!(),
+            }
+            rpc.close().await;
+            return Ok(());
+        }
         self.status = "Native config · auth not verified".into();
         let rows = match self.kind {
             Pi => rpc

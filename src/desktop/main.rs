@@ -399,6 +399,27 @@ impl Desk {
             Update::Sync(d) => {
                 let mut d = *d;
                 let prev = &mut self.machines[n];
+                if !self.hosts[n].ssh.is_empty() {
+                    for a in d
+                        .agents
+                        .iter()
+                        .filter(|a| a.pending_proxy && a.auto_update && !a.managed.is_empty())
+                    {
+                        if !prev.online
+                            || !prev
+                                .data
+                                .agents
+                                .iter()
+                                .any(|old| old.id == a.id && old.pending_proxy)
+                        {
+                            let _ = self.links[n].try_send(Intent::Call(Request::Agent {
+                                id: a.id.clone(),
+                                action: "retry_update".into(),
+                                value: String::new(),
+                            }));
+                        }
+                    }
+                }
                 prev.error.clear();
                 prev.online = true;
 
@@ -1006,7 +1027,7 @@ impl Desk {
                         id: self.id.clone(),
                     });
                 }
-                if matches!(menu, Menu::Projects | Menu::Effort) {
+                if matches!(menu, Menu::Agents | Menu::Projects | Menu::Effort) {
                     self.focus.focus(win, cx);
                 }
                 if menu == Menu::Model {

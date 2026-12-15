@@ -1,10 +1,13 @@
-//! The model pill and both pages of its anchored popover.
+//! Composer pickers and placement for their anchored popovers.
+#[path = "agent_menu.rs"]
+mod agent_menu;
 use super::*;
 use cosmos_agent::Capability;
 use std::{cell::Cell, rc::Rc};
 
 #[derive(Default)]
 pub(crate) struct ModelMenu {
+    agents: agent_menu::AgentMenu,
     anchor: Rc<Cell<Bounds<Pixels>>>,
     rail: Rc<Cell<Bounds<Pixels>>>,
     drag: Option<usize>,
@@ -14,12 +17,42 @@ pub(crate) struct ModelMenu {
 impl ModelMenu {
     pub(crate) fn cancel_drag(&mut self) {
         self.drag = None;
+        self.agents.cursor = None;
     }
     fn index(&self, x: Pixels, count: usize) -> usize {
         let b = self.rail.get();
         let u = f32::from(x - b.left() - px(17.)) / (f32::from(b.size.width) - 34.).max(1.);
         (u.clamp(0., 1.) * count.saturating_sub(1) as f32).round() as usize
     }
+}
+fn placement(anchor: Bounds<Pixels>, win: &Window, height: f32) -> (Anchored, Pixels) {
+    let below =
+        anchor.top() < px(height) && win.viewport_size().height - anchor.bottom() > anchor.top();
+    let room = (if below {
+        win.viewport_size().height - anchor.bottom()
+    } else {
+        anchor.top()
+    } - px(16.))
+    .max(px(120.));
+    (
+        anchored()
+            .anchor(if below {
+                Anchor::TopRight
+            } else {
+                Anchor::BottomRight
+            })
+            .attach(
+                anchor,
+                if below {
+                    Anchor::BottomRight
+                } else {
+                    Anchor::TopRight
+                },
+            )
+            .offset(point(px(0.), px(if below { 8. } else { -8. })))
+            .snap_to_window_with_margin(px(8.)),
+        room,
+    )
 }
 pub(super) fn effort_label(id: &str) -> String {
     match id {
@@ -233,14 +266,7 @@ impl Desk {
         let p = cx.ink();
         let c = details(self.data(), s);
         let anchor = self.model_menu.anchor.get();
-        let below =
-            anchor.top() < px(200.) && win.viewport_size().height - anchor.bottom() > anchor.top();
-        let room = (if below {
-            win.viewport_size().height - anchor.bottom()
-        } else {
-            anchor.top()
-        } - px(16.))
-        .max(px(120.));
+        let (popup, room) = placement(anchor, win, 200.);
         let mut card = col()
             .id("model-card")
             .w(px(284.))
@@ -391,25 +417,7 @@ impl Desk {
                     .inset_0()
                     .cursor_default(),
             )
-            .child(
-                anchored()
-                    .anchor(if below {
-                        Anchor::TopRight
-                    } else {
-                        Anchor::BottomRight
-                    })
-                    .attach(
-                        anchor,
-                        if below {
-                            Anchor::BottomRight
-                        } else {
-                            Anchor::TopRight
-                        },
-                    )
-                    .offset(point(px(0.), px(if below { 8. } else { -8. })))
-                    .snap_to_window_with_margin(px(8.))
-                    .child(card),
-            )
+            .child(popup.child(card))
             .into_any_element()
     }
     fn effort_rail(&self, c: &Capability, index: usize, cx: &Context<Self>) -> impl IntoElement {

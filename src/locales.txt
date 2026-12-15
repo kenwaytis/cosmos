@@ -494,3 +494,43 @@ Same as session|跟随会话模型|跟隨工作階段模型|セッションと�
 Off or lowest|关闭或最低|關閉或最低|オフまたは最低
 Model unavailable|模型不可用|模型無法使用|モデルを利用できません
 Sends the first message text to the title model in a separate request.|通过单独的请求将首条消息的文本发送给标题模型。|透過單獨的請求將首則訊息的文字傳送給標題模型。|最初のメッセージのテキストを別のリクエストでタイトル用モデルに送信します。
+Agent management|Agent 管理|Agent 管理|エージェント管理
+Absolute executable path on host|主机上可执行文件的绝对路径|主機上執行檔的絕對路徑|ホスト上の実行ファイルの絶対パス
+Enter an absolute executable path|请输入可执行文件的绝对路径|請輸入執行檔的絕對路徑|実行ファイルの絶対パスを入力してください
+Request not sent|请求未发送|要求未送出|リクエストを送信できませんでした
+Detect again|重新检测|重新偵測|再検出
+No agent information available|暂无 Agent 信息|暫無 Agent 資訊|エージェント情報がありません
+All agents|全部 Agent|所有 Agent|すべてのエージェント
+Diagnostics|诊断|診斷|診断
+Agent source|Agent 来源|Agent 來源|エージェントの入手元
+Auto-detect|自动检测|自動偵測|自動検出
+Use path|使用此路径|使用此路徑|このパスを使用
+Managed by Cosmos|由 Cosmos 管理|由 Cosmos 管理|Cosmos が管理するバージョン
+Not installed|未安装|未安裝|未インストール
+Latest version|最新版本|最新版本|最新バージョン
+Uninstall the Cosmos-managed copy only?|确认仅卸载由 Cosmos 管理的副本？|確定只解除安裝由 Cosmos 管理的副本？|Cosmos が管理するコピーのみをアンインストールしますか？
+Uninstall|卸载|解除安裝|アンインストール
+Install|安装|安裝|インストール
+Automatic updates|自动更新|自動更新|自動更新
+Roll back|回滚|回復舊版|ロールバック
+Not found|未找到|找不到|見つかりません
+Probe timed out|检测超时|偵測逾時|検出がタイムアウトしました
+Probe failed · check CLI and native settings|检测失败 · 请检查 CLI 和原生配置|偵測失敗 · 請檢查 CLI 和原生設定|検出失敗 · CLI とネイティブ設定を確認してください
+Manage agents|管理 Agent|管理 Agent|エージェントを管理
+No agents found|未发现 Agent|找不到 Agent|エージェントが見つかりません
+Working…|正在处理…|正在處理…|処理中…
+Checking for updates…|正在检查更新…|正在檢查更新…|更新を確認中…
+Waiting for idle…|等待 Agent 空闲…|等候 Agent 閒置…|待機状態を待っています…
+Verifying…|正在验证…|正在驗證…|検証中…
+Downloading…|正在下载…|正在下載…|ダウンロード中…
+System installation|系统安装|系統安裝|システムのインストール
+Cosmos managed|Cosmos 管理|Cosmos 管理|Cosmos 管理
+ChatGPT App|ChatGPT App 内置|ChatGPT App 內建|ChatGPT App 内蔵
+Custom path|自定义路径|自訂路徑|カスタムパス
+Transfer via SSH…|通过 SSH 传输…|透過 SSH 傳輸…|SSH で転送中…
+Configure|配置|設定|設定
+Manage|管理|管理|管理
+Sign-in required|需要登录|需要登入|ログインが必要です
+Native default|原生默认模型|原生預設模型|標準モデル
+Install and use the latest stable release on this host? Existing installations are not changed.|在此主机上安装并使用最新稳定版？不会修改已有的外部安装。|在此主機上安裝並使用最新穩定版？不會修改已有的外部安裝。|このホストに最新の安定版をインストールして使用しますか？既存の外部インストールは変更されません。
+Preferred source unavailable|首选来源不可用，请重新检测或选择其他来源|首選來源無法使用，請重新偵測或選擇其他來源|選択したインストールが見つかりません。再検出するか別のものを選択してください

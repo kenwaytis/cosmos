@@ -2,9 +2,38 @@
 
 **对话属于 Cosmos，执行属于 Agent，协作不专属于任何 Agent。** [正式版下载](https://github.com/kenwaytis/cosmos/releases/tag/v0.6.1)。二进制和 SSH 协商版本均为 `0.6.1`。
 
+## Agent 管理（v0.6.7）
+
+**输入框 → Agent 中心** 用于选择下一轮的执行器，方向键移动、Enter 选择、Esc 关闭。点击当前 Agent 进入模型选择器。**设置 → Agent 管理** 用于选择要管理的 Host，不会切走当前工作区。点击 Agent 查看路径、来源、协议诊断和版本。Cell 随 Cosmos 更新。
+
+- **自动检测**先尝试独立 CLI（PATH、常见用户安装位置、Windows npm），其次是 Cosmos 管理的版本，最后是 Windows 桌面应用。选择特定来源或绝对路径后，不会因它不可用而静默改用其他来源。只指定可信的可执行文件。重新检测会启动实际的 CLI，不保证账号或配额可用。
+- **Windows** 通过系统 API 查询当前用户的 `OpenAI.Codex_2p2nqsd0c76g0` 和 `OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0`。查找 `app\resources\codex.exe` 和 `app\resources\codex-cli\bin\codex.exe`，不启动 GUI，不修改 PATH 或 WindowsApps 权限。升级导致原文件消失时重新定位。若应用没有带可执行 CLI 或系统拒绝访问，可安装独立版本。
+- **安装**会在目标 Host 的 `COSMOS_HOME/agents/<id>/` 中创建独立版本并选用它。使用官方独立发行包，校验 SHA-256 后在临时目录验证版本、协议，再等待对应 Agent 空闲并切换。原生配置、账号和权限仍由 CLI 管理。只卸载受管程序，不删除账号、会话或外部安装。当前支持的发行包不需要系统 Node.js；外部 JS 安装仍依赖原有环境。
+- **更新**：Host 启动并每 24 小时对已安装 Agent 检查稳定版。自动安装默认关闭，可对各受管副本分别开启。保留上一版；回滚同时关闭自动安装。来源切换、卸载和更新不终止当前回合。安装和更新失败时，在详情中检查原因。
+- **SSH**：优先由目标 Host 获取上游文件。手动检查、安装或更新失败时可由发起请求的 Desktop/CLI 从限定的官方发行地址下载，经 SSH 分块发送，目标机再校验。启用了自动更新的远程副本无法联网检查时，可等待 Desktop 连接。传输期间保持连接；下载未完成时不切换版本。请同步升级 Desktop 和 Host。
+
+```sh
+cosmos agents                           # 列出候选路径并探测协议
+cosmos agent codex select desktop_app   # 始终跟随 Windows 桌面版
+cosmos agent codex select auto          # 恢复自动选择
+cosmos -H devbox agent pi install       # 在指定 SSH Host 安装
+cosmos agent claude check               # 仅查询，不安装
+cosmos agent codex auto-update true     # 仅限已托管的版本
+cosmos agent codex rollback
+cosmos agent codex uninstall
+```
+
+### Windows 验收（需实机）
+
+1. 使用普通用户、隔离的 `COSMOS_HOME`，仅安装商店版 ChatGPT，不另装 Codex CLI。执行 `cosmos agents`，确认 Codex 路径指向包内 CLI、协议成功；登录后验证真实对话。
+2. 增加独立 CLI，确认自动模式优先独立版。选回桌面版，更新商店应用并重新检测，应指向新版本目录。移除桌面版后应提示首选来源不可用，而不是自动切到其他程序。
+3. 测试受管版本安装、空闲更新和回滚；卸载后外部 CLI 和原生配置应保持不变。
+
+上游：[Codex 发布页](https://github.com/openai/codex/releases/latest) · [Pi 发布页](https://github.com/earendil-works/pi/releases/latest) · [Claude Code 安装说明](https://code.claude.com/docs/en/setup)。
+
 ## 开始使用
 
-1. 按下文先备份和升级。使用 `cosmos agents` 或打开概览的 **Agent 中心 → 检测模型**。探测在所选 Host 执行，会启动本机原生 CLI；只在可信环境使用。路径、版本和协议成功不等于认证、配额或具体模型可用。安装、更新需按中心的官方指南在**目标机**操作，重启 Host 刷新 PATH。没有自动执行包管理器或改写登录文件的功能。
+1. 按下文先备份和升级。使用 `cosmos agents` 或打开概览的 **Agent 中心 → 重新检测**。探测在所选 Host 执行，会启动本机原生 CLI；只在可信环境使用。路径、版本和协议成功不等于认证、配额或具体模型可用。如手动修改了系统 PATH，需重启 Host 使新环境生效。
 2. 输入区的执行器按钮选择下一轮的 Agent；再用旁边的模型按钮选择该 Agent 公开的模型及参数。点击当前执行器也可打开模型选择。原生默认表示未显式指定模型。当前运行中的 Turn 不换执行器。排队的输入在取出时使用当时的选择，不是提交时的快照。外部 Agent 目前使用文本输入，输入 `!` 仍然直接在 Host 运行用户命令。
 3. 模型中心负责 **Cosmos Cell** 的供应商、账户与参数。可在 `config.toml` 顶层设 `cell = false`，无需 `[[models]]`，重启 Host 生效。禁用时不打开 Cell 凭据库、不刷新账户；已有 Cell 对话可以切换到其他 Agent。
 4. 使用输入区 `@` 按钮按标题或 ID 搜索同一 Host 上的会话，点击建立或解除双向连接。连接将允许双方读取对方当前路径及收件，**不是仅引用一条消息**。命令行 `cosmos link A B` / `cosmos link A B --remove`。Agent 创建的会话同样可从侧栏进入、回答审批、排队、取消或停止。

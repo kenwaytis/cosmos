@@ -12,6 +12,7 @@ pub mod peer;
 mod providers;
 mod web;
 pub use providers::{AccountInfo, Capability, Catalog, ChannelInfo, ModelPreferences};
+mod agent_packages;
 mod engine;
 pub mod metrics;
 mod model;
@@ -23,7 +24,23 @@ pub mod transport;
 pub const TEMPLATE: &str = include_str!("../config.example.toml");
 pub const VERSION: u32 = 4;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct AgentSource {
+    pub id: String,
+    pub path: String,
+    pub name: String,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AgentInfo {
+    pub sources: Vec<AgentSource>,
+    pub preference: String,
+    pub custom_path: String,
+    pub managed: String,
+    pub latest: String,
+    pub previous: String,
+    pub auto_update: bool,
+    pub pending_proxy: bool,
+    pub progress: String,
     #[serde(default)]
     pub setup: String,
     pub id: String,
@@ -397,6 +414,16 @@ pub struct Snapshot {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
     Discover,
+    AgentTransfer {
+        token: String,
+        chunk: String,
+        done: bool,
+    },
+    Agent {
+        id: String,
+        action: String,
+        value: String,
+    },
     Relay {
         key: String,
         packet: Value,

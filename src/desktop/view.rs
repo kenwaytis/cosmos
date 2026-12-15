@@ -626,3 +626,13 @@ fn mono() -> &'static str {
         "monospace"
     }
 }
+
+fn agent_icon(id: &str) -> I {
+    match id {
+        "cell" => I::Atom,
+        "pi" => I::Terminal,
+        "codex" => I::Boxes,
+        "claude" => I::Star,
+        _ => I::Orbit,
+    }
+}

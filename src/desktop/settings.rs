@@ -8,14 +8,16 @@ pub(crate) enum Page {
     General,
     Appearance,
     Models,
+    Agents,
     Hosts,
     Keys,
 }
 impl Page {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::General,
         Self::Appearance,
         Self::Models,
+        Self::Agents,
         Self::Hosts,
         Self::Keys,
     ];
@@ -23,6 +25,7 @@ impl Page {
         match self {
             Self::General => "General",
             Self::Appearance => "Appearance",
+            Self::Agents => "Agent management",
             Self::Models => "Model center",
             Self::Hosts => "Hosts & connections",
             Self::Keys => "Keyboard shortcuts",
@@ -54,6 +57,10 @@ pub(crate) enum Sheet {
 pub(crate) enum Setting {
     Tab(bool),
     SelectModel(String),
+    SelectAgent(String),
+    ConfirmUninstall(String),
+    ConfirmInstall(bool),
+    Agent(usize, String, &'static str, String),
     FoldProvider(String),
     ChannelFilter(String),
     Visibility(usize),
@@ -87,6 +94,10 @@ pub(crate) struct Settings {
     pub filter: String,
     pub visibility: usize,
     pub model: cosmos_agent::ModelPreferences,
+    pub selected_agent: String,
+    pub uninstall_version: String,
+    pub confirm_install: bool,
+    pub agent_path: Entity<InputState>,
     pub selected_model: String,
     pub folded: HashSet<String>,
     pub tokens: Entity<InputState>,
@@ -137,6 +148,12 @@ impl Settings {
             channels: false,
             filter: String::new(),
             model: Default::default(),
+            selected_agent: String::new(),
+            uninstall_version: String::new(),
+            confirm_install: false,
+            agent_path: cx.new(|cx| {
+                InputState::new(win, cx).placeholder(tr("Absolute executable path on host"))
+            }),
             selected_model: String::new(),
             folded: HashSet::new(),
             tokens,
@@ -160,6 +177,9 @@ impl Settings {
     }
     pub fn reset_directory(&mut self) {
         self.selected_model.clear();
+        self.selected_agent.clear();
+        self.uninstall_version.clear();
+        self.confirm_install = false;
         self.folded.clear();
         self.message.clear();
     }
@@ -182,6 +202,7 @@ impl Settings {
             &self.query,
             &self.accent,
             &self.tokens,
+            &self.agent_path,
             &self.channel_key,
             &self.channel_name,
             &self.base,
@@ -292,6 +313,84 @@ impl Desk {
     }
     pub fn setting(&mut self, action: Setting, w: &mut Window, cx: &mut Context<Self>) {
         match action {
+            Setting::SelectAgent(id) => {
+                if !matches!(self.menu, Menu::Settings(_)) {
+                    self.settings.scope = self.host;
+                    self.settings.refresh_hosts();
+                }
+
+                self.settings.clear(w, cx);
+                self.menu = Menu::Settings(Page::Agents);
+                let path = self.machines[self.settings.scope]
+                    .data
+                    .agents
+                    .iter()
+                    .find(|a| a.id == id)
+                    .map(|a| a.custom_path.clone())
+                    .unwrap_or_default();
+                self.settings
+                    .agent_path
+                    .update(cx, |i, cx| i.set_value(path, w, cx));
+                self.settings.selected_agent = id;
+                self.focus.focus(w, cx);
+                return;
+            }
+            Setting::ConfirmInstall(open) => {
+                self.settings.confirm_install = open;
+                return;
+            }
+            Setting::ConfirmUninstall(version) => {
+                self.settings.uninstall_version = version;
+                return;
+            }
+            Setting::Agent(n, id, action, mut value) => {
+                // Never redirect an already-rendered action after a host switch.
+                if self.menu != Menu::Settings(Page::Agents)
+                    || n != self.settings.scope
+                    || id != self.settings.selected_agent
+                {
+                    return;
+                }
+                let machine = &self.machines[n];
+                if !machine.online {
+                    self.error = tr("Offline · request not sent").into();
+                    return;
+                }
+                let req = if action == "discover" {
+                    Request::Discover
+                } else {
+                    let Some(agent) = machine.data.agents.iter().find(|a| a.id == id) else {
+                        return;
+                    };
+                    if action == "uninstall"
+                        && (agent.managed.is_empty()
+                            || self.settings.uninstall_version != agent.managed)
+                    {
+                        return;
+                    }
+                    if action == "select" && value.is_empty() {
+                        value = self.settings.agent_path.read(cx).value().trim().to_owned();
+                        // SSH may target a different OS. The host validates the actual file.
+                        if !agent_absolute_path(&value) {
+                            self.error = tr("Enter an absolute executable path").into();
+                            return;
+                        }
+                    }
+                    Request::Agent {
+                        id,
+                        action: action.into(),
+                        value,
+                    }
+                };
+                self.settings.uninstall_version.clear();
+                self.settings.confirm_install = false;
+                self.error.clear();
+                if self.links[n].try_send(Intent::Call(req)).is_err() {
+                    self.error = tr("Request not sent").into();
+                }
+                self.focus.focus(w, cx);
+                return;
+            }
             Setting::SelectModel(route) => {
                 if !self.settings.query.read(cx).value().trim().is_empty() {
                     self.settings.clear(w, cx);
@@ -561,6 +660,12 @@ impl Desk {
 pub(crate) fn same_host(a: &Host, b: &Host) -> bool {
     a.name == b.name && a.ssh == b.ssh && a.binary == b.binary && a.ssh_config == b.ssh_config
 }
+fn agent_absolute_path(path: &str) -> bool {
+    !path.chars().any(char::is_control)
+        && (path.starts_with('/')
+            || path.starts_with(r"\\")
+            || matches!(path.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic()))
+}
 fn valid_host(name: &str, ssh: &str) -> bool {
     !name.is_empty()
         && name != "local"
@@ -688,6 +793,21 @@ pub(crate) fn tokens(raw: &str) -> Option<u64> {
 mod tests {
     use super::{Config, FollowMode, Path, Prefs, update_hosts, valid_host};
     use std::fs;
+
+    #[test]
+    fn agent_paths_follow_target_not_desktop_os() {
+        for path in [
+            "/opt/bin/pi",
+            r"C:\Program Files\Codex\codex.exe",
+            "D:/tools/pi.exe",
+            r"\\host\bin\claude.exe",
+        ] {
+            assert!(super::agent_absolute_path(path));
+        }
+        for path in ["auto", "managed", "./pi", "C:pi.exe", "/bin/pi\nargs"] {
+            assert!(!super::agent_absolute_path(path));
+        }
+    }
 
     #[test]
     fn model_inspector_follows_routes_not_display_names() {

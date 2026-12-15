@@ -29,6 +29,15 @@ enum Cmd {
     /// Check GitHub for a newer compatible release without installing it.
     Updates,
     Agents,
+    /// Manage one Host's CLI. Use `agents` to inspect all discovered sources.
+    Agent {
+        #[arg(value_parser=["pi","codex","claude"])]
+        id: String,
+        #[arg(value_parser=["select","check","install","rollback","uninstall","auto-update"])]
+        action: String,
+        #[arg(default_value = "")]
+        value: String,
+    },
     Link {
         id: String,
         peer: String,
@@ -408,6 +417,40 @@ async fn execute(args: Args) -> Result<()> {
             .collect()
     };
     let req = match cmd.clone() {
+        Cmd::Agent { id, action, value } => {
+            ensure!(
+                matches!(action.as_str(), "select" | "auto-update") == !value.is_empty(),
+                "Only select and auto-update require a value"
+            );
+            client
+                .agent_operation(
+                    Request::Agent {
+                        id: id.clone(),
+                        action: action.replace('-', "_"),
+                        value,
+                    },
+                    remote,
+                )
+                .await?;
+            loop {
+                let snap = client
+                    .call(Request::sync(""))
+                    .await?
+                    .snapshot
+                    .context("missing catalog")?;
+                let agent = snap
+                    .agents
+                    .into_iter()
+                    .find(|a| a.id == id)
+                    .context("Unknown agent")?;
+                ensure!(!agent.progress.starts_with("Error:"), "{}", agent.progress);
+                if agent.progress.is_empty() {
+                    println!("{}", serde_json::to_string_pretty(&agent)?);
+                    return Ok(());
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            }
+        }
         Cmd::Agents => {
             client.call(Request::Discover).await?;
             let snap = client

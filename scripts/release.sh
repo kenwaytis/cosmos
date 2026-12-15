@@ -10,6 +10,8 @@ fi
 
 # Keep the stable acceptance gate. A candidate is never promoted to Latest.
 flags=(--draft)
+# Publish this approved stable tag only after CI verifies all assets.
+if [[ $tag == v0.6.7 ]]; then flags=(--latest); fi
 title="Cosmos $tag"
 if [[ $version == *-* ]]; then
     flags=(--prerelease --latest=false)

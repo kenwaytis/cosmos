@@ -1,3 +1,4 @@
+pub(crate) mod managed;
 mod network;
 mod runtime;
 mod title;
@@ -58,6 +59,12 @@ struct ProjectionKey {
 }
 struct State {
     registry: runtime::Registry,
+    transfers: HashMap<String, managed::Transfer>,
+    proxy_jobs: std::collections::HashSet<String>,
+    pending_proxy: std::collections::HashSet<String>,
+    jobs: HashMap<String, String>,
+    job_errors: HashMap<String, String>,
+    agent_epoch: u64,
     network: network::Network,
     projections: HashMap<String, (ProjectionKey, Option<metrics::ContextMetrics>)>,
     config_epoch: u64,
@@ -178,6 +185,12 @@ impl Engine {
         let engine = Self {
             shared: Arc::new(Mutex::new(State {
                 registry: runtime::Registry::new(),
+                transfers: Default::default(),
+                proxy_jobs: Default::default(),
+                pending_proxy: Default::default(),
+                jobs: Default::default(),
+                job_errors: Default::default(),
+                agent_epoch: 0,
                 network: network::Network::load()?,
                 projections: HashMap::new(),
                 config_epoch: 0,
@@ -190,6 +203,7 @@ impl Engine {
             shutdown: CancellationToken::new(),
         };
         engine.launch_links();
+        engine.schedule_agents();
         // Recover concrete model capability tables before the first resumed turn.
         let need_discovery = engine
             .lock()
@@ -197,13 +211,10 @@ impl Engine {
             .all()?
             .iter()
             .any(|s| s.model.starts_with("agent:") && !s.model.ends_with('/'));
-        if need_discovery {
+        if need_discovery || engine.lock().registry.has_app() {
             let e = engine.clone();
             tokio::spawn(async move {
-                let registry = runtime::Registry::new().discover().await;
-                let mut st = e.lock();
-                st.registry = registry;
-                st.rev += 1;
+                e.rediscover().await;
             });
         }
         let bg = engine.clone();
@@ -222,6 +233,18 @@ impl Engine {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.shared.lock().unwrap_or_else(|e| e.into_inner())
     }
+    async fn rediscover(&self) {
+        let epoch = self.lock().agent_epoch;
+        let mut registry = runtime::Registry::new().discover().await;
+        let mut st = self.lock();
+        if epoch == st.agent_epoch {
+            st.registry = registry;
+        } else {
+            registry.keep_newer(&st.registry);
+            st.registry = registry;
+        }
+        st.rev += 1;
+    }
     pub async fn handle(&self, req: Request) -> Result<Reply> {
         if let Request::Mailbox { key, response } = req {
             return self.mailbox(key, response).await;
@@ -238,10 +261,15 @@ impl Engine {
             return self.peer(&token, &name, arguments).await;
         }
         if matches!(req, Request::Discover) {
-            let registry = runtime::Registry::new().discover().await;
-            let mut st = self.lock();
-            st.registry = registry;
-            st.rev += 1;
+            self.rediscover().await;
+            return Ok(Reply::default());
+        }
+        if let Request::AgentTransfer { token, chunk, done } = req {
+            return self.transfer(token, chunk, done);
+        }
+        if let Request::Agent { id, action, value } = req {
+            ensure!(action != "scheduled", "Unknown action");
+            self.start_agent(id, action, value)?;
             return Ok(Reply::default());
         }
         if matches!(
@@ -357,6 +385,17 @@ impl Engine {
                 if revision != st.rev {
                     let (catalog, routes, agents) =
                         st.registry.catalog(&self.providers, &st.config);
+                    let mut agents = agents;
+                    for a in &mut agents {
+                        a.pending_proxy = a.auto_update
+                            && st.pending_proxy.contains(&a.id)
+                            && !st.jobs.contains_key(&a.id);
+                        if let Some(progress) = st.jobs.get(&a.id) {
+                            a.progress = progress.clone();
+                        } else if let Some(error) = st.job_errors.get(&a.id) {
+                            a.progress = format!("Error: {error}");
+                        }
+                    }
                     let mut snap = Snapshot {
                         catalog,
                         id: id.clone(),
@@ -501,6 +540,8 @@ impl Engine {
         }
         match req {
             Request::Discover
+            | Request::Agent { .. }
+            | Request::AgentTransfer { .. }
             | Request::Peer { .. }
             | Request::Mailbox { .. }
             | Request::Relay { .. } => unreachable!(),
