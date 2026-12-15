@@ -133,15 +133,23 @@ fn age(ms: i64) -> String {
         _ => format!("{}{}", d / 86400, tr("d")),
     }
 }
+fn action_row(id: impl Into<ElementId>, action: Do, cx: &Context<Desk>) -> Stateful<Div> {
+    row().id(id).on_click(cx.listener(move |desk, _, win, cx| {
+        cx.stop_propagation();
+        desk.act(action.clone(), win, cx);
+    }))
+}
 fn click(id: impl Into<ElementId>, action: Do, cx: &Context<Desk>) -> Stateful<Div> {
-    row()
-        .id(id)
+    action_row(id, action, cx)
         .active(|d| d.bg(cx.ink().interaction.pressed))
         .cursor_pointer()
-        .on_click(cx.listener(move |desk, _, win, cx| {
-            cx.stop_propagation();
-            desk.act(action.clone(), win, cx);
-        }))
+}
+// A button's pressed background would flash across the entire window.
+fn dismiss_layer(id: impl Into<ElementId>, action: Do, cx: &Context<Desk>) -> Stateful<Div> {
+    action_row(id, action, cx)
+        .absolute()
+        .inset_0()
+        .cursor_default()
 }
 impl Desk {
     fn settings_button(&self, mini: bool, cx: &Context<Self>) -> Stateful<Div> {

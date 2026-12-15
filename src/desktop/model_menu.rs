@@ -411,12 +411,7 @@ impl Desk {
             .absolute()
             .inset_0()
             .occlude()
-            .child(
-                click("model-dismiss", Do::Open(Menu::Closed), cx)
-                    .absolute()
-                    .inset_0()
-                    .cursor_default(),
-            )
+            .child(dismiss_layer("model-dismiss", Do::Open(Menu::Closed), cx))
             .child(popup.child(card))
             .into_any_element()
     }

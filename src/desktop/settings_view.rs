@@ -851,12 +851,11 @@ impl Desk {
             .absolute()
             .inset_0()
             .occlude()
-            .child(
-                click("dismiss-picker", Do::Setting(Setting::Back), cx)
-                    .absolute()
-                    .inset_0()
-                    .cursor_default(),
-            )
+            .child(dismiss_layer(
+                "dismiss-picker",
+                Do::Setting(Setting::Back),
+                cx,
+            ))
             .child(
                 anchored()
                     .anchor(Anchor::TopRight)
