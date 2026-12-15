@@ -5,6 +5,7 @@ const WINDOW_TITLE: &str = concat!("Cosmos ", env!("CARGO_PKG_VERSION"));
 mod appearance;
 mod drafts;
 mod theme;
+mod updates;
 use appearance::ColorAction;
 use theme::{Appearance, Ink, Mode, Palette as _};
 mod formatter;
@@ -45,6 +46,7 @@ enum Menu {
 }
 #[derive(Clone)]
 enum Do {
+    Upgrade(updates::Action),
     Select(usize, String),
     HostNew(usize),
     NewHere,
@@ -110,6 +112,9 @@ impl Machine {
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Prefs {
+    disable_update_checks: bool,
+    last_update_check: Option<i64>,
+    pending_version: Option<String>,
     start_overview: bool,
     hide_sidebar: bool,
     expand_tools: bool,
@@ -138,6 +143,7 @@ impl Prefs {
     }
 }
 struct Desk {
+    updates: updates::State,
     bar: Entity<view::Bar>,
     sidebar_view: Entity<view::Sidebar>,
     hosts: Vec<Host>,
@@ -305,7 +311,9 @@ impl Desk {
                 .detach();
             view::Sidebar(desk)
         });
+        let updates = updates::State::start(&prefs, cx);
         Self {
+            updates,
             bar: cx.new(|_| view::Bar::default()),
             sidebar_view,
             hosts,
@@ -1186,6 +1194,7 @@ impl Desk {
                 self.menu = Menu::Closed;
             }
             Do::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Do::Upgrade(a) => self.upgrade(a, win, cx),
             Do::ToggleBar => self.setting(Setting::Sidebar, win, cx),
             Do::ToggleGroup(n, p) => {
                 let k = (n, p);
@@ -1261,6 +1270,9 @@ fn apply_locale(language: &str, cx: &mut App) {
     }
 }
 fn main() {
+    if updates::run_helper() {
+        return;
+    }
     let _ = cosmos_agent::init();
     let prefs = std::fs::read(home().join("desktop.json"))
         .ok()

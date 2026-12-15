@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Called by CI after Cargo, package versions and all five archives are checked.
+# Called by CI after Cargo, package versions and all six assets are checked.
 set -euo pipefail
 version=$1
 tag="v$version"
@@ -24,5 +24,5 @@ if [[ $2 == --check ]]; then exit 0; fi
 [[ $2 == --publish && $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME == "$tag" ]]
 (cd release && sha256sum -c SHA256SUMS)
 gh release create "$tag" --verify-tag "${flags[@]}" --title "$title" --notes-file RELEASE.md \
-    release/cosmos-windows-x64{.zip,-setup.exe} release/cosmos-linux-{x86_64,aarch64}-musl.tar.gz \
+    release/cosmos-windows-x64{.zip,-setup.exe} release/cosmos-linux-{x86_64,aarch64}-musl.tar.gz release/cosmos-linux-x86_64-gnu.tar.gz \
     release/cosmos-macos-arm64.tar.gz release/SHA256SUMS

@@ -258,6 +258,11 @@ fn provider_stream_tool_result_and_usage() {
     let mut lab = Lab::new(&format!(
         "[[models]]\nname='fixture'\nid='fixture'\nurl='http://127.0.0.1:{port}/chat'\n"
     ));
+    assert!(
+        lab.relay(json!({"op":"provider","action":"title_route","value":"off"}))
+            .error
+            .is_empty()
+    );
     let provider = thread::spawn(move || {
         for i in 0..5 {
             let (mut stream, _) = listener.accept().unwrap();
@@ -682,10 +687,15 @@ fn initialization_and_changes_are_branch_local_and_replayable() {
     let provider = thread::spawn(move || {
         let mut bodies = Vec::new();
         for _ in 0..6 {
-            let (mut stream, _) = listener.accept().unwrap();
-            bodies.push(provider_request(&stream));
-            let response = "data: {\"choices\":[{\"delta\":{\"content\":\"answer\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
-            write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",response.len()).unwrap();
+            bodies.push(respond(&listener, json!({"content":"answer"})));
+            if bodies.len() == 1 {
+                let title = respond(&listener, json!({"content":"  “Review changes”  "}));
+                assert_eq!(title["model"], "fixture");
+                assert!(title.get("tools").is_none());
+                assert_eq!(title["messages"].as_array().unwrap().len(), 1);
+                assert!(title.to_string().contains("/review first"));
+                assert!(!title.to_string().contains("fixed-agent"));
+            }
         }
         bodies
     });
@@ -699,6 +709,11 @@ fn initialization_and_changes_are_branch_local_and_replayable() {
     }
     lab.run(&["watch", id]);
     assert!(!lab.relay(start("changed")).error.is_empty());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while lab.snapshot(id).sessions[0].title != "Review changes" {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(25));
+    }
     let original = fs::read_to_string(&file).unwrap();
     let header: Value = serde_json::from_str(original.lines().next().unwrap()).unwrap();
     let root = &header["initialization"]["message"];
@@ -712,7 +727,7 @@ fn initialization_and_changes_are_branch_local_and_replayable() {
             && !text.contains("Date:")
     );
     let snapshot = lab.snapshot(id);
-    assert_eq!(snapshot.sessions[0].title, "/review first");
+    assert_eq!(snapshot.sessions[0].title, "Review changes");
     assert_eq!(snapshot.entries.len(), 2);
     assert_eq!(snapshot.entries[0].data["executor"], "cell");
     assert!(snapshot.entries[0].data.get("context").is_none());
@@ -921,6 +936,51 @@ fn ask_user_cancel_and_host_restart_do_not_accept_late_answers() {
 }
 
 #[test]
+fn title_route_survives_restart_and_does_not_change_the_chat_model() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut lab = Lab::new(&format!(
+        r#"
+[[models]]
+name = "main"
+id = "main"
+url = "http://{0}/chat"
+[[models]]
+name = "small"
+id = "small"
+url = "http://{0}/chat"
+"#,
+        listener.local_addr().unwrap()
+    ));
+    let route = lab.snapshot("").catalog.metadata["small"].route.clone();
+    assert!(
+        lab.relay(json!({"op":"provider","action":"title_route","value":route}))
+            .error
+            .is_empty()
+    );
+    assert!(
+        !lab.relay(json!({"op":"provider","action":"title_effort","value":"unknown"}))
+            .error
+            .is_empty()
+    );
+    lab.run(&["shutdown"]);
+    lab.server.wait().unwrap();
+    lab.server = Lab::serve(&lab.dir);
+    assert_eq!(lab.snapshot("").catalog.title_route, route);
+    let id = lab.run(&["run", "first request", "--detach"]);
+    let main = respond(&listener, json!({"content":"done"}));
+    assert_eq!(main["model"], "main");
+    lab.run(&["watch", &id]);
+    assert_eq!(lab.snapshot(&id).sessions[0].title, "first request");
+    lab.run(&["set", &id, "title", "manual"]);
+    let title = respond(&listener, json!({"content":"late result"}));
+    assert_eq!(title["model"], "small");
+    lab.run(&["send", &id, "follow-up"]);
+    assert_eq!(respond(&listener, json!({"content":"ok"}))["model"], "main");
+    lab.run(&["watch", &id]);
+    assert_eq!(lab.snapshot(&id).sessions[0].title, "manual");
+}
+
+#[test]
 fn metrics_count_every_attempt_not_frames_replays_or_waiting() {
     let (mut lab, listener) = ask_lab();
     let id = lab.run(&["run", "start", "--detach"]);
@@ -950,6 +1010,7 @@ fn metrics_count_every_attempt_not_frames_replays_or_waiting() {
         // EOF on the first attempt triggers retry (including 1s backoff).
     }
     lab.run(&["watch", &id]);
+    respond(&listener, json!({"content":"Short title"}));
     let metrics = *lab.relay(sync(0)).metrics.unwrap();
     let t = metrics.session;
     assert_eq!(t.usage.total, 220);

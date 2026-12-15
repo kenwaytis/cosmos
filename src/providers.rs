@@ -59,6 +59,9 @@ pub struct Catalog {
     pub from_env: bool,
     pub accounts: Vec<AccountInfo>,
     pub preferred: String,
+    /// Empty follows the session; "off" disables the extra request.
+    pub title_route: String,
+    pub title_effort: String,
     pub status: String,
     pub refreshed: i64,
 }
@@ -224,6 +227,8 @@ impl Providers {
             deepseek: v.key().is_some(),
             from_env: v.key.is_empty() && v.key().is_some(),
             preferred: v.preferred.clone(),
+            title_route: v.title_route.clone(),
+            title_effort: v.title_effort.clone(),
             status: state.status.clone(),
             refreshed: state.refreshed,
             ..Default::default()
@@ -562,6 +567,30 @@ impl Providers {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn title_effort_is_independent_of_session_defaults() -> Result<()> {
+        let providers = Providers::new(false)?;
+        let mut cfg = Config::parse(
+            r#"[[models]]
+name = "test"
+id = "test"
+api = "responses"
+url = "http://localhost/""#,
+        )?;
+        let route = providers.available(&cfg).0.metadata["test"].route.clone();
+        cfg.models[0].capabilities.levels = vec!["high".into(), "low".into()];
+        cfg.models[0].capabilities.default_level = "high".into();
+        let title = providers.title_model(&cfg, &route).unwrap();
+        assert_eq!(title.effort, "low");
+        assert!(!title.fast);
+        cfg.models[0].capabilities.levels.push("none".into());
+        assert_eq!(providers.title_model(&cfg, &route).unwrap().effort, "none");
+        providers.lock().vault.title_effort = "high".into();
+        assert_eq!(providers.title_model(&cfg, &route).unwrap().effort, "high");
+        providers.lock().vault.title_route = "missing".into();
+        assert!(providers.title_model(&cfg, &route).is_none());
+        Ok(())
+    }
     #[test]
     fn stock_routes_are_not_duplicate_choices() -> Result<()> {
         let providers = Providers::new(false)?;

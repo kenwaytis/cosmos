@@ -870,13 +870,7 @@ fn title_bar(win: &Window, p: &Ink) -> impl IntoElement {
                 TitleBar::new()
                     .window_controls(false)
                     .bg(p.surface.base)
-                    .border_color(p.border.default)
-                    .child(
-                        row()
-                            .gap_2()
-                            .child(mark(16.))
-                            .child(label(WINDOW_TITLE, p.foreground.secondary)),
-                    ),
+                    .border_color(p.border.default),
             ),
         )
         .child(control(
@@ -919,13 +913,7 @@ impl Render for Desk {
         let mut main = col().flex_1().h_full().min_w_0();
         if self.prefs.hide_sidebar {
             header = header
-                .child(self.button(
-                    "settings-mini",
-                    I::Settings,
-                    "",
-                    Do::Open(Menu::Settings(Page::General)),
-                    cx,
-                ))
+                .child(self.settings_button(true, cx))
                 .child(self.button("new-mini", I::Plus, "", Do::NewHere, cx))
                 .child(self.button("home-mini", I::LayoutGrid, "", Do::Home, cx));
         }

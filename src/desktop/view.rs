@@ -124,6 +124,27 @@ fn click(id: impl Into<ElementId>, action: Do, cx: &Context<Desk>) -> Stateful<D
         }))
 }
 impl Desk {
+    fn settings_button(&self, mini: bool, cx: &Context<Self>) -> Stateful<Div> {
+        self.button(
+            if mini { "settings-mini" } else { "settings" },
+            I::Settings,
+            if mini { "" } else { "Settings" },
+            Do::Upgrade(updates::Action::Open),
+            cx,
+        )
+        .relative()
+        .when(!mini, |d| d.w_full().justify_start())
+        .when(self.updates.version.is_some(), |d| {
+            d.child(
+                div()
+                    .size(px(6.))
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .bg(cx.ink().status.success)
+                    .when(mini, |d| d.absolute().top(px(3.)).right(px(3.))),
+            )
+        })
+    }
     fn button(
         &self,
         id: impl Into<ElementId>,
@@ -439,13 +460,7 @@ impl Desk {
                     .p_3()
                     .border_t_1()
                     .border_color(p.border.default)
-                    .child(self.button(
-                        "settings",
-                        I::Settings,
-                        "Settings",
-                        Do::Open(Menu::Settings(Page::General)),
-                        cx,
-                    )),
+                    .child(self.settings_button(false, cx)),
             )
             .into_any_element()
     }

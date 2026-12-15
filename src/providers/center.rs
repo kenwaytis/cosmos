@@ -200,7 +200,86 @@ fn merge_stock_flash(cat: &mut Catalog, models: &mut [Model], v: &Vault) {
     cat.metadata
         .insert(alias.name.clone(), alias.capabilities.clone());
 }
+const EFFORTS: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+fn rank(level: &str) -> usize {
+    EFFORTS
+        .iter()
+        .position(|e| *e == level)
+        .unwrap_or(EFFORTS.len())
+}
+impl Catalog {
+    pub fn title_models(&self) -> impl Iterator<Item = (&str, &Capability)> {
+        self.directory.iter().filter_map(|name| {
+            let c = self.metadata.get(name)?;
+            (!c.preferences.disabled).then_some((name.as_str(), c))
+        })
+    }
+    pub fn title_levels(&self) -> Vec<&str> {
+        let mut levels: Vec<_> = self
+            .title_models()
+            .filter(|(_, c)| self.title_route.is_empty() || self.title_route == c.route)
+            .flat_map(|(_, c)| c.levels.iter().map(String::as_str))
+            .collect();
+        levels.sort_by_key(|l| (rank(l), *l));
+        levels.dedup();
+        levels
+    }
+}
 impl Providers {
+    pub async fn save_title(&self, cfg: &Config, action: &str, value: &str) -> Result<Reply> {
+        let _guard = self.gate.lock().await;
+        let (mut cat, _) = self.available(cfg);
+        if action == "title_route" {
+            ensure!(
+                matches!(value, "" | "off")
+                    || cat
+                        .title_models()
+                        .any(|(_, c)| c.route == value && c.visible()),
+                "unknown model"
+            );
+            cat.title_route = value.into();
+            if !cat.title_levels().contains(&cat.title_effort.as_str()) {
+                cat.title_effort.clear();
+            }
+        } else {
+            ensure!(
+                value.is_empty() || cat.title_levels().contains(&value),
+                "Unsupported reasoning effort"
+            );
+            cat.title_effort = value.into();
+        }
+        self.change(|v| {
+            v.title_route = cat.title_route;
+            v.title_effort = cat.title_effort;
+        })?;
+        Ok(Reply::default())
+    }
+    pub fn title_model(&self, cfg: &Config, session_route: &str) -> Option<Model> {
+        let (cat, models) = self.available(cfg);
+        let route = match cat.title_route.as_str() {
+            "off" => return None,
+            "" => session_route,
+            route => route,
+        };
+        let mut model = models
+            .into_iter()
+            .find(|m| !m.capabilities.preferences.disabled && m.capabilities.route == route)?;
+        let levels = &model.capabilities.levels;
+        model.effort = levels
+            .iter()
+            .find(|l| **l == cat.title_effort)
+            .or_else(|| levels.iter().min_by_key(|l| rank(l)))
+            .cloned()
+            .unwrap_or_else(|| {
+                if model.api == "deepseek" {
+                    "none".into()
+                } else {
+                    String::new()
+                }
+            });
+        model.fast = false;
+        Some(model)
+    }
     pub async fn save_preferences(&self, cfg: &Config, value: &str) -> Result<Reply> {
         let _guard = self.gate.lock().await;
         let (key, p): (String, ModelPreferences) = serde_json::from_str(value)?;

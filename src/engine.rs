@@ -1,5 +1,6 @@
 mod network;
 mod runtime;
+mod title;
 use crate::{store::Store, tools::Progress, *};
 
 use serde_json::json;
@@ -252,10 +253,17 @@ impl Engine {
                 "Cosmos Cell is disabled on this Host"
             );
             if let Request::Provider { action, value } = &req
-                && action == "preferences"
+                && matches!(
+                    action.as_str(),
+                    "preferences" | "title_route" | "title_effort"
+                )
             {
                 let cfg = self.lock().config.clone();
-                let result = self.providers.save_preferences(&cfg, value).await;
+                let result = if action == "preferences" {
+                    self.providers.save_preferences(&cfg, value).await
+                } else {
+                    self.providers.save_title(&cfg, action, value).await
+                };
                 self.lock().rev += 1;
                 return result;
             }
@@ -911,6 +919,8 @@ impl Engine {
                 }
             };
             use futures_util::FutureExt;
+            let title_input = (item.id == 1 && matches!(item.mode.as_str(), "follow" | "steer"))
+                .then(|| clip(item.text.trim(), 4096));
             let turn = std::panic::AssertUnwindSafe(selection.execute(self, item, &cancel, &meter))
                 .catch_unwind();
             tokio::pin!(turn);
@@ -965,6 +975,16 @@ impl Engine {
                     .store
                     .state(&id, if stopped { "stopped" } else { "failed" });
                 return;
+            }
+            if let Some(input) = title_input
+                && st.store.provisional_title(&id)
+            {
+                tokio::spawn(title::generate(
+                    self.clone(),
+                    id.clone(),
+                    selection.capability.route.clone(),
+                    input,
+                ));
             }
         }
     }

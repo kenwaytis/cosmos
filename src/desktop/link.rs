@@ -21,7 +21,7 @@ pub enum Update {
     Error(String, Option<Request>),
 }
 pub struct Pool {
-    runtime: tokio::runtime::Runtime,
+    pub(super) runtime: tokio::runtime::Runtime,
     updates: Sender<(usize, Update)>,
 }
 impl Pool {

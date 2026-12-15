@@ -66,6 +66,45 @@ impl Desk {
         )
         .child(picker(Picker::Model, tr("Switch"), p, cx))
     }
+    pub(super) fn title_settings(&self, data: &Snapshot, cx: &Context<Self>) -> Div {
+        let p = cx.ink();
+        let cat = &data.catalog;
+        let model = match cat.title_route.as_str() {
+            "" => tr("Same as session").to_owned(),
+            "off" => tr("Off").to_owned(),
+            route => cat
+                .title_models()
+                .find(|(_, c)| c.route == route)
+                .map_or_else(
+                    || tr("Model unavailable").into(),
+                    |(name, _)| model_title(data, name),
+                ),
+        };
+        let levels = cat.title_levels();
+        let effort = if levels.contains(&cat.title_effort.as_str()) {
+            effort_label(&cat.title_effort)
+        } else {
+            "Off or lowest".into()
+        };
+        let mut settings = stack().gap_2().child(
+            line()
+                .child(text(tr("Session title model")).flex_1())
+                .child(picker(Picker::TitleModel, &model, p, cx)),
+        );
+        if cat.title_route != "off" {
+            settings = settings
+                .child(
+                    line()
+                        .child(text(tr("Title reasoning effort")).flex_1())
+                        .child(picker(Picker::TitleEffort, tr(&effort), p, cx)),
+                )
+                .child(label(
+                    tr("Sends the first message text to the title model in a separate request."),
+                    p.foreground.secondary,
+                ));
+        }
+        settings
+    }
     pub(super) fn model_filters(&self, pending: bool, cx: &Context<Self>) -> Div {
         let p = cx.ink();
         line()

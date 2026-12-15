@@ -25,21 +25,24 @@ impl Desk {
         let search = !q.is_empty();
         let show_channels = search || self.settings.channels;
         let show_models = search || !self.settings.channels;
-        let model_match =
-            defaults.matches(&["Default model", "Refresh models", "Providers & models"])
-                || cat.metadata.values().any(|m| {
-                    defaults.matches(&[
-                        "Models",
-                        &m.display,
-                        &m.provider,
-                        &m.id,
-                        "Context length",
-                        "Fast mode",
-                        "Reasoning",
-                        "Favorites",
-                    ])
-                })
-                || data.models.iter().any(|m| defaults.matches(&[m]));
+        let model_match = defaults.matches(&[
+            "Default model",
+            "Refresh models",
+            "Providers & models",
+            "Session title model",
+            "Title reasoning effort",
+        ]) || cat.metadata.values().any(|m| {
+            defaults.matches(&[
+                "Models",
+                &m.display,
+                &m.provider,
+                &m.id,
+                "Context length",
+                "Fast mode",
+                "Reasoning",
+                "Favorites",
+            ])
+        }) || data.models.iter().any(|m| defaults.matches(&[m]));
         let channels_match = channels.matches(&["Add channel", "Base URL", "API Key"])
             || cat.channels.iter().any(|c| channels.matches(&[&c.name]));
         let chat_match = chat.matches(&[
@@ -175,10 +178,16 @@ impl Desk {
                             .child(picker(Picker::Model, &model_title(data, model), p, cx)),
                     );
                 }
+                if !cat.directory.is_empty() {
+                    defaults.push(self.title_settings(data, cx));
+                }
                 self.directory_rows(&mut directory, data, cx);
             } else {
                 if let Some(model) = data.models.first() {
                     panels.push(self.default_card(data, model, cx));
+                }
+                if !cat.directory.is_empty() {
+                    panels.push(self.title_settings(data, cx));
                 }
                 panels.push(self.model_filters(machine.pending, cx));
                 panels.push(self.model_directory(data, cx));

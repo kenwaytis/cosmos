@@ -468,3 +468,29 @@ Medium|中|中|中
 High|高|高|高
 XHigh|极高|極高|最高
 Max|最大|最大|最大
+Version & updates|版本与更新|版本與更新|バージョンと更新
+Current version|当前版本|目前版本|現在のバージョン
+Check for updates|检查更新|檢查更新|更新を確認
+Automatically check for updates|自动检查更新|自動檢查更新|更新を自動的に確認
+On startup and every 24 hours|启动时及每隔 24 小时自动检查更新|啟動時及每隔 24 小時自動檢查更新|起動時と 24 時間ごとに確認します
+Update now|立即更新|立即更新|今すぐ更新
+Release notes|查看更新日志 ↗|查看更新日誌 ↗|リリースノート ↗
+Last checked|上次检查|上次檢查|前回の確認
+Checking…|正在检查…|正在檢查…|確認中…
+Update ready|更新已准备就绪|更新已準備就緒|更新の準備ができました
+New version|发现新版本|發現新版本|新しいバージョン
+Preparing update…|正在准备更新…|正在準備更新…|更新を準備中…
+Restart and update|重启并更新|重新啟動並更新|再起動して更新
+Up to date|已是最新版本|已是最新版本|最新バージョンです
+Update failed|更新失败|更新失敗|更新に失敗しました
+Running local tasks|正在运行的本地任务数|正在執行的本機工作數|実行中のローカルタスク数
+Stopping tasks may lose unfinished work.|停止任务可能导致未完成的工作丢失。确定停止并更新吗？|停止工作可能導致未完成的工作遺失。確定停止並更新嗎？|停止すると未完了の作業が失われる可能性があります。停止して更新しますか？
+Stop tasks and update|停止任务并更新|停止工作並更新|タスクを停止して更新
+Download manually|手动下载 ↗|手動下載 ↗|手動でダウンロード ↗
+Downloading|正在下载|正在下載|ダウンロード中
+Session title model|会话标题模型|工作階段標題模型|セッションタイトル用モデル
+Title reasoning effort|标题推理强度|標題推理強度|タイトルの推論レベル
+Same as session|跟随会话模型|跟隨工作階段模型|セッションと同じ
+Off or lowest|关闭或最低|關閉或最低|オフまたは最低
+Model unavailable|模型不可用|模型無法使用|モデルを利用できません
+Sends the first message text to the title model in a separate request.|通过单独的请求将首条消息的文本发送给标题模型。|透過單獨的請求將首則訊息的文字傳送給標題模型。|最初のメッセージのテキストを別のリクエストでタイトル用モデルに送信します。

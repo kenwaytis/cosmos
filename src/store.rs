@@ -83,6 +83,7 @@ struct Journal {
     overrides: Parameters,
     queue: Vec<(Pending, Vec<String>)>,
     queue_high: i64,
+    provisional_title: bool,
     nodes: Vec<Index>,
     seq: i64,
     end: u64,
@@ -177,6 +178,7 @@ impl Journal {
             end: line.len() as u64,
             queue: vec![],
             queue_high: 0,
+            provisional_title: false,
             nodes: vec![],
             receipts: BTreeMap::new(),
             native: BTreeMap::new(),
@@ -380,6 +382,7 @@ impl Journal {
                     s.state = "running".into();
                     s.updated = at;
                     if s.title == "New session" {
+                        self.provisional_title = item.id == 1;
                         s.title = clip(item.text.lines().next().unwrap_or("").trim(), 80);
                     }
                 }
@@ -421,6 +424,9 @@ impl Journal {
             } => {
                 if s.model != model {
                     s.usage = Value::Null;
+                }
+                if s.title != title {
+                    self.provisional_title = false;
                 }
                 s.title = title;
                 s.pinned = pinned;
@@ -781,6 +787,9 @@ impl Store {
         )?;
         self.logs.insert(log.session.id.clone(), log);
         Ok(())
+    }
+    pub fn provisional_title(&self, id: &str) -> bool {
+        self.logs.get(id).is_some_and(|l| l.provisional_title)
     }
     pub fn configure(
         &mut self,

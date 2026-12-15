@@ -38,6 +38,8 @@ pub(crate) enum Picker {
     Visibility,
     Host,
     Model,
+    TitleModel,
+    TitleEffort,
 }
 #[derive(Clone)]
 pub(crate) enum Sheet {
@@ -62,6 +64,7 @@ pub(crate) enum Setting {
     Fast,
     Favorite,
     Auto,
+    AutoUpdates,
     Sidebar,
     Tools,
     Follow,
@@ -413,6 +416,12 @@ impl Desk {
                 return;
             }
             Setting::Startup(overview) => self.prefs.start_overview = overview,
+            Setting::AutoUpdates => {
+                self.prefs.disable_update_checks = !self.prefs.disable_update_checks;
+                if !self.prefs.disable_update_checks {
+                    self.check_updates(false, cx);
+                }
+            }
             Setting::Sidebar => {
                 self.prefs.hide_sidebar = !self.prefs.hide_sidebar;
             }
@@ -714,6 +723,7 @@ mod tests {
         .unwrap();
         assert!(p.theme.mode == crate::Mode::Dark && !p.hide_sidebar && !p.start_overview);
         assert!(!p.expand_tools);
+        assert!(!p.disable_update_checks && p.pending_version.is_none());
         assert_eq!(p.follow_mode(), FollowMode::Tail);
         assert_eq!(p.seen[&p.session], 8);
         assert_eq!(p.language, "zh-CN");

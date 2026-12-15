@@ -96,7 +96,12 @@ fn picker(kind: Picker, value: &str, p: &Ink, cx: &Context<Desk>) -> Div {
         .h(px(
             if matches!(
                 kind,
-                Picker::Host | Picker::Channel | Picker::Model | Picker::Visibility
+                Picker::Host
+                    | Picker::Channel
+                    | Picker::Model
+                    | Picker::Visibility
+                    | Picker::TitleModel
+                    | Picker::TitleEffort
             ) {
                 32.
             } else {
@@ -191,6 +196,166 @@ impl<'a> Group<'a> {
     }
 }
 impl Desk {
+    fn version_group<'a>(&self, q: &'a str, cx: &Context<Self>) -> Group<'a> {
+        use updates::Action as A;
+        let p = cx.ink();
+        let u = &self.updates;
+        let mut g = Group::new(Page::General, "Version & updates", q);
+        if !g.matches(&[
+            "Current version",
+            "Check for updates",
+            "Automatically check for updates",
+            "Update now",
+            "Release notes",
+        ]) {
+            return g;
+        }
+        let mut current = stack().flex_1().gap_1().child(text(format!(
+            "{}  v{}",
+            tr("Current version"),
+            env!("CARGO_PKG_VERSION")
+        )));
+        if let Some(t) = self
+            .prefs
+            .last_update_check
+            .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
+        {
+            current = current.child(label(
+                format!(
+                    "{}: {}",
+                    tr("Last checked"),
+                    t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M")
+                ),
+                p.foreground.secondary,
+            ));
+        }
+        g.push(
+            line()
+                .py_3()
+                .child(current)
+                .when(u.checking, |r| r.child(heading("Checking…", p)))
+                .when(!u.checking && u.progress.is_none() && !u.restarting, |r| {
+                    r.child(command(
+                        "check-update",
+                        "Check for updates",
+                        Do::Upgrade(A::Check),
+                        p,
+                        cx,
+                    ))
+                }),
+        );
+        g.push(
+            line()
+                .py_3()
+                .child(
+                    stack()
+                        .flex_1()
+                        .gap_1()
+                        .child(text(tr("Automatically check for updates")))
+                        .child(label(
+                            tr("On startup and every 24 hours"),
+                            p.foreground.secondary,
+                        )),
+                )
+                .child(toggle(
+                    "auto-update",
+                    !self.prefs.disable_update_checks,
+                    Setting::AutoUpdates,
+                    p,
+                    cx,
+                )),
+        );
+        if let Some(v) = &u.version {
+            let mut status = line().child(
+                text(format!(
+                    "{}  v{v}",
+                    tr(if u.progress.is_some() {
+                        "Downloading"
+                    } else if u.ready() {
+                        "Update ready"
+                    } else {
+                        "New version"
+                    })
+                ))
+                .text_color(p.status.success)
+                .flex_1(),
+            );
+            let mut detail = stack().py_3().gap_2();
+            if let Some((n, total, speed)) = u.progress {
+                status = status.child(command(
+                    "cancel-update",
+                    "Cancel",
+                    Do::Upgrade(A::Cancel),
+                    p,
+                    cx,
+                ));
+                let mut desc = format!("{:.1} MB", n as f64 / 1e6);
+                if let Some(total) = total.filter(|t| *t > 0) {
+                    let fraction = (n as f32 / total as f32).min(1.);
+                    desc.push_str(&format!(
+                        " / {:.1} MB · {:.0}%",
+                        total as f64 / 1e6,
+                        fraction * 100.
+                    ));
+                    detail = detail.child(
+                        div().h(px(5.)).rounded_full().bg(p.border.default).child(
+                            div()
+                                .h_full()
+                                .rounded_full()
+                                .bg(p.accent.fill)
+                                .w(relative(fraction)),
+                        ),
+                    );
+                }
+                detail = detail.child(label(
+                    format!("{desc} · {:.1} MB/s", speed / 1e6),
+                    p.foreground.secondary,
+                ));
+            } else if u.restarting {
+                status = status.child(heading("Preparing update…", p));
+            } else if !u.checking {
+                let (title, a) = if u.ready() {
+                    ("Restart and update", A::Restart)
+                } else {
+                    ("Update now", A::Download)
+                };
+                status = status.child(command("install-update", title, Do::Upgrade(a), p, cx));
+            }
+            g.push(
+                stack()
+                    .pt_2()
+                    .child(status)
+                    .child(detail.child(row().child(action(
+                        "update-notes",
+                        "Release notes",
+                        Do::Upgrade(A::Notes),
+                        p,
+                        cx,
+                    )))),
+            );
+        } else if u.checked && !u.checking && u.error.is_empty() {
+            g.push(label(tr("Up to date"), p.status.success).py_2());
+        }
+        if !u.error.is_empty() {
+            g.push(
+                stack()
+                    .py_2()
+                    .gap_1()
+                    .child(
+                        text(format!("{}: {}", tr("Update failed"), u.error))
+                            .text_color(p.status.error),
+                    )
+                    .child(row().child(action(
+                        "manual-download",
+                        "Download manually",
+                        Do::Upgrade(A::Manual),
+                        p,
+                        cx,
+                    ))),
+            );
+        }
+        g
+    }
     fn general(&self, q: &str, cx: &Context<Self>) -> Vec<Div> {
         let p = cx.ink();
         let prefs = &self.prefs;
@@ -247,7 +412,7 @@ impl Desk {
             &["Open folder location", "config"],
             command("open-folder", "Open folder location", Do::Config, p, cx),
         );
-        [workspace, conversation, data]
+        [workspace, conversation, data, self.version_group(q, cx)]
             .into_iter()
             .filter_map(|g| g.render(p))
             .collect()
@@ -487,7 +652,11 @@ impl Desk {
             .id(("setting-items", kind as usize))
             .overflow_y_scroll()
             .max_h(px(268.))
-            .w(px(if kind == Picker::Model { 386. } else { 222. }))
+            .w(px(if matches!(kind, Picker::Model | Picker::TitleModel) {
+                386.
+            } else {
+                222.
+            }))
             .occlude()
             .rounded_lg()
             .border_1()
@@ -577,6 +746,42 @@ impl Desk {
                     )
                 })
                 .collect(),
+            Picker::TitleModel => {
+                let data = &self.machines[selected].data;
+                let cat = &data.catalog;
+                let option = |label: String, route: &str| {
+                    (
+                        label,
+                        cat.title_route == route,
+                        Do::Manage("title_route".into(), route.into()),
+                    )
+                };
+                let mut options = vec![
+                    option(tr("Same as session").into(), ""),
+                    option(tr("Off").into(), "off"),
+                ];
+                options.extend(
+                    cat.title_models()
+                        .filter(|(_, c)| c.visible())
+                        .map(|(name, c)| option(model_title(data, name), &c.route)),
+                );
+                options
+            }
+            Picker::TitleEffort => {
+                let cat = &self.machines[selected].data.catalog;
+                let option = |label: String, level: &str| {
+                    (
+                        label,
+                        cat.title_effort == level,
+                        Do::Manage("title_effort".into(), level.into()),
+                    )
+                };
+                let mut options = vec![option(tr("Off or lowest").into(), "")];
+                options.extend(cat.title_levels().into_iter().map(|level| {
+                    option(tr(&super::model_menu::effort_label(level)).into(), level)
+                }));
+                options
+            }
             Picker::Model => self.machines[selected]
                 .data
                 .models

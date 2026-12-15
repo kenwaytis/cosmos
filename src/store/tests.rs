@@ -12,6 +12,33 @@ fn session() -> Result<(tempfile::TempDir, Store, String)> {
     Ok((dir, store, id))
 }
 #[test]
+fn only_the_original_fallback_title_may_be_replaced() -> Result<()> {
+    let (_dir, mut store, custom) = session()?;
+    let id = store.create(
+        ".",
+        "New session",
+        "fixture",
+        context::Initialization::new(".", ""),
+    )?;
+    for key in [&custom, &id] {
+        store.enqueue(key, "test".into(), "follow".into(), vec![], None)?;
+    }
+    assert!(!store.provisional_title(&custom));
+    store.configure(&id, |s, _| {
+        s.pinned = true;
+        Ok(())
+    })?;
+    assert!(store.provisional_title(&id));
+    for name in ["Renamed", "test"] {
+        store.configure(&id, |s, _| {
+            s.title = name.into();
+            Ok(())
+        })?;
+        assert!(!store.provisional_title(&id));
+    }
+    Ok(())
+}
+#[test]
 fn old_archived_sessions_reopen_as_regular_sessions() -> Result<()> {
     let (dir, mut store, id) = session()?;
     store.push(&id, "user", "before", Value::Null)?;

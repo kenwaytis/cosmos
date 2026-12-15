@@ -42,6 +42,10 @@ pub struct Vault {
     #[serde(default)]
     pub preferred: String,
     #[serde(default)]
+    pub title_route: String,
+    #[serde(default)]
+    pub title_effort: String,
+    #[serde(default)]
     pub preferences: std::collections::BTreeMap<String, ModelPreferences>,
     #[serde(default)]
     pub channels: Vec<providers::Channel>,

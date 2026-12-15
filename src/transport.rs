@@ -1,6 +1,8 @@
 //! One ordered stream per client. SSH only carries frames; it never owns a turn.
 mod release;
 pub use release::available_update;
+#[cfg(feature = "desktop")]
+pub use release::desktop_package;
 mod ssh;
 use crate::{engine::Engine, *};
 use interprocess::local_socket::{
@@ -210,6 +212,18 @@ impl Client {
             output: Box::new(w),
             _ssh: None,
             stderr: None,
+        }
+    }
+    /// Only probe an existing local daemon. Do not launch a new Host during upgrade.
+    #[cfg(feature = "desktop")]
+    pub async fn local_for_update() -> Result<Option<Self>> {
+        let lock = fs::File::create(home().join("daemon.lock"))?;
+        match lock.try_lock() {
+            Ok(()) => Ok(None),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                Ok(Some(Self::from_local(Stream::connect(endpoint()?).await?)))
+            }
+            Err(e) => Err(e.into()),
         }
     }
     /// Installer probes must never initialize a profile, spawn a daemon or use SSH.

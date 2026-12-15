@@ -13,7 +13,7 @@ struct Release {
     prerelease: bool,
 }
 
-// Discovery is opt-in and never selects a Host for SSH deployment. Candidates
+// Discovery never selects a Host for SSH deployment. Candidates
 // track their own release line until GA; both channels see newer stable builds.
 fn candidate(current: &semver::Version, release: Release) -> Option<semver::Version> {
     let v = semver::Version::parse(release.tag_name.strip_prefix('v')?).ok()?;
@@ -97,7 +97,7 @@ pub(super) fn platform(line: &str) -> Result<Target> {
     }
 }
 
-fn unpack(name: &str, sums: &str, archive: &[u8]) -> Result<Vec<u8>> {
+fn verify(name: &str, sums: &str, archive: &[u8]) -> Result<()> {
     let mut hashes = sums.lines().filter_map(|line| {
         let (hash, file) = line.split_once("  ")?;
         (file == name).then_some(hash)
@@ -106,6 +106,10 @@ fn unpack(name: &str, sums: &str, archive: &[u8]) -> Result<Vec<u8>> {
         hashes.next() == Some(sha256(archive).as_str()) && hashes.next().is_none(),
         "Invalid SHA256SUMS or damaged Cosmos download"
     );
+    Ok(())
+}
+fn unpack(name: &str, sums: &str, archive: &[u8]) -> Result<Vec<u8>> {
+    verify(name, sums, archive)?;
     // Only read the regular file, never extract paths, permissions or symlinks.
     if name == Target::Windows.archive() {
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive))?;
@@ -138,15 +142,23 @@ fn unpack(name: &str, sums: &str, archive: &[u8]) -> Result<Vec<u8>> {
     anyhow::bail!("Missing cosmos in Linux archive")
 }
 
-async fn get(http: &reqwest::Client, file: &str, max: u64) -> Result<Vec<u8>> {
-    let url = format!("https://github.com/kenwaytis/cosmos/releases/download/v{PACKAGE}/{file}");
+async fn get(
+    http: &reqwest::Client,
+    version: &str,
+    file: &str,
+    max: u64,
+    mut progress: impl FnMut(u64, Option<u64>),
+) -> Result<Vec<u8>> {
+    let url = format!("https://github.com/kenwaytis/cosmos/releases/download/v{version}/{file}");
     let mut response = http
         .get(url)
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
         .map_err(reqwest::Error::without_url)
-        .with_context(|| format!("Missing or inaccessible release/asset: v{PACKAGE}/{file}"))?;
+        .with_context(|| format!("Missing or inaccessible release/asset: v{version}/{file}"))?;
+    let total = response.content_length();
+    ensure!(total.is_none_or(|n| n <= max), "Oversized release asset");
     let mut bytes = Vec::new();
     while let Some(chunk) = response
         .chunk()
@@ -158,7 +170,38 @@ async fn get(http: &reqwest::Client, file: &str, max: u64) -> Result<Vec<u8>> {
             "Oversized release asset"
         );
         bytes.extend_from_slice(&chunk);
+        progress(bytes.len() as u64, total);
     }
+    Ok(bytes)
+}
+
+#[cfg(feature = "desktop")]
+pub async fn desktop_package(
+    version: &semver::Version,
+    name: &str,
+    progress: impl FnMut(u64, Option<u64>),
+) -> Result<Vec<u8>> {
+    ensure!(
+        version
+            .cmp_precedence(&semver::Version::parse(PACKAGE)?)
+            .is_gt(),
+        "Not a newer release"
+    );
+    ensure!(
+        name.starts_with("cosmos-")
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)),
+        "Invalid asset name"
+    );
+    let http = reqwest::Client::builder()
+        .https_only(true)
+        .timeout(Duration::from_secs(600))
+        .build()?;
+    let v = version.to_string();
+    let sums = get(&http, &v, "SHA256SUMS", 65536, |_, _| {}).await?;
+    let bytes = get(&http, &v, name, 256 << 20, progress).await?;
+    verify(name, std::str::from_utf8(&sums)?, &bytes)?;
     Ok(bytes)
 }
 
@@ -168,8 +211,8 @@ pub(super) async fn download(target: Target) -> Result<Vec<u8>> {
         .timeout(Duration::from_secs(120))
         .build()?;
     let name = target.archive();
-    let sums = get(&http, "SHA256SUMS", 65536).await?;
-    let archive = get(&http, &name, MAX).await?;
+    let sums = get(&http, PACKAGE, "SHA256SUMS", 65536, |_, _| {}).await?;
+    let archive = get(&http, PACKAGE, &name, MAX, |_, _| {}).await?;
     tokio::task::spawn_blocking(move || unpack(&name, std::str::from_utf8(&sums)?, &archive))
         .await?
 }
