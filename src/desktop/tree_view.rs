@@ -452,10 +452,10 @@ impl Desk {
             .truncate(),
         )
     }
-    pub(super) fn tree_page(&self, win: &Window, cx: &Context<Self>) -> Div {
+    pub(super) fn tree_page(&self, width: Pixels, cx: &Context<Self>) -> Div {
         let p = cx.ink();
         let t = &self.tree;
-        let compact = page_width(win, !self.prefs.hide_sidebar) < px(730.);
+        let compact = width < px(730.);
         let title = self
             .current()
             .map(|s| session_title(&s.title))

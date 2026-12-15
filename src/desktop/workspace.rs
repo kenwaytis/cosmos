@@ -1,3 +1,4 @@
+use super::sidebars::{Layout, Side};
 use super::*;
 impl Desk {
     fn project_button(&self, s: &Session, cx: &Context<Self>) -> Div {
@@ -801,7 +802,12 @@ impl Desk {
     }
 }
 
-fn title_bar(win: &Window, p: &Ink, toggle: Stateful<Div>) -> impl IntoElement {
+fn title_bar(
+    win: &Window,
+    p: &Ink,
+    toggle: Stateful<Div>,
+    left: Option<Pixels>,
+) -> impl IntoElement {
     use gpui_component::TitleBar;
     let height = px(52.);
 
@@ -866,7 +872,7 @@ fn title_bar(win: &Window, p: &Ink, toggle: Stateful<Div>) -> impl IntoElement {
         .child(
             toggle
                 .absolute()
-                .left(px(SIDEBAR_WIDTH - 48.))
+                .left(left.unwrap_or(px(DEFAULT_LEFT_WIDTH)) - px(48.))
                 .top(px(11.))
                 .occlude(),
         )
@@ -887,12 +893,11 @@ impl Render for Desk {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_model_editor(win, cx);
         self.sync_tools(win, cx);
-        let right = self.right_width(win);
-        let show_left = !self.prefs.hide_sidebar && !self.tools_hide_left(win);
-        let width = page_width(win, show_left) - right;
+        let layout = Layout::new(win.viewport_size().width, &self.prefs, self.tools_visible());
+        let width = layout.page;
         self.bar.update(cx, |bar, _| bar.configure(self, width));
         let p = cx.ink();
-        let narrow = win.viewport_size().width - right < px(900.);
+        let narrow = width < px(640.);
         let mut remaining = 0.;
         if let Some(start) = self.promoted {
             let elapsed = start.elapsed().as_secs_f32() / 0.2;
@@ -925,7 +930,7 @@ impl Render for Desk {
                 .child(self.button("home-mini", I::LayoutGrid, "", Do::Home, cx));
         }
         if self.menu == Menu::Tree {
-            main = main.child(self.tree_page(win, cx));
+            main = main.child(self.tree_page(width, cx));
         } else if let Some(s) = self.current() {
             let blank = self.blank().is_some();
             header = header
@@ -1242,15 +1247,11 @@ impl Render for Desk {
                     s.act(a, w, cx);
                 }
             }));
-        root = self.resize_tools(root, cx);
-        if show_left {
+        if let Some(left) = layout.left {
             root = root.child(
-                self.sidebar_view.clone().cached(
-                    StyleRefinement::default()
-                        .w(px(SIDEBAR_WIDTH))
-                        .h_full()
-                        .flex_shrink_0(),
-                ),
+                self.sidebar_view
+                    .clone()
+                    .cached(StyleRefinement::default().w(left).h_full().flex_shrink_0()),
             );
         }
         // Keep overlays on the full workspace, outside the clipped page.
@@ -1259,12 +1260,17 @@ impl Render for Desk {
                 .h_full()
                 .pr(px(PAGE_INSET))
                 .pb(px(PAGE_INSET))
-                .when(!show_left, |d| d.pl(px(PAGE_INSET)))
+                .when(layout.left.is_none(), |d| d.pl(px(PAGE_INSET)))
                 .when(!CUSTOM_TITLE_BAR, |d| d.pt(px(PAGE_INSET)))
                 .child(main),
         );
-        if right > px(0.) {
-            root = root.child(self.right_bar(right, cx));
+        if let Some(left) = layout.left {
+            root = root.child(self.resize_handle(Side::Left, left, cx));
+        }
+        if let Some(right) = layout.right {
+            root = root
+                .child(self.right_bar(right, cx))
+                .child(self.resize_handle(Side::Right, right, cx));
         }
         if !matches!(self.menu, Menu::Closed | Menu::Tree) {
             root = root.child(self.popup(win, cx));
@@ -1311,7 +1317,12 @@ impl Render for Desk {
         }
         col()
             .size_full()
-            .when(CUSTOM_TITLE_BAR, |d| d.child(title_bar(win, p, toggle())))
+            .when(CUSTOM_TITLE_BAR, |d| {
+                d.child(title_bar(win, p, toggle(), layout.left))
+            })
             .child(root)
+            .when(self.sidebar_resize.is_some(), |d| {
+                d.child(self.resize_overlay(layout, cx))
+            })
     }
 }

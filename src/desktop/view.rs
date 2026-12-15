@@ -3,8 +3,11 @@ use super::*;
 mod metrics_bar;
 #[path = "right_bar.rs"]
 mod right_bar;
+#[path = "sidebars.rs"]
+mod sidebars;
 pub(super) use metrics_bar::Bar;
 pub(super) use right_bar::{ProjectAction, Tools};
+pub(super) use sidebars::SidebarResize;
 
 // Keep the session tree out of metric ticks and popover repaints.
 pub(super) struct Sidebar(pub(super) WeakEntity<Desk>);
@@ -18,14 +21,10 @@ impl Render for Sidebar {
 use gpui_component::input::{Input, Textarea};
 use gpui_kit_assets::IconName as I;
 
-const SIDEBAR_WIDTH: f32 = 254.;
+const DEFAULT_LEFT_WIDTH: f32 = 254.;
 const PAGE_INSET: f32 = 12.;
+const TOOLS_INSET: f32 = 5.;
 const PAGE_RADIUS: f32 = 20.;
-
-fn page_width(win: &Window, sidebar: bool) -> Pixels {
-    let left = if sidebar { SIDEBAR_WIDTH } else { PAGE_INSET };
-    win.viewport_size().width - px(left + PAGE_INSET)
-}
 
 fn brand() -> Div {
     row().gap_2().child(mark(25.)).child(
@@ -284,6 +283,7 @@ impl Desk {
                     .child(
                         grow()
                             .pl_1()
+                            .truncate()
                             .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(if n == 0 {
@@ -448,8 +448,7 @@ impl Desk {
             }
         }
         col()
-            .w(px(SIDEBAR_WIDTH))
-            .h_full()
+            .size_full()
             .flex_shrink_0()
             .pt_2()
             .when(!CUSTOM_TITLE_BAR, |d| d.child(brand().px_5().h(px(48.))))

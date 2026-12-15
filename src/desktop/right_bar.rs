@@ -25,7 +25,6 @@ pub(crate) struct Tools {
     loading: Option<Task<()>>,
     poll: Option<Task<()>>,
     writing: bool,
-    resizing: bool,
     error: String,
 }
 impl Desk {
@@ -35,7 +34,7 @@ impl Desk {
         }
         Some(PathBuf::from(&self.current()?.path))
     }
-    fn tools_visible(&self) -> bool {
+    pub(super) fn tools_visible(&self) -> bool {
         self.prefs.right_open && self.menu != Menu::Tree && self.tools.root.is_some()
     }
     pub(super) fn composing_commit(&self, cx: &App) -> bool {
@@ -46,40 +45,6 @@ impl Desk {
                 .message
                 .as_ref()
                 .is_some_and(|input| input.read(cx).is_composing())
-    }
-    pub(super) fn tools_hide_left(&self, w: &Window) -> bool {
-        self.tools_visible() && w.viewport_size().width < px(900.)
-    }
-    pub(super) fn right_width(&self, w: &Window) -> Pixels {
-        if !self.tools_visible() {
-            return px(0.);
-        }
-        let available = page_width(w, !self.prefs.hide_sidebar && !self.tools_hide_left(w));
-        px(self.prefs.right_width.unwrap_or(300.).clamp(220., 620.))
-            .min((available - px(390.)).max(px(220.)))
-    }
-    pub(super) fn resize_tools(&self, root: Div, cx: &Context<Self>) -> Div {
-        root.when(self.tools.resizing, |d| {
-            d.cursor_col_resize()
-                .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
-                    if e.pressed_button != Some(MouseButton::Left) {
-                        s.tools.resizing = false;
-                        s.save_prefs();
-                    } else {
-                        s.prefs.right_width = Some((w.viewport_size().width - e.position.x).into());
-                        s.prefs.right_width = Some(s.right_width(w).into());
-                    }
-                    cx.notify();
-                }))
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(|s, _, _, cx| {
-                        s.tools.resizing = false;
-                        s.save_prefs();
-                        cx.notify();
-                    }),
-                )
-        })
     }
     pub(super) fn sync_tools(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let root = self.local_project();
@@ -289,21 +254,7 @@ impl Desk {
             .w(width)
             .h_full()
             .flex_shrink_0()
-            .child(
-                div()
-                    .id("tools-resize")
-                    .h_full()
-                    .w(px(5.))
-                    .cursor_col_resize()
-                    .hover(move |d| d.bg(p.accent.fill))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|s, _, _, cx| {
-                            s.tools.resizing = true;
-                            cx.notify();
-                        }),
-                    ),
-            )
+            .pl(px(TOOLS_INSET))
             .child(body)
     }
 }
