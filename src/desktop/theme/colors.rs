@@ -69,16 +69,6 @@ impl Effort {
         }]
     }
 }
-impl Ink {
-    pub fn session(&self, state: &str) -> Hsla {
-        match state {
-            "running" => self.status.running,
-            "failed" | "interrupted" => self.status.error,
-            "stopped" => self.status.warning,
-            _ => self.foreground.muted,
-        }
-    }
-}
 
 pub fn hex(value: &str) -> Option<Hsla> {
     let s = value.strip_prefix('#')?;

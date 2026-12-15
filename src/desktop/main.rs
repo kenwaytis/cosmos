@@ -336,7 +336,7 @@ impl Desk {
         let sidebar_view = cx.new(|cx| {
             cx.observe(&desk.upgrade().unwrap(), |_, _, cx| cx.notify())
                 .detach();
-            view::Sidebar(desk)
+            view::Sidebar(desk, Default::default())
         });
         let updates = updates::State::start(&prefs, cx);
         Self {
@@ -495,6 +495,13 @@ impl Desk {
                 prev.online = true;
 
                 let active = n == self.host && d.id == self.id && !self.id.is_empty();
+                // Track background runs even if this desktop has never opened
+                // them. Do not light up the entire history on first connection.
+                for session in d.sessions.iter().filter(|s| s.state == "running") {
+                    if !self.prefs.seen.contains_key(&session.id) {
+                        self.prefs.seen.insert(session.id.clone(), session.last);
+                    }
+                }
                 let reset = link::merge(&mut prev.data, &mut d);
                 if active {
                     if reset {

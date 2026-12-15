@@ -1,4 +1,7 @@
 use super::*;
+#[path = "session_status.rs"]
+mod session_status;
+use session_status::{Status, Summary};
 #[path = "metrics_bar.rs"]
 mod metrics_bar;
 #[path = "right_bar.rs"]
@@ -10,11 +13,11 @@ pub(super) use right_bar::{ProjectAction, Tools};
 pub(super) use sidebars::SidebarResize;
 
 // Keep the session tree out of metric ticks and popover repaints.
-pub(super) struct Sidebar(pub(super) WeakEntity<Desk>);
+pub(super) struct Sidebar(pub(super) WeakEntity<Desk>, pub(super) Sweep);
 impl Render for Sidebar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.0
-            .update(cx, |desk, cx| desk.sidebar(cx))
+            .update(cx, |desk, cx| desk.sidebar(&self.1, cx))
             .unwrap_or_else(|_| div().into_any_element())
     }
 }
@@ -251,7 +254,14 @@ impl Desk {
             .chain(self.blank_projects(n))
             .filter(move |s| paths.insert(&s.path))
     }
-    fn sidebar(&self, cx: &Context<Self>) -> AnyElement {
+    fn status(&self, n: usize, s: &Session) -> Status {
+        Status::resolve(
+            s,
+            self.machines[n].online,
+            self.prefs.seen.get(&s.id).copied(),
+        )
+    }
+    fn sidebar(&self, clock: &Sweep, cx: &Context<Self>) -> AnyElement {
         let p = cx.ink();
         let mut tree = col()
             .id("tree")
@@ -262,12 +272,7 @@ impl Desk {
             .gap_1();
         for (n, m) in self.machines.iter().enumerate() {
             let host = &self.hosts[n];
-            let active = m
-                .data
-                .sessions
-                .iter()
-                .filter(|s| s.state == "running")
-                .count();
+            let counts: Summary = m.data.sessions.iter().map(|s| self.status(n, s)).collect();
             tree = tree.child(
                 row()
                     .h(px(32.))
@@ -292,10 +297,16 @@ impl Desk {
                                 host.name.clone()
                             }),
                     )
-                    .when(active > 0, |d| {
+                    .when(counts.waiting > 0, |d| {
                         d.child(label(
-                            format!("{active} {}", tr("running")),
-                            p.status.running,
+                            format!("{} {}", counts.waiting, tr("Awaiting reply")),
+                            Status::Waiting.color(p),
+                        ))
+                    })
+                    .when(counts.running > 0, |d| {
+                        d.child(label(
+                            format!("{} {}", counts.running, tr("running")),
+                            Status::Running.color(p),
                         ))
                     })
                     .child(self.button(("plus", n), I::Plus, "", Do::HostNew(n), cx)),
@@ -330,6 +341,16 @@ impl Desk {
             let blank = self.blank().filter(|_| n == self.host).map(|d| &d.session);
             for s in self.projects(n) {
                 let folded = self.collapsed.contains(&(n, s.path.clone()));
+                let sessions = m.data.sessions.iter().filter(|v| v.path == s.path);
+                let badge = if folded {
+                    sessions
+                        .clone()
+                        .map(|v| self.status(n, v))
+                        .collect::<Summary>()
+                        .badge()
+                } else {
+                    None
+                };
                 let key = format!("group-{n}-{}", s.path);
                 tree = tree.child(
                     click(key, Do::ToggleGroup(n, s.path.clone()), cx)
@@ -349,6 +370,16 @@ impl Desk {
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(leaf(&s.path)),
                         )
+                        .when_some(badge, |d, (status, count, key)| {
+                            let color = status.color(p);
+                            d.child(
+                                label(format!("{} {count}", tr(key)), color)
+                                    .text_size(px(11.))
+                                    .px_1()
+                                    .rounded_md()
+                                    .bg(color.alpha(0.12)),
+                            )
+                        })
                         .child(self.button(
                             format!("new-{}", s.id),
                             I::Plus,
@@ -362,39 +393,21 @@ impl Desk {
                 }
                 for item in blank
                     .into_iter()
-                    .chain(m.data.sessions.iter())
                     .filter(|v| v.path == s.path)
+                    .chain(sessions)
                 {
                     let selected = self.host == n && self.id == item.id;
-                    let unseen = self
-                        .prefs
-                        .seen
-                        .get(&item.id)
-                        .is_some_and(|k| *k < item.last);
-                    let color = if selected {
+                    let state = self.status(n, item);
+                    let tint = state.color(p);
+                    let color = if selected && !state.tinted() {
                         p.interaction.selected_foreground
                     } else {
                         p.foreground.primary
                     };
-                    let indicator = if item.activity == cosmos_agent::ask::WAITING {
-                        dot(p.status.waiting).into_any_element()
-                    } else if item.state == "running" || item.state == "failed" || unseen {
-                        dot(if unseen && item.state == "idle" {
-                            p.accent.text
-                        } else {
-                            p.session(&item.state)
-                        })
-                        .into_any_element()
+                    let icon = if item.pinned && state == Status::Idle {
+                        I::Pin
                     } else {
-                        glyph(
-                            if item.pinned {
-                                I::Pin
-                            } else {
-                                I::MessageSquare
-                            },
-                            13.,
-                        )
-                        .into_any_element()
+                        state.icon()
                     };
                     tree = tree.child(
                         click(
@@ -410,20 +423,34 @@ impl Desk {
                         .gap_2()
                         .text_size(px(13.))
                         .text_color(color)
-                        .when(selected, |d| {
-                            d.bg(p.interaction.selected).font_weight(FontWeight::MEDIUM)
+                        .relative()
+                        .when(state.tinted(), |d| {
+                            d.bg(tint.alpha(0.14))
+                                .hover(move |d| d.bg(tint.alpha(0.22)))
+                                .when(selected, |d| {
+                                    d.border_1().border_color(p.foreground.primary.alpha(0.46))
+                                })
                         })
-                        .when(!selected, |d| d.hover(move |e| e.bg(p.interaction.hover)))
+                        .when(!state.tinted() && selected, |d| {
+                            d.bg(p.interaction.selected)
+                        })
+                        .when(!state.tinted() && !selected, |d| {
+                            d.hover(move |e| e.bg(p.interaction.hover))
+                        })
+                        .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
+                        .when(state.active(), |d| d.child(state.tide(clock.clone())))
+                        .when(state != Status::Idle, |d| {
+                            d.tooltip(move |w, cx| {
+                                gpui_component::tooltip::Tooltip::new(tr(state.title()))
+                                    .build(w, cx)
+                            })
+                        })
                         .child(
                             row()
                                 .w(px(14.))
                                 .justify_center()
-                                .text_color(if selected {
-                                    p.interaction.selected_foreground
-                                } else {
-                                    p.foreground.muted
-                                })
-                                .child(indicator),
+                                .text_color(tint)
+                                .child(glyph(icon, 14.)),
                         )
                         .child(grow().truncate().child(session_title(&item.title)))
                         .child(
@@ -435,7 +462,7 @@ impl Desk {
                                 } else {
                                     age(item.updated)
                                 },
-                                if selected {
+                                if selected && !state.tinted() {
                                     p.interaction.selected_foreground
                                 } else {
                                     p.foreground.muted
@@ -490,14 +517,32 @@ impl Desk {
             .machines
             .iter()
             .enumerate()
-            .flat_map(|(n, m)| m.data.sessions.iter().map(move |s| (n, s)))
+            .flat_map(|(n, m)| {
+                m.data
+                    .sessions
+                    .iter()
+                    .map(move |s| (n, s, self.status(n, s)))
+            })
             .collect();
-        all.sort_by_key(|(_, s)| (s.state != "running", !s.pinned, -s.updated));
-        let live = all.iter().filter(|(_, s)| s.state == "running").count();
+        all.sort_by_key(|(_, s, state)| {
+            (
+                *state != Status::Waiting,
+                !state.active(),
+                !s.pinned,
+                -s.updated,
+            )
+        });
+        let counts: Summary = all.iter().map(|(_, _, state)| *state).collect();
+        let live = counts.running;
+        let waiting = if counts.waiting > 0 {
+            format!("{} {}   /   ", counts.waiting, tr("Awaiting reply"))
+        } else {
+            String::new()
+        };
         let mut content=col().max_w(px(760.)).w_full().gap_2().pb_12().pt(px(62.))
             .child(row().gap_2().child(mark(26.)).child(label(tr("COSMOS   /   OVERVIEW"),p.accent.text).font_weight(FontWeight::SEMIBOLD)))
             .child(div().mt_3().text_size(px(31.)).font_weight(FontWeight::MEDIUM).child(if all.is_empty(){tr("Where shall we work?")}else{tr("Across your workspaces")}))
-            .child(div().text_size(px(15.)).text_color(p.foreground.secondary).child(if all.is_empty(){tr("Choose a project to start. Your sessions stay on the machine that runs them.").into()}else{{let online=self.machines.iter().filter(|m|m.online).count();format!("{online} {}   /   {live} {}   /   {} {}",tr("online"),tr("running"),all.len(),tr("sessions"))}}))
+            .child(div().text_size(px(15.)).text_color(p.foreground.secondary).child(if all.is_empty(){tr("Choose a project to start. Your sessions stay on the machine that runs them.").into()}else{{let online=self.machines.iter().filter(|m|m.online).count();format!("{online} {}   /   {waiting}{live} {}   /   {} {}",tr("online"),tr("running"),all.len(),tr("sessions"))}}))
             .child(row().mt_4().mb_8().gap_2().flex_wrap().when(!all.is_empty(),|d|d.child(self.primary("batch",I::Layers,"Run across projects",Do::Open(Menu::Dispatch),cx))).child(self.button("open",I::FolderOpen,"Open folder",Do::Pick,cx)).child(self.button("ssh",I::Server,"Connect over SSH",Do::Open(Menu::Settings(Page::Hosts)),cx)));
         if all.is_empty() {
             for (i, (icon, title, body)) in [
@@ -547,7 +592,7 @@ impl Desk {
                 );
             }
         } else {
-            for (n, s) in all {
+            for (n, s, state) in all {
                 content = content.child(
                     click(
                         format!("overview-{}", s.id),
@@ -562,7 +607,11 @@ impl Desk {
                     .py_3()
                     .gap_3()
                     .hover(move |d| d.bg(p.interaction.hover))
-                    .child(dot(p.session(&s.state)))
+                    .child(
+                        row()
+                            .text_color(state.color(p))
+                            .child(glyph(state.icon(), 16.)),
+                    )
                     .child(
                         col()
                             .flex_1()
@@ -588,21 +637,14 @@ impl Desk {
                                 p.foreground.secondary,
                             )),
                     )
-                    .when(!s.activity.is_empty(), |d| {
+                    .when(state == Status::Running && !s.activity.is_empty(), |d| {
                         d.child(
-                            label(
-                                activity(&s.activity),
-                                if s.activity == cosmos_agent::ask::WAITING {
-                                    p.status.waiting
-                                } else {
-                                    p.status.running
-                                },
-                            )
-                            .truncate()
-                            .max_w(relative(0.32)),
+                            label(activity(&s.activity), state.color(p))
+                                .truncate()
+                                .max_w(relative(0.32)),
                         )
                     })
-                    .child(label(tr(&s.state).to_owned(), p.session(&s.state)))
+                    .child(label(tr(state.title()), state.color(p)))
                     .child(
                         label(age(s.updated), p.foreground.muted)
                             .w(px(44.))

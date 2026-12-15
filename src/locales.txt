@@ -89,6 +89,10 @@ m|分钟|分鐘|分
 h|小时|小時|時間
 d|天|天|日
 online|在线|上線|オンライン
+Awaiting reply|待回答|待回答|回答待ち
+Completed · unread|已完成 · 未读|已完成 · 未讀|完了 · 未読
+Completed|已完成|已完成|完了
+Needs attention|需关注|需注意|要確認
 running|运行中|執行中|実行中
 idle|空闲|閒置|待機中
 interrupted|已中断|已中斷|中断
