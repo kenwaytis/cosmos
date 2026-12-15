@@ -1,19 +1,20 @@
-# Manage Sessions from the Sidebar
+# Conversation Controls
 
-**Cosmos 0.7.2** adds two actions to saved sessions in the left sidebar. Hover over a row to reveal them in place of the timestamp.
+**Cosmos 0.7.3** makes it easier to send a follow-up, stop a run or navigate a long conversation.
 
-- **Rename** with the pencil, then press Enter or click Save. Editing another session leaves your current conversation open.
-- **Delete** with the trash icon. Check the session title, Host and project before confirming. This permanently removes the session history, including its branches, but does not delete project files. Deleting the active session returns you to the workspace overview.
-- **Deletion safeguards.** Stop active work, clear queued messages and disconnect linked sessions first. If new messages arrive while the confirmation is open, review the session and try again.
+- **Stop or send.** During a run, the bottom-right button shows Stop when the composer is empty. Type a message or attach an image to switch it to Send. Esc still stops the run without clearing pending messages.
+- **Choose when to send.** In Settings → General → Conversations → Send while running, choose delivery after tool calls or after the run finishes. Your previous Enter preference carries over. Ctrl/Cmd + Enter uses the other timing once. Agents without mid-run input receive messages after completion.
+- **Navigate long conversations.** An auto-hiding scrollbar appears beside the conversation rail as you scroll.
+- **Desktop fix.** Dismissing popovers no longer flashes the entire window.
 
-Host protocol v4 and journal v2 are unchanged. Deletion requires a 0.7.2 Host.
+Host protocol v4 and journal v2 are unchanged.
 
-[中文使用指南](https://github.com/kenwaytis/cosmos/blob/v0.7.2/docs/guide.zh.md)
+[中文使用指南](https://github.com/kenwaytis/cosmos/blob/v0.7.3/docs/guide.zh.md)
 
 ## Upgrade Desktop and Hosts together
 
 1. Finish active tasks, save drafts and close all clients. On **each machine**, stop idle Hosts with the **old** `cosmos shutdown`. Back up the entire `COSMOS_HOME` (default `~/.cosmos`), including configuration, credentials and sessions. Protect these backups. Back up external agents' native stores separately.
-2. Install **0.7.2** on both sides. Host Protocol **v4** is incompatible with v3. The session journal stays at v2; older readers cannot replay the new queue timing events. To roll back, restore the backup rather than pointing old binaries at a profile written by the new version.
+2. Install **0.7.3** on both sides. Host Protocol **v4** is incompatible with v3. The session journal stays at v2; older readers cannot replay the new queue timing events. To roll back, restore the backup rather than pointing old binaries at a profile written by the new version.
 3. For managed Windows and Linux SSH Hosts, leave `hosts.binary` unset. Desktop checks the installed Host and, if needed, downloads the matching archive and `SHA256SUMS` from **this tag**, not Latest. It installs only the executable. Busy Hosts are not forcibly stopped. If you use a manual binary or service, upgrade and restart it yourself. Reconnect and check Agent Center on the target machine.
 4. `cosmos updates` checks for newer stable builds and never installs an update.
 
