@@ -1,5 +1,20 @@
 # What has been exercised
 
+## Personal Agent · 0.8.0
+
+### Real Windows and SSH exercises
+
+- Isolated profiles, Windows x64. Opened [Home](personal-home.png) in GPUI without a project. Observed a background Pi delegation and unread state without moving the current personal draft. Clicked its task card, entered the project session, and returned to the originating personal chat. Reopened the release build and verified the saved reading position and compact wake row. Inspected simplified Chinese/light and Japanese/Frost with a custom accent. The isolated native Windows composition/theme probe passed. One unrelated third-party MCP integration reported a connection warning in Pi; Cosmos peer tools worked.
+- Pi 1.10.0, Codex CLI 0.177.4 and Claude Code 2.1.346 independently answered a personal identity marker, then read the new preference marker after an edit to the shared `MEMORY.md`. A live Pi turn created a Markdown note and produced an undoable change; `undo_memory` removed the new file.
+- Windows personal Pi → Arch Linux x86-64 Pi over real OpenSSH. Isolated 0.8.0 musl Host with a manual binary wrapper, disposable Git repository and no session-pair grants. Observed discovery, asynchronous dispatch, original-chat wake, response and Git metadata. Repeated with one local and one remote task in an `all` group on the release binaries: both receipts, one wake node, and both requested strings in the final model response. No test Desktop was required for the origin Host.
+- Generated a session using the installed 0.7.3 CLI and a shell marker. The release 0.8.0 CLI read it as an ordinary conversation with the same output; the file SHA-256 was unchanged.
+
+### Automated and unverified
+
+The Windows `cargo test --locked` run passed 157 tests with two opt-in tests skipped, followed by a separate successful `native_windows_keep` run. Headless tests, formatting, Clippy with warnings denied, Windows release and both Linux musl cross-builds passed. `tests/host.rs` uses a local HTTP fixture with real Host workers for Cell tool schemas, one-way permissions, stable retries, steering, user answers, follow-up, first-idle result isolation, grouped observation and restart replay. Store tests cover dropped and interrupted deliveries. A metrics-only revision assertion failed twice during development and subsequently passed on repeated isolated and full runs; the initial timing cause was not confirmed.
+
+No live Cell account was moved into the isolated test profile. No claim of a full executor-by-executor scheduling matrix, complete theme/language visual matrix, managed deployment of the new tag before publication, physical ARM64 or macOS UI testing, forced power loss during delivery, or long network partition testing.
+
 ## Color themes
 
 v0.5.0 · Native Windows x64 GPUI, 200% scale, isolated `COSMOS_HOME`, real Cosmos Host and Desktop with a local loopback streaming model fixture. No third-party model account was used. Captures are downsampled window images or crops stacked vertically, not browser mockups.

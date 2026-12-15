@@ -76,7 +76,7 @@ pub(crate) enum Setting {
     Sidebar,
     Tools,
     Follow,
-    Startup(bool),
+    Startup(Startup),
     SendTiming(SendTiming),
     Theme(Mode),
     Search,
@@ -517,7 +517,10 @@ impl Desk {
                 return;
             }
             Setting::SendTiming(timing) => self.prefs.send_timing = timing,
-            Setting::Startup(overview) => self.prefs.start_overview = overview,
+            Setting::Startup(mode) => {
+                self.prefs.start_overview = false;
+                self.prefs.startup = mode;
+            }
             Setting::AutoUpdates => {
                 self.prefs.disable_update_checks = !self.prefs.disable_update_checks;
                 if !self.prefs.disable_update_checks {
@@ -641,6 +644,9 @@ impl Desk {
                             self.machines.push(Machine::default());
                             self.hosts.push(h.clone());
                         }
+                        // The coordinator is the local Host, not this window. It
+                        // must see removals and new SSH destinations as well.
+                        let _ = self.links[0].try_send(Intent::Call(Request::Reload));
                         self.settings.configured = hosts;
                         self.settings.sheet = None;
                         self.settings.message.clear();

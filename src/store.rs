@@ -1,5 +1,6 @@
 //! One Host writer (daemon.lock + Engine's admission mutex). Each newline commits
 //! one transition, including all its nodes. No payload cache or second source of truth.
+mod tasks;
 use crate::context::Initialization;
 use crate::*;
 use serde_json::json;
@@ -57,6 +58,12 @@ enum Event {
     },
     Drop(i64),
     State(String),
+    Task(Box<Task>),
+    Observe(Box<Task>),
+    Delivery {
+        state: String,
+        git: GitVersion,
+    },
     Settings {
         model: String,
         title: String,
@@ -79,6 +86,7 @@ struct Index {
     context: Option<u64>,
 }
 struct Journal {
+    tracking: tasks::Tracking,
     meter: metrics::Meter,
     path: PathBuf,
     session: Session,
@@ -94,6 +102,7 @@ struct Journal {
     // A native cursor is a single-use lease, not a property of an ancestor.
     receipts: BTreeMap<String, String>,
     native: BTreeMap<String, (String, i64)>,
+    personal_digests: BTreeMap<String, String>,
     poisoned: bool,
 }
 fn encode(row: &impl Serialize) -> Result<Vec<u8>> {
@@ -172,6 +181,7 @@ impl Journal {
             "invalid or unsupported session header"
         );
         let mut log = Self {
+            tracking: Default::default(),
             meter: Default::default(),
             path,
             session,
@@ -186,6 +196,7 @@ impl Journal {
             nodes: vec![],
             receipts: BTreeMap::new(),
             native: BTreeMap::new(),
+            personal_digests: BTreeMap::new(),
             poisoned: false,
         };
         loop {
@@ -254,6 +265,7 @@ impl Journal {
     fn apply(&mut self, Record { seq, at, event, .. }: Record) -> Result<()> {
         ensure!(seq == self.seq + 1, "non-contiguous log");
         self.seq = seq;
+        self.tracking.apply(&event, &self.session, &self.queue)?;
         let s = &mut self.session;
         match event {
             Event::Append {
@@ -285,11 +297,15 @@ impl Journal {
                     if let Some(agent) = e.data["executor"].as_str() {
                         if position == 0 && take.is_some() && e.kind != "command" {
                             self.native.remove(agent);
+                            self.personal_digests.remove(agent);
                         }
                         if e.kind == "assistant"
                             && let Some(native) = e.data["native"].as_str()
                         {
                             self.native.insert(agent.into(), (native.into(), seq));
+                            if let Some(digest) = e.data["personal_digest"].as_str() {
+                                self.personal_digests.insert(agent.into(), digest.into());
+                            }
                         }
                     }
                     let preview = if e.kind == "call" {
@@ -334,7 +350,7 @@ impl Journal {
                 let last = self.nodes.last_mut().context("missing context owner")?;
                 ensure!(
                     node == s.head
-                        && last.kind == "user"
+                        && matches!(last.kind.as_str(), "user" | "wake")
                         && last.context.is_none()
                         && !updates.is_empty(),
                     "invalid context update"
@@ -357,6 +373,7 @@ impl Journal {
                     "invalid Head transition"
                 );
                 self.native.clear();
+                self.personal_digests.clear();
                 s.head = id;
                 s.branch = seq;
                 s.last = seq;
@@ -377,6 +394,7 @@ impl Journal {
                         "invalid edit"
                     );
                     self.native.clear();
+                    self.personal_digests.clear();
                     s.head = id;
                     s.branch = seq;
                     s.last = seq;
@@ -421,7 +439,8 @@ impl Journal {
                     .context("missing queue entry")?;
                 self.queue.remove(i);
             }
-            Event::State(state) => {
+            Event::Task(_) | Event::Observe(_) => (),
+            Event::State(state) | Event::Delivery { state, .. } => {
                 if state != "running" {
                     s.worker = None;
                 }
@@ -553,7 +572,7 @@ impl Journal {
         ids.retain(|&id| {
             matches!(
                 self.node(id).kind.as_str(),
-                "user" | "peer" | "assistant" | "call" | "summary" | "tool"
+                "user" | "peer" | "wake" | "assistant" | "call" | "summary" | "tool"
             )
         });
         if let Some(i) = ids.iter().rposition(|&id| self.node(id).kind == "summary") {
@@ -1044,6 +1063,9 @@ impl Store {
         );
         Ok(true)
     }
+    pub fn personal_digest(&self, id: &str, agent: &str) -> Result<Option<String>> {
+        Ok(self.log(id)?.personal_digests.get(agent).cloned())
+    }
     pub fn cursor(&self, id: &str, agent: &str) -> Result<Option<(String, i64)>> {
         Ok(self.log(id)?.native.get(agent).cloned())
     }
@@ -1090,7 +1112,14 @@ impl Store {
             l.node(*id).text_bytes > 0
                 && matches!(
                     l.node(*id).kind.as_str(),
-                    "user" | "assistant" | "summary" | "peer" | "tool" | "output" | "error"
+                    "user"
+                        | "assistant"
+                        | "summary"
+                        | "peer"
+                        | "wake"
+                        | "tool"
+                        | "output"
+                        | "error"
                 )
         });
         let first = ids.iter().copied().find(|n| l.node(*n).kind == "user");
@@ -1133,6 +1162,7 @@ impl Store {
         let kind = match p.mode.as_str() {
             "shell" => "command",
             "compact" => "notice",
+            "wake" => "wake",
             _ => "user",
         };
         if !images.is_empty() {

@@ -183,6 +183,9 @@ impl Desk {
     ) -> Stateful<Div> {
         let p = cx.ink();
         let tip = match icon {
+            I::House => "Home",
+            I::Plus | I::HousePlus if matches!(action, Do::NewPersonal) => "New personal chat",
+            I::Undo2 if matches!(action, Do::Select(..)) => "Back to personal chat",
             I::Plus if matches!(action, Do::Attach) => "Attach image",
             I::Plus if matches!(action, Do::Project(_)) => "Stage",
             I::Plus => "New session",
@@ -266,7 +269,7 @@ impl Desk {
             .sessions
             .iter()
             .chain(self.blank_projects(n))
-            .filter(move |s| paths.insert(&s.path))
+            .filter(move |s| !s.personal && paths.insert(&s.path))
     }
     fn status(&self, n: usize, s: &Session) -> Status {
         Status::resolve(
@@ -274,6 +277,142 @@ impl Desk {
             self.machines[n].online,
             self.prefs.seen.get(&s.id).copied(),
         )
+    }
+    fn session_row(
+        &self,
+        n: usize,
+        item: &Session,
+        clock: &Sweep,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let p = cx.ink();
+        let blank = if item.personal {
+            self.blanks.find(&item.id)
+        } else {
+            self.blank().filter(|d| d.session.id == item.id)
+        };
+        let editable = self.machines[n].online && blank.is_none();
+        let selected = self.host == n && self.id == item.id;
+        let state = self.status(n, item);
+        let tint = state.color(p);
+        let color = if selected && !state.tinted() {
+            p.interaction.selected_foreground
+        } else {
+            p.foreground.primary
+        };
+        let icon = if item.pinned && state == Status::Idle {
+            I::Pin
+        } else {
+            state.icon()
+        };
+        click(
+            format!("session-{n}-{}", item.id),
+            Do::Select(n, item.id.clone()),
+            cx,
+        )
+        .group("session-row")
+        .flex_shrink_0()
+        .h(px(34.))
+        .pl_5()
+        .pr_2()
+        .rounded_md()
+        .gap_2()
+        .text_size(px(13.))
+        .text_color(color)
+        .relative()
+        .when(state.tinted(), |d| {
+            d.bg(tint.alpha(0.14))
+                .hover(move |d| d.bg(tint.alpha(0.22)))
+                .when(selected, |d| {
+                    d.border_1().border_color(p.foreground.primary.alpha(0.46))
+                })
+        })
+        .when(!state.tinted() && selected, |d| {
+            d.bg(p.interaction.selected)
+        })
+        .when(!state.tinted() && !selected, |d| {
+            d.hover(move |e| e.bg(p.interaction.hover))
+        })
+        .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
+        .when(state.active(), |d| d.child(state.tide(clock.clone())))
+        .when(state != Status::Idle, |d| {
+            d.tooltip(move |w, cx| {
+                gpui_component::tooltip::Tooltip::new(tr(state.title())).build(w, cx)
+            })
+        })
+        .child(
+            row()
+                .w(px(14.))
+                .justify_center()
+                .text_color(tint)
+                .child(glyph(icon, 14.)),
+        )
+        .child(
+            grow()
+                .truncate()
+                .child(if let Some(d) = blank.filter(|_| item.personal) {
+                    if d.text.trim().is_empty() {
+                        tr("New personal chat").to_owned()
+                    } else {
+                        clip(d.text.trim(), 70)
+                    }
+                } else {
+                    session_title(&item.title)
+                }),
+        )
+        .child(
+            label(
+                if blank.is_some() {
+                    String::new()
+                } else if item.queued > 0 {
+                    format!("+{}", item.queued)
+                } else {
+                    age(item.updated)
+                },
+                if selected && !state.tinted() {
+                    p.interaction.selected_foreground
+                } else {
+                    p.foreground.muted
+                },
+            )
+            .text_size(px(11.))
+            .when(editable, |d| {
+                d.min_w(px(40.))
+                    .text_right()
+                    .group_hover("session-row", |d| d.invisible())
+            }),
+        )
+        .when(editable, |d| {
+            d.child(
+                row()
+                    .absolute()
+                    .right_1()
+                    .invisible()
+                    .group_hover("session-row", |d| d.visible())
+                    .child(
+                        self.button(
+                            format!("rename-{n}-{}", item.id),
+                            I::Pencil,
+                            "",
+                            Do::Open(Menu::Rename(n, item.id.clone())),
+                            cx,
+                        )
+                        .px_1()
+                        .h(px(26.)),
+                    )
+                    .child(
+                        self.button(
+                            format!("delete-{n}-{}", item.id),
+                            I::Trash,
+                            "",
+                            Do::Open(Menu::Delete(n, item.id.clone(), item.last)),
+                            cx,
+                        )
+                        .px_1()
+                        .h(px(26.)),
+                    ),
+            )
+        })
     }
     fn sidebar(&self, clock: &Sweep, cx: &Context<Self>) -> AnyElement {
         let p = cx.ink();
@@ -284,9 +423,40 @@ impl Desk {
             .flex_1()
             .px_2()
             .gap_1();
+        let personal = self.machines[0].data.sessions.iter().filter(|s| s.personal);
+        let counts: Summary = personal.clone().map(|s| self.status(0, s)).collect();
+        tree = tree.child(
+            self.button(
+                "personal-history",
+                if self.prefs.hide_personal {
+                    I::ChevronRight
+                } else {
+                    I::ChevronDown
+                },
+                "Personal chats",
+                Do::TogglePersonal,
+                cx,
+            )
+            .justify_start()
+            .when_some(counts.badge(), |d, (state, count, key)| {
+                d.child(grow())
+                    .child(label(format!("{} {count}", tr(key)), state.color(p)).truncate())
+            }),
+        );
+        if !self.prefs.hide_personal {
+            for item in self.personal_drafts().chain(personal) {
+                tree = tree.child(self.session_row(0, item, clock, cx));
+            }
+        }
         for (n, m) in self.machines.iter().enumerate() {
             let host = &self.hosts[n];
-            let counts: Summary = m.data.sessions.iter().map(|s| self.status(n, s)).collect();
+            let counts: Summary = m
+                .data
+                .sessions
+                .iter()
+                .filter(|s| !s.personal)
+                .map(|s| self.status(n, s))
+                .collect();
             tree = tree.child(
                 row()
                     .h(px(32.))
@@ -355,7 +525,11 @@ impl Desk {
             let blank = self.blank().filter(|_| n == self.host).map(|d| &d.session);
             for s in self.projects(n) {
                 let folded = self.collapsed.contains(&(n, s.path.clone()));
-                let sessions = m.data.sessions.iter().filter(|v| v.path == s.path);
+                let sessions = m
+                    .data
+                    .sessions
+                    .iter()
+                    .filter(|v| !v.personal && v.path == s.path);
                 let badge = if folded {
                     sessions
                         .clone()
@@ -407,122 +581,10 @@ impl Desk {
                 }
                 for item in blank
                     .into_iter()
-                    .filter(|v| v.path == s.path)
+                    .filter(|v| !v.personal && v.path == s.path)
                     .chain(sessions)
                 {
-                    let editable = m.online && !blank.is_some_and(|s| s.id == item.id);
-                    let selected = self.host == n && self.id == item.id;
-                    let state = self.status(n, item);
-                    let tint = state.color(p);
-                    let color = if selected && !state.tinted() {
-                        p.interaction.selected_foreground
-                    } else {
-                        p.foreground.primary
-                    };
-                    let icon = if item.pinned && state == Status::Idle {
-                        I::Pin
-                    } else {
-                        state.icon()
-                    };
-                    tree = tree.child(
-                        click(
-                            format!("session-{n}-{}", item.id),
-                            Do::Select(n, item.id.clone()),
-                            cx,
-                        )
-                        .group("session-row")
-                        .flex_shrink_0()
-                        .h(px(34.))
-                        .pl_5()
-                        .pr_2()
-                        .rounded_md()
-                        .gap_2()
-                        .text_size(px(13.))
-                        .text_color(color)
-                        .relative()
-                        .when(state.tinted(), |d| {
-                            d.bg(tint.alpha(0.14))
-                                .hover(move |d| d.bg(tint.alpha(0.22)))
-                                .when(selected, |d| {
-                                    d.border_1().border_color(p.foreground.primary.alpha(0.46))
-                                })
-                        })
-                        .when(!state.tinted() && selected, |d| {
-                            d.bg(p.interaction.selected)
-                        })
-                        .when(!state.tinted() && !selected, |d| {
-                            d.hover(move |e| e.bg(p.interaction.hover))
-                        })
-                        .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
-                        .when(state.active(), |d| d.child(state.tide(clock.clone())))
-                        .when(state != Status::Idle, |d| {
-                            d.tooltip(move |w, cx| {
-                                gpui_component::tooltip::Tooltip::new(tr(state.title()))
-                                    .build(w, cx)
-                            })
-                        })
-                        .child(
-                            row()
-                                .w(px(14.))
-                                .justify_center()
-                                .text_color(tint)
-                                .child(glyph(icon, 14.)),
-                        )
-                        .child(grow().truncate().child(session_title(&item.title)))
-                        .child(
-                            label(
-                                if blank.is_some_and(|s| s.id == item.id) {
-                                    String::new()
-                                } else if item.queued > 0 {
-                                    format!("+{}", item.queued)
-                                } else {
-                                    age(item.updated)
-                                },
-                                if selected && !state.tinted() {
-                                    p.interaction.selected_foreground
-                                } else {
-                                    p.foreground.muted
-                                },
-                            )
-                            .text_size(px(11.))
-                            .when(editable, |d| {
-                                d.min_w(px(40.))
-                                    .text_right()
-                                    .group_hover("session-row", |d| d.invisible())
-                            }),
-                        )
-                        .when(editable, |d| {
-                            d.child(
-                                row()
-                                    .absolute()
-                                    .right_1()
-                                    .invisible()
-                                    .group_hover("session-row", |d| d.visible())
-                                    .child(
-                                        self.button(
-                                            format!("rename-{n}-{}", item.id),
-                                            I::Pencil,
-                                            "",
-                                            Do::Open(Menu::Rename(n, item.id.clone())),
-                                            cx,
-                                        )
-                                        .px_1()
-                                        .h(px(26.)),
-                                    )
-                                    .child(
-                                        self.button(
-                                            format!("delete-{n}-{}", item.id),
-                                            I::Trash,
-                                            "",
-                                            Do::Open(Menu::Delete(n, item.id.clone(), item.last)),
-                                            cx,
-                                        )
-                                        .px_1()
-                                        .h(px(26.)),
-                                    ),
-                            )
-                        }),
-                    );
+                    tree = tree.child(self.session_row(n, item, clock, cx));
                 }
             }
         }
@@ -534,6 +596,23 @@ impl Desk {
             .child(
                 row()
                     .px_3()
+                    .pb_2()
+                    .gap_2()
+                    .child(
+                        self.button("home", I::House, "Home", Do::Home, cx)
+                            .flex_1()
+                            .justify_start()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .when(self.personal(), |d| {
+                                d.bg(p.interaction.selected)
+                                    .text_color(p.interaction.selected_foreground)
+                            }),
+                    )
+                    .child(self.button("new-personal", I::Plus, "", Do::NewPersonal, cx)),
+            )
+            .child(
+                row()
+                    .px_3()
                     .gap_2()
                     .child(
                         self.primary("new", I::Plus, "New session", Do::NewHere, cx)
@@ -541,7 +620,7 @@ impl Desk {
                             .justify_center(),
                     )
                     .child(
-                        self.button("index", I::LayoutGrid, "", Do::Home, cx)
+                        self.button("index", I::LayoutGrid, "", Do::Overview, cx)
                             .border_1()
                             .border_color(p.border.default),
                     ),
@@ -595,7 +674,7 @@ impl Desk {
             .child(row().gap_2().child(mark(26.)).child(label(tr("COSMOS   /   OVERVIEW"),p.accent.text).font_weight(FontWeight::SEMIBOLD)))
             .child(div().mt_3().text_size(px(31.)).font_weight(FontWeight::MEDIUM).child(if all.is_empty(){tr("Where shall we work?")}else{tr("Across your workspaces")}))
             .child(div().text_size(px(15.)).text_color(p.foreground.secondary).child(if all.is_empty(){tr("Choose a project to start. Your sessions stay on the machine that runs them.").into()}else{{let online=self.machines.iter().filter(|m|m.online).count();format!("{online} {}   /   {waiting}{live} {}   /   {} {}",tr("online"),tr("running"),all.len(),tr("sessions"))}}))
-            .child(row().mt_4().mb_8().gap_2().flex_wrap().when(!all.is_empty(),|d|d.child(self.primary("batch",I::Layers,"Run across projects",Do::Open(Menu::Dispatch),cx))).child(self.button("open",I::FolderOpen,"Open folder",Do::Pick,cx)).child(self.button("ssh",I::Server,"Connect over SSH",Do::Open(Menu::Settings(Page::Hosts)),cx)));
+            .child(row().mt_4().mb_8().gap_2().flex_wrap().when(all.iter().any(|(_,s,_)|!s.personal),|d|d.child(self.primary("batch",I::Layers,"Run across projects",Do::Open(Menu::Dispatch),cx))).child(self.button("open",I::FolderOpen,"Open folder",Do::Pick,cx)).child(self.button("ssh",I::Server,"Connect over SSH",Do::Open(Menu::Settings(Page::Hosts)),cx)));
         if all.is_empty() {
             for (i, (icon, title, body)) in [
                 (
@@ -683,7 +762,11 @@ impl Desk {
                                     } else {
                                         &self.hosts[n].name
                                     },
-                                    leaf(&s.path),
+                                    if s.personal {
+                                        tr("Home").to_owned()
+                                    } else {
+                                        leaf(&s.path)
+                                    },
                                     model_title(&self.machines[n].data, &s.model)
                                 ),
                                 p.foreground.secondary,

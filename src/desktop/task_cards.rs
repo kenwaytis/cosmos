@@ -1,0 +1,265 @@
+use super::*;
+use cosmos_agent::{GitVersion, Task};
+
+fn delivery(task: &Task, version: &GitVersion) -> String {
+    let mut parts = vec![tr("Delivery version").to_string()];
+    if !version.branch.is_empty() {
+        parts.push(single_line(&version.branch));
+    }
+    if !version.commit.is_empty() {
+        let short = |v: &GitVersion| v.commit.chars().take(8).collect::<String>();
+        parts.push(match task.base.as_ref() {
+            Some(base) if !base.commit.is_empty() && base.commit != version.commit => {
+                format!("{} → {}", short(base), short(version))
+            }
+            _ => short(version),
+        });
+    }
+    if version.dirty {
+        parts.push(tr("Uncommitted changes").into());
+    }
+    parts.join(" · ")
+}
+
+pub(super) fn memory_changes(e: &Entry) -> Option<&[Value]> {
+    if e.kind != "notice" {
+        return None;
+    }
+    let changes = e.data["memory_changes"].as_array()?;
+    (!changes.is_empty()
+        && changes
+            .iter()
+            .all(|c| c["path"].is_string() && c["diff"].is_string()))
+    .then_some(changes)
+}
+
+impl Desk {
+    pub(super) fn task_card(&self, task: &Task, cx: &Context<Self>) -> Stateful<Div> {
+        let p = cx.ink();
+        let target = self
+            .hosts
+            .iter()
+            .position(|h| h.name == task.host)
+            .filter(|&n| {
+                self.machines[n]
+                    .data
+                    .sessions
+                    .iter()
+                    .any(|s| s.id == task.session)
+            });
+        let (state, color) = match task.state.as_str() {
+            "waiting" => ("Waiting for your answer", p.status.waiting),
+            "running" => ("running", p.status.running),
+            "queued" => ("Queued", p.status.info),
+            "idle" => ("Completed", p.status.success),
+            "failed" => ("Failed", p.status.error),
+            "interrupted" => ("interrupted", p.status.warning),
+            "stopped" => ("stopped", p.status.warning),
+            "cancelled" => ("Cancelled", p.foreground.muted),
+            "offline" => ("Offline", p.foreground.muted),
+            _ => ("Result unknown", p.foreground.muted),
+        };
+        let id = format!("task-{}", task.id);
+        let card = if let Some(n) = target {
+            click(id, Do::Select(n, task.session.clone()), cx)
+                .hover(move |d| d.bg(p.interaction.hover))
+        } else {
+            row().id(id)
+        };
+        let heading = row()
+            .w_full()
+            .min_w_0()
+            .gap_2()
+            .child(dot(color))
+            .child(label(tr(state), color).flex_shrink_0())
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(session_title(&task.title)),
+            )
+            .when(target.is_some(), |d| d.child(glyph(I::ChevronRight, 14.)));
+        let model = task
+            .model
+            .strip_prefix(&format!("agent:{}/", task.agent))
+            .unwrap_or(&task.model);
+        let executor = [task.agent.as_str(), model]
+            .into_iter()
+            .filter(|v| !v.is_empty())
+            .map(single_line)
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let workspace = row()
+            .w_full()
+            .min_w_0()
+            .gap_2()
+            .text_color(p.foreground.secondary)
+            .child(glyph(I::Folder, 13.))
+            .child(
+                label(
+                    format!("{} · {}", single_line(&task.host), single_line(&task.path)),
+                    p.foreground.secondary,
+                )
+                .min_w_0()
+                .flex_1()
+                .truncate(),
+            )
+            .child(
+                label(executor, p.foreground.secondary)
+                    .max_w(relative(0.5))
+                    .min_w_0()
+                    .truncate(),
+            );
+        card.flex_col()
+            .items_start()
+            .w_full()
+            .min_w_0()
+            .overflow_hidden()
+            .mt_1()
+            .px_3()
+            .py_2()
+            .gap_1()
+            .rounded_lg()
+            .border_1()
+            .border_color(if task.state == "waiting" {
+                color
+            } else {
+                p.border.default
+            })
+            .bg(p.surface.elevated)
+            .line_height(px(19.))
+            .child(heading)
+            .child(workspace)
+            .when(!task.result.is_empty(), |d| {
+                d.child(
+                    label(single_line(&task.result), p.foreground.primary)
+                        .w_full()
+                        .truncate(),
+                )
+            })
+            .when_some(task.delivery.as_ref(), |d, version| {
+                d.child(
+                    row()
+                        .w_full()
+                        .min_w_0()
+                        .gap_2()
+                        .text_color(p.foreground.secondary)
+                        .child(glyph(I::GitBranch, 13.))
+                        .child(
+                            label(
+                                delivery(task, version),
+                                if version.dirty {
+                                    p.status.warning
+                                } else {
+                                    p.foreground.secondary
+                                },
+                            )
+                            .min_w_0()
+                            .truncate(),
+                        ),
+                )
+            })
+    }
+
+    pub(super) fn memory_notice(
+        &self,
+        item: Div,
+        ix: usize,
+        changes: &[Value],
+        cx: &Context<Self>,
+    ) -> Div {
+        let paths = changes
+            .iter()
+            .filter_map(|c| c["path"].as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        item.child(self.activity_row(
+            ix,
+            I::FilePen,
+            title(tr("Memory changes"), &single_line(&paths)),
+            Phase::Done,
+            cx,
+        ))
+        .when(self.expanded(ix), |d| {
+            let mut details = self.details(cx);
+            for (index, change) in changes.iter().enumerate() {
+                let path = change["path"].as_str().unwrap_or_default();
+                let diff = change["diff"].as_str().unwrap_or_default();
+                let undo = change["undo"].as_str().filter(|k| !k.is_empty());
+                let header = row()
+                    .w_full()
+                    .min_w_0()
+                    .gap_2()
+                    .child(
+                        label(single_line(path), cx.ink().foreground.secondary)
+                            .min_w_0()
+                            .flex_1()
+                            .truncate(),
+                    )
+                    .when_some(undo, |d, key| {
+                        d.child(self.button(
+                            format!("undo-memory-{ix}-{index}"),
+                            I::Undo2,
+                            "Undo",
+                            Do::Call(Request::UndoMemory {
+                                id: self.id.clone(),
+                                key: key.to_owned(),
+                            }),
+                            cx,
+                        ))
+                    });
+                details = details.child(header).child(self.tool_output(
+                    ix,
+                    "edit",
+                    diff,
+                    Phase::Done,
+                    cx,
+                ));
+            }
+            d.child(details)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Entry, GitVersion, Task, Value, delivery, memory_changes};
+
+    #[test]
+    fn memory_actions_require_a_structured_notice() {
+        let mut entry = Entry {
+            kind: "assistant".into(),
+            data: serde_json::json!({"memory_changes":[{"path":"memory.md", "diff":"+ test", "undo":"key"}]}),
+            ..Default::default()
+        };
+        assert!(memory_changes(&entry).is_none());
+        entry.kind = "notice".into();
+        assert_eq!(memory_changes(&entry).unwrap()[0]["undo"], "key");
+        entry.text = entry.data.to_string();
+        entry.data = Value::Null;
+        assert!(memory_changes(&entry).is_none());
+    }
+
+    #[test]
+    fn delivery_distinguishes_git_changes_from_a_dirty_tree() {
+        let mut v = GitVersion {
+            commit: "111111112222".into(),
+            branch: "main".into(),
+            dirty: false,
+        };
+        let task = Task {
+            base: Some(v.clone()),
+            ..Default::default()
+        };
+        assert!(!delivery(&task, &v).contains('→'));
+        v.commit = "222222223333".into();
+        v.dirty = true;
+        let line = delivery(&task, &v);
+        assert!(line.contains("main · 11111111 → 22222222 · "));
+        v.dirty = false;
+        assert!(delivery(&task, &v).ends_with("22222222"));
+    }
+}

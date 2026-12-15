@@ -49,7 +49,7 @@ impl Adapter {
 }
 #[derive(Clone)]
 pub(super) struct Driver {
-    kind: Adapter,
+    pub(super) kind: Adapter,
     sources: Vec<AgentSource>,
     config: managed::Config,
     path: PathBuf,
@@ -680,6 +680,7 @@ pub(super) struct Turn {
     pub session: Session,
     pub capability: Capability,
     pub cursor: Option<(String, i64)>,
+    personal_digest: Option<String>,
     pub token: String,
 }
 impl Turn {
@@ -734,6 +735,7 @@ impl State {
         self.store.parameters(&mut session, &capability)?;
         let cursor = self.store.cursor(id, driver.kind.id())?;
         Ok(Turn {
+            personal_digest: self.store.personal_digest(id, driver.kind.id())?,
             driver,
             session,
             capability,

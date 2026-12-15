@@ -21,7 +21,7 @@ try {
     # Do not recursively include working directories: they can contain private files.
     $files = @(
         'config.example.toml','LICENSE','README.md','RELEASE.md','docs/metrics.png','docs/metrics-context.png','docs/metrics-performance.png','docs/metrics-usage.png','docs/metrics-dark.png','docs/messages-light.png','docs/messages-dark.png','docs/architecture.md','docs/guide.zh.md',
-        'docs/runtime.md','docs/runtime/agent-center.png','docs/runtime/conversation.png','docs/runtime/dark.png','docs/runtime/dark-links.png','docs/runtime/cove-links.png','scripts/runtime-smoke.py',
+        'docs/runtime.md','docs/personal-home.png','docs/runtime/agent-center.png','docs/runtime/conversation.png','docs/runtime/dark.png','docs/runtime/dark-links.png','docs/runtime/cove-links.png','scripts/runtime-smoke.py',
         'docs/themes.md','docs/theme-v1.schema.json',
         'docs/themes/appearance.png','docs/themes/contrast.png','docs/themes/cosmos-dark.png','docs/themes/cosmos-light.png',
         'docs/themes/cove.png','docs/themes/dawn.png','docs/themes/diagnostic.png','docs/themes/fallback.png',

@@ -10,8 +10,10 @@ pub use auth::quota;
 mod context;
 pub mod i18n;
 pub mod peer;
+pub mod personal_files;
 mod providers;
 mod web;
+mod workspaces;
 pub use providers::{AccountInfo, Capability, Catalog, ChannelInfo, ModelPreferences};
 mod agent_packages;
 mod engine;
@@ -310,6 +312,9 @@ fn valid_name(s: &str) -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Session {
+    /// Set by the trusted Start operation only. Never inferred from a path or model.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub personal: bool,
     /// Stable node id; zero is the virtual root. `last` is a log cursor, not a node.
     pub head: i64,
     /// Input anchoring the running turn; never a client preview cursor.
@@ -406,8 +411,71 @@ pub struct TreeNode {
     pub active: bool,
     pub depth: usize,
 }
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct GitVersion {
+    pub commit: String,
+    pub branch: String,
+    pub dirty: bool,
+}
+
+/// A delegation is an observation of one uninterrupted span of work, not a
+/// relationship between executors. The origin journal owns the subscription.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct Task {
+    pub id: String,
+    pub source: String,
+    pub source_node: i64,
+    pub host: String,
+    pub path: String,
+    pub session: String,
+    pub title: String,
+    pub agent: String,
+    pub model: String,
+    pub state: String,
+    pub result: String,
+    pub node: i64,
+    pub wake: String,
+    pub group: String,
+    pub base: Option<GitVersion>,
+    pub delivery: Option<GitVersion>,
+    pub branch: i64,
+    pub started: i64,
+    pub notified: bool,
+    pub depth: u8,
+    pub signature: String,
+    pub endpoint: String,
+}
+impl Task {
+    pub fn finished(&self) -> bool {
+        matches!(
+            self.state.as_str(),
+            "idle" | "failed" | "interrupted" | "stopped" | "cancelled"
+        )
+    }
+}
+
+/// One hop on an authenticated operator connection (IPC/SSH). Not a Peer
+/// tool: the issuing Host supplies all origin fields, never the model.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Coordination {
+    pub name: String,
+    pub args: Value,
+    pub source: String,
+    pub agent: String,
+    pub message_id: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Snapshot {
+    #[serde(default)]
+    pub personal_path: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<Task>,
     #[serde(default)]
     pub agents: Vec<AgentInfo>,
     #[serde(default)]
@@ -442,6 +510,17 @@ pub enum Request {
         source: ImageRef,
     },
     Discover,
+    PersonalFolder,
+    Register {
+        path: String,
+    },
+    UndoMemory {
+        id: String,
+        key: String,
+    },
+    Coordinate {
+        request: Coordination,
+    },
     AgentTransfer {
         token: String,
         chunk: String,
@@ -502,6 +581,8 @@ pub enum Request {
     },
     /// Idempotency key is also the eventual session id, chosen by Desktop.
     Start {
+        #[serde(default, skip_serializing_if = "is_false")]
+        personal: bool,
         id: String,
         path: String,
         model: String,

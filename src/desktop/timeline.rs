@@ -2,7 +2,16 @@
 //! not log cursor or provider ID (only unique per reply).
 //! The draft occupies the next ordinal until its atomic journal hand-off.
 use cosmos_agent::{Block, Entry, Snapshot};
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
+
+// Card text is single-line. Only the optional lines and card count affect
+// measurement. Resolve content from the latest snapshot, not a journal copy.
+#[derive(PartialEq)]
+struct Card {
+    index: usize,
+    result: bool,
+    delivery: bool,
+}
 
 #[derive(Debug, PartialEq, Clone)]
 pub enum Part {
@@ -145,8 +154,55 @@ pub struct Timeline {
     pub users: Vec<usize>,
     committed: usize,
     tail: Option<usize>,
+    cards: HashMap<i64, Vec<Card>>,
 }
 impl Timeline {
+    pub fn tasks<'a>(
+        &'a self,
+        s: &'a Snapshot,
+        e: &Entry,
+    ) -> impl Iterator<Item = &'a cosmos_agent::Task> {
+        let node = e.id;
+        let input = matches!(e.kind.as_str(), "user" | "peer" | "wake");
+        self.cards
+            .get(&node)
+            .filter(move |_| input)
+            .into_iter()
+            .flatten()
+            .filter_map(move |card| s.tasks.get(card.index))
+            .filter(move |task| task.source == s.id && task.source_node == node)
+    }
+
+    fn update_cards(&mut self, s: &Snapshot, first: usize) -> usize {
+        let mut cards = HashMap::<i64, Vec<Card>>::new();
+        if !s.tasks.is_empty()
+            && s.sessions
+                .iter()
+                .any(|session| session.id == s.id && session.personal)
+        {
+            for (index, task) in s.tasks.iter().enumerate() {
+                if task.source == s.id && task.source_node > 0 {
+                    cards.entry(task.source_node).or_default().push(Card {
+                        index,
+                        result: !task.result.is_empty(),
+                        delivery: task.delivery.is_some(),
+                    });
+                }
+            }
+        }
+        if cards == self.cards {
+            return first;
+        }
+        let old = std::mem::replace(&mut self.cards, cards);
+        self.rows[..first]
+            .iter()
+            .position(|row| {
+                let node = s.entries[row.source].id;
+                old.get(&node) != self.cards.get(&node)
+            })
+            .unwrap_or(first)
+    }
+
     /// Revisit only the draft, or the last call group when results arrive.
     /// Returns the first row whose measured height may have changed.
     pub fn update(&mut self, s: &Snapshot) -> usize {
@@ -294,6 +350,7 @@ impl Timeline {
                 part: Part::Pending,
             });
         }
+        let first = self.update_cards(s, first);
         if !s.live.tools.is_empty()
             && let Some(tail) = self.tail
         {
@@ -390,6 +447,67 @@ impl Timeline {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn cards_follow_personal_inputs_and_invalidate_only_changed_layouts() {
+        let mut timeline = Timeline::default();
+        let mut s = Snapshot {
+            id: "home".into(),
+            sessions: vec![cosmos_agent::Session {
+                id: "home".into(),
+                personal: true,
+                ..Default::default()
+            }],
+            entries: ["user", "peer", "wake", "assistant"]
+                .into_iter()
+                .enumerate()
+                .map(|(i, kind)| Entry {
+                    kind: kind.into(),
+                    id: 10 + i as i64,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let task = |source: &str, source_node| cosmos_agent::Task {
+            source: source.into(),
+            source_node,
+            state: "running".into(),
+            ..Default::default()
+        };
+        timeline.update(&s);
+        s.tasks = vec![
+            task("other", 10),
+            task("home", 11),
+            task("home", 12),
+            task("home", 13),
+        ];
+        assert_eq!(timeline.update(&s), 1);
+        assert_eq!(timeline.users, [0]);
+        assert_eq!(
+            s.entries
+                .iter()
+                .map(|e| timeline.tasks(&s, e).count())
+                .collect::<Vec<_>>(),
+            [0, 1, 1, 0]
+        );
+        s.tasks[2].state = "waiting".into();
+        assert_eq!(timeline.update(&s), 4);
+        assert_eq!(
+            timeline.tasks(&s, &s.entries[2]).next().unwrap().state,
+            "waiting"
+        );
+        s.tasks[2].result = "done".into();
+        assert_eq!(timeline.update(&s), 2);
+        s.tasks[2].delivery = Some(Default::default());
+        assert_eq!(timeline.update(&s), 2);
+        s.tasks.extend([task("home", 10), task("home", 10)]);
+        assert_eq!(timeline.update(&s), 0);
+        assert_eq!(timeline.tasks(&s, &s.entries[0]).count(), 2);
+        s.sessions[0].personal = false;
+        assert_eq!(timeline.update(&s), 0);
+        assert_eq!(timeline.tasks(&s, &s.entries[0]).count(), 0);
+    }
 
     #[test]
     fn preview_handles_incomplete_and_nested_arguments_without_exposing_json() {

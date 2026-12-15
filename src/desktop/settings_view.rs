@@ -374,17 +374,14 @@ impl Desk {
         );
         workspace.setting(
             "On launch",
-            &["Overview", "Last session"],
-            picker(
-                Picker::Startup,
-                tr(if prefs.start_overview {
-                    "Overview"
-                } else {
-                    "Last session"
-                }),
-                p,
-                cx,
-            ),
+            &[
+                "Overview",
+                "Last session",
+                "Last page",
+                "Home",
+                "New personal chat",
+            ],
+            picker(Picker::Startup, tr(prefs.launch().label()), p, cx),
         );
         workspace.setting(
             "Show sidebar",
@@ -561,6 +558,12 @@ impl Desk {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(px(17.)),
                 )
+                .when(category == Page::Hosts, |d| {
+                    d.child(label(
+                    tr("The local Personal Agent can automatically coordinate work on this Host."),
+                    p.foreground.secondary,
+                ))
+                })
                 .children(groups);
         }
         if !found {
@@ -697,16 +700,21 @@ impl Desk {
                     )
                 })
                 .collect(),
-            Picker::Startup => [false, true]
-                .into_iter()
-                .map(|b| {
-                    (
-                        tr(if b { "Overview" } else { "Last session" }).into(),
-                        self.prefs.start_overview == b,
-                        Do::Setting(Setting::Startup(b)),
-                    )
-                })
-                .collect(),
+            Picker::Startup => [
+                Startup::Resume,
+                Startup::Home,
+                Startup::New,
+                Startup::Overview,
+            ]
+            .into_iter()
+            .map(|b| {
+                (
+                    tr(b.label()).into(),
+                    self.prefs.launch() == b,
+                    Do::Setting(Setting::Startup(b)),
+                )
+            })
+            .collect(),
             Picker::Theme => [Mode::System, Mode::Light, Mode::Dark]
                 .into_iter()
                 .map(|m| {

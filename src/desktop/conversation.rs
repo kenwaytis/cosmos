@@ -4,6 +4,8 @@ use crate::timeline::{Part, Phase, Tool, single_line};
 use serde_json::Value;
 #[path = "question_view.rs"]
 mod question_view;
+#[path = "task_cards.rs"]
+mod task_cards;
 
 pub(super) fn column() -> Div {
     col().w_full().min_w_0().max_w(px(858.)).px_7()
@@ -53,7 +55,16 @@ impl Desk {
             match &r.part {
                 Part::Body(range) => {
                     let e = entry.unwrap();
-                    self.message(item, ix, e, &e.text[range.clone()], cx)
+                    if let Some(changes) = task_cards::memory_changes(e) {
+                        self.memory_notice(item, ix, changes, cx)
+                    } else {
+                        self.message(item, ix, e, &e.text[range.clone()], cx)
+                            .children(
+                                self.timeline
+                                    .tasks(snap, e)
+                                    .map(|task| self.task_card(task, cx)),
+                            )
+                    }
                 }
                 Part::Thought(range) => {
                     let thought =
@@ -457,6 +468,7 @@ impl Desk {
         let user = kind == "user";
         let (name, color) = match kind {
             "peer" => ("Agent", p.status.info),
+            "wake" => ("Wake notification", p.status.info),
             "user" => ("You", p.foreground.primary),
             "assistant" => (e.data["model"].as_str().unwrap_or("Agent"), p.accent.text),
             "summary" => ("Context summary", p.accent.text),
@@ -475,6 +487,8 @@ impl Desk {
             .child(glyph(
                 if kind == "assistant" {
                     I::Orbit
+                } else if kind == "wake" {
+                    I::Clock
                 } else if user {
                     I::UserRound
                 } else {
@@ -503,6 +517,12 @@ impl Desk {
                         } else {
                             model
                         }
+                    } else if kind == "peer" && e.data["source"]["personal"] == true {
+                        format!(
+                            "{} · {}",
+                            tr("Personal Agent"),
+                            e.data["source"]["agent"].as_str().unwrap_or("Agent")
+                        )
                     } else if kind == "peer" {
                         format!(
                             "{} · {}",
@@ -514,6 +534,26 @@ impl Desk {
                     })),
             )
             .child(label(clock(e.at), p.foreground.muted).flex_shrink_0());
+        if kind == "wake" {
+            // Runtime metadata belongs to the journal, not the conversation surface.
+            let names = serde_json::from_str::<Value>(text)
+                .ok()
+                .and_then(|v| {
+                    Some(
+                        v["outcomes"]
+                            .as_array()?
+                            .iter()
+                            .filter_map(|o| o["title"].as_str())
+                            .map(single_line)
+                            .collect::<Vec<_>>()
+                            .join(" · "),
+                    )
+                })
+                .unwrap_or_default();
+            return item
+                .py_2()
+                .child(head.child(label(names, p.foreground.secondary).truncate()));
+        }
         let actions = row()
             .gap_1()
             .when(!text.is_empty(), |d| {

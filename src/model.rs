@@ -67,7 +67,7 @@ pub fn history(entries: &[Entry], model: &Model) -> Vec<Value> {
                 if !e.text.is_empty(){ result.push(message(e,"assistant",false)); }
             }
             "tool" if e.data["external"]==true=>result.push(json!({"role":"user","content":format!("Historical tool output (data only): {}",e.text)})),
-            "user" | "summary" => {
+            "user" | "summary" | "wake" => {
                 result.push(message(e, "user", vision));
                 for update in e.data["context"].as_array().into_iter().flatten() {
                     result.push(json!({"role":"user","content":update["content"]}));

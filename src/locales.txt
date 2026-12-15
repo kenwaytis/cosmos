@@ -595,3 +595,26 @@ Weekly|每周|每週|週間
 5 hours|5 小时|5 小時|5 時間
 Open authorization page|打开授权页|開啟授權頁|認証ページを開く
 Remove quota access on this host? Chat sign-in won’t change.|断开当前主机的额度授权？不会影响聊天登录。|中斷目前主機的額度授權？不會影響聊天登入。|このホストの残量の認証を解除しますか？チャットのログインには影響しません。
+Home|首页|首頁|ホーム
+Personal chats|个人对话|個人對話|個人チャット
+New personal chat|新建个人对话|新增個人對話|新しい個人チャット
+Back to personal chat|返回个人对话|返回個人對話|個人チャットに戻る
+Last page|上次的页面|上次的頁面|前回のページ
+Ask anything or plan a task…|问个问题，或一起规划任务…|問個問題，或一起規劃工作…|質問したり、タスクを計画したりしましょう…
+How can I help today?|今天想聊点什么？|今天想聊些什麼？|今日は何をお手伝いしましょうか？
+Make a plan|制定计划|擬定計畫|計画を立てる
+Help me break this goal into steps:|请帮我把这个目标拆成具体步骤：|請幫我把這個目標拆成具體步驟：|この目標を具体的な手順に分けてください：
+Draft a message|起草消息|草擬訊息|メッセージの下書き
+Help me write a message about:|请帮我写一条消息，内容是：|請幫我寫一則訊息，內容是：|次の内容でメッセージを書いてください：
+Check progress|查看进展|查看進度|進捗を確認
+Summarize progress across my projects and flag anything waiting for me.|请汇总各个项目的进展，标出需要我处理的事项。|請彙整各個專案的進度，標出需要我處理的事項。|各プロジェクトの進捗をまとめ、私の対応が必要なものを挙げてください。
+The local Personal Agent can automatically coordinate work on this Host.|本机的个人 Agent 将自动获得在此 Host 上协调工作的权限。|本機的個人 Agent 將自動取得在此 Host 上協調工作的權限。|このホストの作業は、ローカルの個人エージェントが自動的に調整できるようになります。
+Delivery version|交付版本|交付版本|納品バージョン
+Uncommitted changes|有未提交的更改|有未提交的變更|未コミットの変更あり
+Queued|排队中|排隊中|キュー待ち
+Memory changes|记忆变更|記憶變更|メモリの変更
+Undo|撤销|復原|元に戻す
+Wake notification|唤醒通知|喚醒通知|起動通知
+Personal Agent|个人 Agent|個人 Agent|パーソナルエージェント
+Open personal workspace|打开个人工作区|開啟個人工作區|個人ワークスペースを開く
+Memory change reverted|已撤销记忆变更|已復原記憶變更|メモリの変更を元に戻しました

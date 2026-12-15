@@ -459,3 +459,24 @@ fn retime_preserves_ids_and_recall_checks_capacity_before_removal() -> Result<()
     assert!(store.received(&id, "k", "status")?);
     Ok(())
 }
+
+#[test]
+fn observer_distinguishes_interruption_drop_and_subsequent_work() -> Result<()> {
+    let (dir, mut store, id) = session()?;
+    let first = json!({"from":"home","personal":true,"message_id":"first","message":"do this"});
+    store.enqueue(&id, first.to_string(), "peer".into(), vec![], None)?;
+    store.admit(&id, false, json!({"executor":"cell"}))?;
+    store.observe(&id, "review", None)?;
+    let later = json!({"from":"home","personal":true,"message_id":"later","message":"also this"});
+    store.enqueue(&id, later.to_string(), "peer".into(), vec![], None)?;
+    store.drop_pending(&id, 2)?;
+    drop(store);
+    let mut store = Store::at(dir.path())?;
+    assert_eq!(store.receipt(&id, "first").unwrap().state, "interrupted");
+    assert_eq!(store.receipt(&id, "review").unwrap().state, "interrupted");
+    assert_eq!(store.receipt(&id, "later").unwrap().state, "cancelled");
+    store.push(&id, "assistant", "new work", json!({}))?;
+    store.state(&id, "idle")?;
+    assert_ne!(store.receipt(&id, "review").unwrap().result, "new work");
+    Ok(())
+}

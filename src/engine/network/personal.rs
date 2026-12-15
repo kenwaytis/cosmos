@@ -1,0 +1,535 @@
+//! An operator already trusts IPC and configured SSH accounts. Home gets a
+//! narrowly shaped, one-hop view of them. A developer turn never inherits it.
+use super::*;
+use base64::Engine as _;
+use tokio::time::timeout;
+mod follow;
+
+fn endpoint(host: &Host) -> String {
+    context::fingerprint(&serde_json::to_string(host).unwrap())
+}
+fn task_id(source: &str, key: &str) -> String {
+    let digest = context::fingerprint(&json!(["personal", source, key]).to_string());
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(digest)
+        .unwrap();
+    uuid::Uuid::from_slice(&bytes[..16])
+        .unwrap()
+        .simple()
+        .to_string()
+}
+fn title(args: &Value, default: &str) -> String {
+    clip(
+        args["title"]
+            .as_str()
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or(default)
+            .lines()
+            .next()
+            .unwrap_or_default(),
+        100,
+    )
+}
+fn summary(t: &Task) -> Value {
+    let mut v = json!({"task":t.id,"host":t.host,"session":t.session,"state":t.state,"wake":t.wake,"title":t.title});
+    if !t.group.is_empty() {
+        v["group"] = json!(t.group);
+    }
+    if t.finished() {
+        v["node"] = json!(t.node);
+        v["result"] = json!(t.result);
+        if t.base.is_some() || t.delivery.is_some() {
+            v["base"] = json!(t.base);
+            v["delivery"] = json!(t.delivery);
+        }
+    }
+    v
+}
+impl State {
+    fn destination(&self, name: &str) -> Result<Host> {
+        self.config
+            .hosts
+            .iter()
+            .find(|h| h.name == name)
+            .cloned()
+            .context("Unknown host")
+    }
+    fn developer(&self, id: &str) -> Result<Session> {
+        let s = self.store.get(id)?;
+        ensure!(!s.personal, "Personal session is private");
+        Ok(s)
+    }
+    fn receipt(&self, id: &str, key: &str) -> Result<Task> {
+        let s = self.developer(id)?;
+        let mut t = self.store.receipt(id, key).context("No such delivery")?;
+        t.path = s.path;
+        t.session = s.id;
+        if t.model.is_empty() {
+            t.model = s.model;
+        }
+        if t.agent.is_empty() {
+            t.agent = self.registry.resolve(&t.model).kind.id().into();
+        }
+        if !t.finished() && self.runs.get(id).is_some_and(|r| r.waiting.is_some()) {
+            t.state = "waiting".into();
+        }
+        Ok(t)
+    }
+}
+impl Engine {
+    /// This entry point is only available on the operator protocol. A model
+    /// cannot submit a nested request or choose its own sender via Peer.
+    pub(in crate::engine) async fn coordinate(&self, request: Coordination) -> Result<Reply> {
+        self.local_coordination(request, None).await
+    }
+    async fn local_coordination(
+        &self,
+        request: Coordination,
+        token: Option<&str>,
+    ) -> Result<Reply> {
+        let Coordination {
+            name,
+            args,
+            source,
+            agent,
+            message_id: mid,
+        } = request;
+        match name.as_str() {
+            "discover" | "list_sessions" => {
+                let window = workspaces::window(&args)?;
+                let (registry, sessions, agents, activity) = {
+                    let st = self.lock();
+                    let mut sessions = st.store.all()?;
+                    for s in &mut sessions {
+                        if let Some(run) = st.runs.get(&s.id) {
+                            s.activity = run.live.action.clone();
+                            if let Some(model) = &run.steering_route {
+                                s.model.clone_from(model);
+                            }
+                        }
+                    }
+                    (
+                        st.workspaces.clone(),
+                        sessions,
+                        st.registry.catalog(&self.providers, &st.config).2,
+                        st.store.activity(window),
+                    )
+                };
+                return Ok(reply(
+                    tokio::task::spawn_blocking(move || {
+                        workspaces::query(&registry, &sessions, &agents, &name, &args, &activity)
+                    })
+                    .await??,
+                ));
+            }
+            "read_session" => {
+                let id = str_arg(&args, "session")?;
+                let after = args["after"].as_i64().unwrap_or_default();
+                let limit = args["limit"].as_u64().unwrap_or(12).clamp(1, 50) as usize;
+                let (s, plan) = {
+                    let st = self.lock();
+                    let s = st.developer(id)?;
+                    let plan = st.store.public_page(
+                        id,
+                        after,
+                        limit,
+                        args["tail"] == true,
+                        workspaces::window(&args)?,
+                    )?;
+                    (s, plan)
+                };
+                let entries = tokio::task::spawn_blocking(move || -> Result<Vec<_>> {
+                    Ok(plan
+                        .load(|_| {})?
+                        .iter()
+                        .filter(|e| visible(e))
+                        .map(public)
+                        .collect())
+                })
+                .await??;
+                return Ok(reply(
+                    json!({"session":id,"head":s.head,"branch":s.branch,"state":s.state,"entries":entries}),
+                ));
+            }
+            "status" => {
+                let st = self.lock();
+                let keys: Vec<(String, String)> = serde_json::from_value(args)?;
+                let rows: Vec<_> = keys
+                    .iter()
+                    .map(|(session, key)| st.receipt(session, key).ok())
+                    .collect();
+                return Ok(reply(json!(rows)));
+            }
+            "start_session" | "send_message" => {}
+            _ => anyhow::bail!("Unknown operation"),
+        }
+        let start = name == "start_session";
+        let id = if start {
+            mid.clone()
+        } else {
+            str_arg(&args, "session")?.to_owned()
+        };
+        let message = args["message"].as_str().unwrap_or_default();
+        ensure!(
+            !mid.is_empty() && !source.is_empty() && id != source && message.len() <= 64000,
+            "Invalid delegation"
+        );
+        let (path, branch) = {
+            let st = self.lock();
+            if start {
+                (
+                    st.workspaces
+                        .resolve(&st.store.all()?, str_arg(&args, "workspace")?)?,
+                    0,
+                )
+            } else {
+                let target = st.developer(&id)?;
+                (target.path, target.branch)
+            }
+        };
+        let instructions = self.lock().config.instructions.clone();
+        let project = path.clone();
+        let (init, base) = tokio::task::spawn_blocking(move || -> Result<_> {
+            let init = if start {
+                let dir = project_path(&project)?;
+                ensure!(
+                    dir.canonicalize()?
+                        != PathBuf::from(personal_path()?)
+                            .canonicalize()
+                            .unwrap_or_else(|_| home().join("personal")),
+                    "Select a development workspace"
+                );
+                Some(context::Initialization::new(&project, &instructions))
+            } else {
+                None
+            };
+            Ok((init, workspaces::git(&project)))
+        })
+        .await??;
+        let mut st = self.lock();
+        if let Some(token) = token {
+            st.sender(token)?;
+        }
+        ensure!(!self.shutdown.is_cancelled(), "Host stopping");
+        let envelope=json!({"personal":true,"from":source,"agent":agent,"message_id":mid,"chain":[source],"message":message,"base":base}).to_string();
+        if let Some(init) = init {
+            let (_, _, agents) = st.registry.catalog(&self.providers, &st.config);
+            let route = agents
+                .iter()
+                .find(|a| a.id == args["agent"])
+                .context("Unknown agent")?
+                .routes
+                .iter()
+                .find(|r| args["model"].as_str().is_none_or(|m| m == *r))
+                .context("Route unavailable")?
+                .clone();
+            let hash = context::fingerprint(
+                &json!(["personal", source, path, message, route]).to_string(),
+            );
+            if !st.store.published(&id, &hash)? {
+                st.network.admit_creation(&source)?;
+                let s = Session {
+                    id: id.clone(),
+                    path,
+                    title: title(&args, message),
+                    model: route,
+                    state: "idle".into(),
+                    updated: now(),
+                    ..Session::default()
+                };
+                st.store.start(
+                    s,
+                    init,
+                    Default::default(),
+                    hash,
+                    Pending {
+                        id: 1,
+                        text: envelope,
+                        mode: "peer".into(),
+                        ..Pending::default()
+                    },
+                    vec![],
+                )?;
+                self.spawn_worker(&mut st, &id);
+            }
+        } else {
+            let s = st.developer(&id)?;
+            ensure!(
+                s.path == path && s.branch == branch,
+                "Workspace or branch changed; review before sending"
+            );
+            if message.is_empty() {
+                st.store.observe(&id, &mid, base)?;
+            } else if !st.store.received(&id, &mid, message)? {
+                let mode = if args["mode"] != "follow" && st.can_steer(&id)? {
+                    "peer_steer"
+                } else {
+                    "peer"
+                };
+                st.store.enqueue(&id, envelope, mode.into(), vec![], None)?;
+                st.wake(&id);
+                if !st.runs.contains_key(&id) {
+                    self.spawn_worker(&mut st, &id);
+                }
+            }
+        }
+        st.rev += 1;
+        Ok(reply(json!(st.receipt(&id, &mid)?)))
+    }
+    async fn route(&self, host: &Host, packet: Coordination, token: Option<&str>) -> Result<Reply> {
+        if host.ssh.is_empty() {
+            return self.local_coordination(packet, token).await;
+        }
+        let mut client = transport::Client::connect(host).await?;
+        {
+            let st = self.lock();
+            if let Some(token) = token {
+                st.sender(token)?;
+            }
+            ensure!(
+                endpoint(&st.destination(&host.name)?) == endpoint(host),
+                "Host changed"
+            );
+        }
+        client.call(Request::Coordinate { request: packet }).await
+    }
+}
+
+impl Engine {
+    pub(super) async fn personal(
+        &self,
+        token: &str,
+        source: &str,
+        agent: &str,
+        name: &str,
+        mut args: Value,
+    ) -> Result<Reply> {
+        ensure!(args.is_object(), "Invalid parameters");
+        let mut packet = Coordination {
+            name: name.into(),
+            args: args.clone(),
+            source: source.into(),
+            agent: agent.into(),
+            message_id: String::new(),
+        };
+        if name == "discover" && args["tasks"] == true {
+            let st = self.lock();
+            st.sender(token)?;
+            let limit = args["limit"].as_u64().unwrap_or(12).clamp(1, 50) as usize;
+            let offset = args["offset"].as_u64().unwrap_or_default() as usize;
+            let mut list: Vec<_> = st
+                .store
+                .tasks()
+                .filter(|t| {
+                    args["host"].as_str().is_none_or(|h| t.host == h)
+                        && args["active"].as_bool().is_none_or(|a| a != t.finished())
+                })
+                .collect();
+            list.sort_by_key(|t| std::cmp::Reverse(t.started));
+            let tasks: Vec<_> = list
+                .iter()
+                .skip(offset)
+                .take(limit)
+                .map(|t| {
+                    let mut v = summary(t);
+                    v["owner"] = json!(t.source);
+                    v["path"] = json!(t.path);
+                    v
+                })
+                .collect();
+            return Ok(reply(
+                json!({"self":source,"tasks":tasks,"total":list.len()}),
+            ));
+        }
+        if name == "discover" && args.get("host").is_none() {
+            let hosts = self.lock().config.hosts.clone();
+            let results=futures_util::future::join_all(hosts.iter().map(|h|{
+                let packet=packet.clone();
+                async move {
+                    let r=timeout(Duration::from_secs(12),self.route(h,packet,Some(token))).await;
+                    match r {
+                        Ok(Ok(r))=>{let mut v=serde_json::from_str::<Value>(&r.text).unwrap_or_default();v["host"]=json!(h.name);v["online"]=json!(true);v},
+                        Ok(Err(e))=>json!({"host":h.name,"online":e.is::<transport::Rejected>(),"error":clip(&e.to_string(),240)}),
+                        Err(_)=>json!({"host":h.name,"online":false,"error":"Timed out"}),
+                    }
+                }
+            })).await;
+            self.lock().sender(token)?;
+            return Ok(reply(json!({"self":source,"hosts":results})));
+        }
+        if name == "send_message" && args.get("task").is_some() {
+            ensure!(
+                args.get("message").is_none() && args.get("wake").is_some(),
+                "Use task + wake to change follow-up only"
+            );
+            let mut st = self.lock();
+            let depth = st.sender(token)?.1.depth;
+            let mut t = st
+                .store
+                .task(source, str_arg(&args, "task")?)
+                .context("Not a task owned by this conversation")?
+                .clone();
+            ensure!(!t.notified, "Follow-up already delivered");
+            ensure!(
+                t.branch == st.store.get(source)?.branch,
+                "Task belongs to another branch"
+            );
+            t.depth = t.depth.max(depth);
+            follow::configure(&mut t, &args)?;
+            st.store.save_task(t.clone())?;
+            st.rev += 1;
+            return Ok(reply(summary(&t)));
+        }
+        let host = self
+            .lock()
+            .destination(args["host"].as_str().unwrap_or("local"))?;
+        if matches!(name, "discover" | "list_sessions" | "read_session") {
+            if name == "read_session"
+                && host.ssh.is_empty()
+                && args["session"].as_str().is_none_or(|s| s == source)
+            {
+                let origin = {
+                    let st = self.lock();
+                    let (_, r) = st.sender(token)?;
+                    Origin {
+                        sender: source.into(),
+                        agent: agent.into(),
+                        chain: vec![],
+                        token: Some(token.into()),
+                        grant: None,
+                        cancel: r.cancel.clone(),
+                    }
+                };
+                return self.dispatch_peer(origin, name, args).await;
+            }
+            let result = self.route(&host, packet, Some(token)).await?;
+            self.lock().sender(token)?;
+            return Ok(result);
+        }
+        ensure!(
+            matches!(name, "start_session" | "send_message"),
+            "Unknown coordination tool"
+        );
+        let start = name == "start_session";
+        let key = str_arg(&args, "key")?;
+        ensure!(key.len() <= 128, "Key too long");
+        let id = task_id(source, key);
+        let target = if start {
+            id.clone()
+        } else {
+            str_arg(&args, "session")?.to_owned()
+        };
+        let message = if start || args.get("message").is_some() {
+            str_arg(&args, "message")?
+        } else {
+            ""
+        };
+        ensure!(
+            message.len() <= 64000
+                && args["mode"]
+                    .as_str()
+                    .is_none_or(|m| matches!(m, "follow" | "steer")),
+            "Invalid message or mode"
+        );
+        if start {
+            str_arg(&args, "workspace")?;
+            str_arg(&args, "agent")?;
+        }
+        let signature = context::fingerprint(
+            &json!([
+                name,
+                host.name,
+                target,
+                message,
+                args["workspace"],
+                args["agent"],
+                args["model"],
+                args["mode"]
+            ])
+            .to_string(),
+        );
+        let wait = args["wait"].as_u64().unwrap_or_default().min(110);
+        let mut send = true;
+        {
+            let mut st = self.lock();
+            let depth = st.sender(token)?.1.depth;
+            let s = st.store.get(source)?;
+            if let Some(t) = st.store.task(source, &id) {
+                ensure!(
+                    signature == t.signature && t.endpoint == endpoint(&host),
+                    "Key reused for different delegation"
+                );
+                send = matches!(t.state.as_str(), "unknown" | "offline");
+            } else {
+                let mut t = Task {
+                    id: id.clone(),
+                    source: source.into(),
+                    source_node: s.worker.context("Missing input")?,
+                    host: host.name.clone(),
+                    endpoint: endpoint(&host),
+                    path: args["workspace"].as_str().unwrap_or_default().into(),
+                    session: target,
+                    title: title(
+                        &args,
+                        if message.is_empty() {
+                            args["session"].as_str().unwrap()
+                        } else {
+                            message
+                        },
+                    ),
+                    agent: args["agent"].as_str().unwrap_or_default().into(),
+                    model: args["model"].as_str().unwrap_or_default().into(),
+                    state: "unknown".into(),
+                    branch: s.branch,
+                    started: now(),
+                    depth,
+                    signature,
+                    ..Task::default()
+                };
+                follow::configure(&mut t, &args)?;
+                // Persist intent BEFORE the first possible side effect. A lost
+                // reply is reconciled by receipt, never by automatic re-send.
+                st.store.save_task(t)?;
+                st.rev += 1;
+            }
+        }
+        if send {
+            packet.message_id = id.clone();
+            packet.args = args.take();
+            match self.route(&host, packet, Some(token)).await {
+                Ok(r) => {
+                    let result: Task = serde_json::from_str(&r.text)?;
+                    self.lock().update_task(source, &id, Some(result), false)?;
+                }
+                Err(e) => {
+                    if host.ssh.is_empty() || e.is::<transport::Rejected>() {
+                        let failed = Task {
+                            state: "failed".into(),
+                            result: clip(&e.to_string(), 512),
+                            ..Task::default()
+                        };
+                        self.lock().update_task(source, &id, Some(failed), false)?;
+                    }
+                    anyhow::bail!(
+                        "Task {id}: {e}. Check discover(tasks=true); reuse key for uncertain delivery"
+                    )
+                }
+            }
+        }
+        let end = Instant::now() + Duration::from_secs(wait);
+        loop {
+            {
+                let st = self.lock();
+                st.sender(token)?;
+                let t = st
+                    .store
+                    .task(source, &id)
+                    .context("Task no longer available")?;
+                if t.finished() || Instant::now() >= end {
+                    return Ok(reply(summary(t)));
+                }
+            }
+            sleep(Duration::from_millis(200)).await;
+        }
+    }
+}

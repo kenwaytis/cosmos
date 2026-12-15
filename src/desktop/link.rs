@@ -161,7 +161,8 @@ async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize,
                             } else if !sync {
                                 if !matches!(
                                     req,
-                                    Request::Extension { .. }
+                                    Request::Register { .. }
+                                        | Request::Extension { .. }
                                         | Request::Browse { .. }
                                         | Request::Search { .. }
                                         | Request::Preview { .. }

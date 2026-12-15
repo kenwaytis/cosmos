@@ -1,32 +1,23 @@
-# Conversation Controls
+# Personal Agent
 
-**Cosmos 0.7.3** makes it easier to send a follow-up, stop a run or navigate a long conversation.
+**Cosmos 0.8.0** adds Home, a personal assistant alongside the existing project workbench. Start with a request, not a directory. Work in a project directly whenever you prefer.
 
-- **Stop or send.** During a run, the bottom-right button shows Stop when the composer is empty. Type a message or attach an image to switch it to Send. Esc still stops the run without clearing pending messages.
-- **Choose when to send.** In Settings → General → Conversations → Send while running, choose delivery after tool calls or after the run finishes. Your previous Enter preference carries over. Ctrl/Cmd + Enter uses the other timing once. Agents without mid-run input receive messages after completion.
-- **Navigate long conversations.** An auto-hiding scrollbar appears beside the conversation rail as you scroll.
-- **Desktop fix.** Dismissing popovers no longer flashes the entire window.
+- **One workspace, many chats.** Home returns to the personal chat you last visited, even if another chat has just woken up. Use the adjacent + for a fresh context. Startup can restore your last page, return Home, open a fresh personal chat or show Overview.
+- **Work across projects.** Ask about recent activity, open an existing conversation or delegate in parallel. A task card opens a real, independent session. Add instructions, answer a question or change the next model there; return to the personal chat from the header. Closing a window does not stop the Host.
+- **Optional follow-up.** Personal Agent can request a wake on success, failure, completion or an entire group finishing. No wake by default. A wake starts a billable turn in the originating personal chat. The first idle boundary includes work already queued, not subsequent unrelated tasks. Git branch, HEAD and dirty state are observations, not an isolated change set or automatic file transfer.
+- **Editable knowledge.** Open the personal workspace from session actions. Edit `AGENTS.md`, `MEMORY.md`, notes, project knowledge and Markdown skills. Bounded Markdown changes have an expandable diff and guarded undo when available. Editing or forgetting a memory does not erase history or backups.
+- **CLI:** `cosmos run --personal "Which projects need my attention?"` uses the same Host and role as Desktop. Normal `cosmos run`, `new` and `send` still work independently.
 
-Host protocol v4 and journal v2 are unchanged.
+## Important trust change
 
-[中文使用指南](https://github.com/kenwaytis/cosmos/blob/v0.7.3/docs/guide.zh.md)
+**Personal chats can coordinate all registered projects on this profile and every configured SSH Host, including existing connections.** They can query public active-branch messages and tool results, start sessions and send work. Review `[[hosts]]` before using Home. Ordinary project agents do not gain this access or a reciprocal link to personal history. These checks are not a sandbox. Agents have your OS account permissions; accessed content can be sent to the selected provider. Use only trusted accounts, profiles and projects.
 
-## Upgrade Desktop and Hosts together
+## Upgrade Desktop, CLI and Hosts together
 
-1. Finish active tasks, save drafts and close all clients. On **each machine**, stop idle Hosts with the **old** `cosmos shutdown`. Back up the entire `COSMOS_HOME` (default `~/.cosmos`), including configuration, credentials and sessions. Protect these backups. Back up external agents' native stores separately.
-2. Install **0.7.3** on both sides. Host Protocol **v4** is incompatible with v3. The session journal stays at v2; older readers cannot replay the new queue timing events. To roll back, restore the backup rather than pointing old binaries at a profile written by the new version.
-3. For managed Windows and Linux SSH Hosts, leave `hosts.binary` unset. Desktop checks the installed Host and, if needed, downloads the matching archive and `SHA256SUMS` from **this tag**, not Latest. It installs only the executable. Busy Hosts are not forcibly stopped. If you use a manual binary or service, upgrade and restart it yourself. Reconnect and check Agent Center on the target machine.
-4. `cosmos updates` checks for newer stable builds and never installs an update.
+1. Finish tasks and save drafts. On each machine stop idle Hosts with the old `cosmos shutdown`. Back up the full `COSMOS_HOME` (normally `~/.cosmos`) and external CLI stores separately.
+2. Install 0.8.0 on both sides. Host protocol v4 and journal v2 remain; existing v2 conversations are ordinary sessions. Older programs do not understand new task events. **Restore a backup to roll back**, never downgrade a live profile.
+3. Managed SSH Hosts upgrade on reconnect; manual services must be upgraded separately. Busy Hosts are not forcibly stopped. Check executor authentication on each machine. Native approval, image input, steering and compaction support vary by adapter.
 
-## Downloads and validation
+Automatic follow-up requires the originating Host. Disconnections can delay results. Interrupted jobs and paused queues require inspection; do not blindly retry side effects. The Windows installer and archives are unsigned. Verify the six downloads against `SHA256SUMS`.
 
-- **Windows x64:** run the per-user setup or extract the ZIP and keep both executables together.
-- **Linux x86_64 Desktop (GNU):** extract both executables into the same directory and run `./cosmos-desktop`.
-- **Linux x86_64 / ARM64:** the musl archives contain the headless `cosmos` CLI and Host.
-- **macOS Apple silicon:** extract the archive, keep the binaries together and run `./cosmos-desktop`. This is a command-line distribution, not a notarized app bundle.
-
-Verify your download against `SHA256SUMS` with `Get-FileHash`, `sha256sum` or `shasum -a 256`. The packages have no publisher signature. Windows x64 Desktop and Linux x86_64 Host have been exercised on real systems. CI builds and tests do not establish interactive macOS Desktop or physical Linux ARM64 deployment compatibility; those remain unverified.
-
-## Known limitations
-
-External CLIs start per turn, not as permanent workers. Native agents control batching. Pi respects its own steering mode. Codex before 0.147.0 and Claude Code before 2.1.119 use follow-ups. External input is text-only; complex approval forms, metrics and interruption behavior vary by tool. Native resume is not guaranteed after a failure, and long handoffs can omit older text. Authenticate external agents yourself on the execution Host; discovery is not proof of account access. Cross-Host grants require editing `peer-hosts.json` on both sides; there is no grant editor yet. Only use trusted accounts and projects: agent tools can change files and execute commands.
+[中文使用指南](https://github.com/kenwaytis/cosmos/blob/v0.8.0/docs/guide.zh.md) · [Runtime and limitations](https://github.com/kenwaytis/cosmos/blob/v0.8.0/docs/runtime.md) · [Verification](https://github.com/kenwaytis/cosmos/blob/v0.8.0/docs/verification.md)

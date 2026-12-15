@@ -78,6 +78,9 @@ enum Cmd {
     /// Create a session and start an agent. Use --detach to return immediately.
     Run {
         prompt: String,
+        /// Start a local Home conversation in this profile's Personal Workspace.
+        #[arg(long, conflicts_with = "path")]
+        personal: bool,
         #[arg(long)]
         image: Vec<std::path::PathBuf>,
         #[arg(short, long, default_value = ".")]
@@ -467,17 +470,27 @@ async fn execute(args: Args) -> Result<()> {
             connected: !remove,
         },
         Cmd::Run {
+            personal,
             prompt,
             path: p,
             model,
             detach,
             image,
         } => {
+            ensure!(
+                !personal || !remote,
+                "Personal conversations belong to the local profile"
+            );
             let images = attach(image)?;
             let id = client
                 .call(Request::Start {
+                    personal,
                     id: uuid::Uuid::new_v4().simple().to_string(),
-                    path: path(p, remote)?,
+                    path: if personal {
+                        String::new()
+                    } else {
+                        path(p, remote)?
+                    },
                     model,
                     effort: None,
                     fast: None,

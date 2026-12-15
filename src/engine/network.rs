@@ -1,4 +1,5 @@
 //! Links are undirected, never transitive. Only the Host issues a turn token.
+mod personal;
 mod ssh;
 use super::*;
 use std::collections::BTreeSet;
@@ -138,6 +139,12 @@ impl State {
     pub(super) fn authorize_peer(&self, id: &str, p: &Pending) -> Result<()> {
         let env: Value = serde_json::from_str(&p.text)?;
         let from = str_arg(&env, "from")?;
+        // Operator-authorized, one-way delivery. This envelope is only minted
+        // by the destination Host, never from raw Peer tool arguments.
+        if env["personal"] == true {
+            ensure!(!self.store.get(id)?.personal, "Invalid target");
+            return Ok(());
+        }
         let allowed = if let Some(host) = env["host"].as_str() {
             ssh::hosts(id)?
                 .iter()
@@ -161,12 +168,12 @@ impl State {
     }
 }
 fn public(e: &Entry) -> Value {
-    json!({"id":e.id,"kind":e.kind,"text":clip(&e.text,8000),"agent":e.data["executor"],"tool":e.data["name"]})
+    json!({"id":e.id,"at":e.at,"kind":e.kind,"text":clip(&e.text,8000),"agent":e.data["executor"],"tool":e.data["name"]})
 }
 fn visible(e: &Entry) -> bool {
     matches!(
         e.kind.as_str(),
-        "user" | "peer" | "assistant" | "tool" | "error" | "summary" | "output"
+        "user" | "peer" | "wake" | "assistant" | "tool" | "error" | "summary" | "output"
     )
 }
 struct Origin {
@@ -204,6 +211,15 @@ impl Engine {
                 run.cancel.clone(),
             )
         };
+        if self.lock().store.get(&sender)?.personal {
+            return tokio::select! {_=cancel.cancelled()=>anyhow::bail!("Cancelled"),r=self.personal(token,&sender,&agent,name,args)=>r};
+        }
+        ensure!(
+            args.get("workspace").is_none()
+                && args.get("wake").is_none()
+                && args.get("task").is_none(),
+            "Personal coordination is unavailable to a project session"
+        );
         if let Some(host) = args["host"].as_str().map(str::to_owned) {
             let packet = ssh::Packet {
                 agent,
@@ -228,6 +244,16 @@ impl Engine {
         .await
     }
     async fn dispatch_peer(&self, origin: Origin, name: &str, args: Value) -> Result<Reply> {
+        if let Some(grant) = &origin.grant {
+            ensure!(
+                !self
+                    .lock()
+                    .store
+                    .get(&grant.session)
+                    .is_ok_and(|s| s.personal),
+                "Personal session is private"
+            );
+        }
         let sender = origin.sender.clone();
         let agent = &origin.agent;
         let mut chain = origin.chain.clone();
@@ -260,7 +286,17 @@ impl Engine {
                         target == sender || origin.linked(&st, target),
                         "Not connected"
                     );
-                    st.store.page(target, after, limit)?
+                    if st.store.get(&sender).is_ok_and(|s| s.personal) && origin.token.is_some() {
+                        st.store.public_page(
+                            target,
+                            after,
+                            limit,
+                            args["tail"] == true,
+                            workspaces::window(&args)?,
+                        )?
+                    } else {
+                        st.store.page(target, after, limit)?
+                    }
                 };
                 let page = tokio::task::spawn_blocking(move || -> Result<_> {
                     Ok(plan

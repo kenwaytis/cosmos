@@ -16,6 +16,7 @@ fn redact(entry: &mut Entry) {
         data.remove("output");
         data.remove("native");
         data.remove("native_usage");
+        data.remove("personal_digest");
         data.remove("account");
         data.remove("anchor");
         // A committed answer and its call nodes occupy consecutive IDs in
@@ -39,6 +40,7 @@ struct Waiting {
     resume: tokio::sync::oneshot::Sender<()>,
 }
 struct Run {
+    depth: u8,
     steering_route: Option<String>,
     incoming: Arc<tokio::sync::Notify>,
     delivering: Vec<i64>,
@@ -69,6 +71,7 @@ struct State {
     job_errors: HashMap<String, String>,
     agent_epoch: u64,
     network: network::Network,
+    workspaces: workspaces::Registry,
     projections: HashMap<String, (ProjectionKey, Option<metrics::ContextMetrics>)>,
     config_epoch: u64,
     store: Store,
@@ -135,6 +138,11 @@ fn validate_images(mode: &str, images: &[String]) -> Result<()> {
         "Invalid or oversized image"
     );
     Ok(())
+}
+fn personal_path() -> Result<String> {
+    Ok(std::path::absolute(home().join("personal"))?
+        .display()
+        .to_string())
 }
 fn project_path(path: &str) -> Result<PathBuf> {
     let path = if path == "~" || path.starts_with("~/") {
@@ -217,6 +225,7 @@ impl Engine {
         st.runs.insert(
             id.into(),
             Run {
+                depth: 0,
                 steering_route: None,
                 incoming: Default::default(),
                 delivering: vec![],
@@ -248,6 +257,7 @@ impl Engine {
                 job_errors: Default::default(),
                 agent_epoch: 0,
                 network: network::Network::load()?,
+                workspaces: workspaces::Registry::load()?,
                 projections: HashMap::new(),
                 config_epoch: 0,
                 store: Store::open()?,
@@ -260,6 +270,7 @@ impl Engine {
             shutdown: CancellationToken::new(),
         };
         engine.launch_links();
+        engine.launch_tasks();
         engine.schedule_agents();
         // Recover concrete model capability tables before the first resumed turn.
         let need_discovery = engine
@@ -302,7 +313,53 @@ impl Engine {
         }
         st.rev += 1;
     }
-    pub async fn handle(&self, req: Request) -> Result<Reply> {
+    pub async fn handle(&self, mut req: Request) -> Result<Reply> {
+        match req {
+            Request::PersonalFolder => {
+                return Ok(Reply {
+                    text: tokio::task::spawn_blocking(personal_files::ensure).await??,
+                    ..Default::default()
+                });
+            }
+            Request::Coordinate { request } => return self.coordinate(request).await,
+            Request::Register { path } => {
+                let path = tokio::task::spawn_blocking(move || project_path(&path)).await??;
+                ensure!(
+                    path.display().to_string() != personal_path()?,
+                    "Personal workspace is not a project"
+                );
+                self.lock()
+                    .workspaces
+                    .register(&path.display().to_string())?;
+                return Ok(Reply::default());
+            }
+            Request::UndoMemory { id, key } => {
+                let path = {
+                    let st = self.lock();
+                    let s = st.store.get(&id)?;
+                    ensure!(
+                        s.personal && !st.runs.contains_key(&id),
+                        "Wait for the personal turn to finish"
+                    );
+                    ensure!(s.path == personal_path()?, "Personal workspace moved");
+                    s.path
+                };
+                tokio::task::spawn_blocking(move || personal_files::undo(&path, &key)).await??;
+                let mut st = self.lock();
+                st.store
+                    .push(&id, "notice", "Memory change reverted", Value::Null)?;
+                st.rev += 1;
+                return Ok(Reply::default());
+            }
+            Request::Start {
+                personal: true,
+                ref mut path,
+                ..
+            } => {
+                *path = tokio::task::spawn_blocking(personal_files::ensure).await??;
+            }
+            _ => {}
+        }
         if let Request::Image { id, source } = req {
             // Hold the state lock only to copy the journal offset or workspace root.
             let read: Box<dyn FnOnce() -> Result<String> + Send> = match source {
@@ -492,6 +549,20 @@ impl Engine {
                         id: id.clone(),
                         revision: st.rev,
                         sessions: st.store.all()?,
+                        personal_path: personal_path()?,
+                        tasks: st
+                            .store
+                            .tasks()
+                            .map(|t| {
+                                let mut t = t.clone();
+                                if t.source != id {
+                                    t.result.clear();
+                                }
+                                t.signature.clear();
+                                t.endpoint.clear();
+                                t
+                            })
+                            .collect(),
                         models: routes,
                         agents,
                         links: st.network.links(&id),
@@ -564,6 +635,7 @@ impl Engine {
                                     st.store.model_path(&id)?,
                                     m,
                                     st.store.initialization(&id)?.message,
+                                    session.personal,
                                     st.config.clone(),
                                 ));
                             }
@@ -579,7 +651,7 @@ impl Engine {
                     r.snapshot = Some(snap);
                 }
             }
-            if let Some((key, plan, m, root, cfg)) = projection {
+            if let Some((key, plan, m, root, personal, cfg)) = projection {
                 let sid = id.clone();
                 let measured = tokio::task::spawn_blocking(move || -> Result<_> {
                     let entries = plan.load(|_| {})?;
@@ -587,7 +659,7 @@ impl Engine {
                         &entries,
                         &m,
                         root,
-                        tools::definitions(&cfg),
+                        tools::scoped(&cfg, personal),
                         &sid,
                     ))
                 })
@@ -627,11 +699,16 @@ impl Engine {
                         });
                     }
                 }
+                let personal = matches!(req, Request::Start { personal: true, .. });
                 let project = project_path(path)?.display().to_string();
                 let instructions = self.lock().config.instructions.clone();
                 Some(
                     tokio::task::spawn_blocking(move || {
-                        context::Initialization::new(&project, &instructions)
+                        if personal {
+                            context::Initialization::personal(&project, &instructions)
+                        } else {
+                            context::Initialization::new(&project, &instructions)
+                        }
                     })
                     .await?,
                 )
@@ -646,6 +723,10 @@ impl Engine {
         }
         match req {
             Request::Discover
+            | Request::PersonalFolder
+            | Request::Register { .. }
+            | Request::UndoMemory { .. }
+            | Request::Coordinate { .. }
             | Request::Image { .. }
             | Request::Agent { .. }
             | Request::AgentTransfer { .. }
@@ -657,8 +738,12 @@ impl Engine {
                 peer,
                 connected,
             } => {
-                st.store.get(&id)?;
-                st.store.get(&peer)?;
+                let a = st.store.get(&id)?;
+                let b = st.store.get(&peer)?;
+                ensure!(
+                    !connected || !(a.personal || b.personal),
+                    "Personal conversations use one-way coordination"
+                );
                 st.network.link(&id, &peer, connected)?;
             }
             Request::New { path, model, title } => {
@@ -682,6 +767,7 @@ impl Engine {
                 )?;
             }
             Request::Start {
+                personal,
                 id,
                 path,
                 model,
@@ -738,6 +824,7 @@ impl Engine {
                     params.insert(c.route.clone(), (effort, fast));
                 }
                 let session = Session {
+                    personal,
                     id: id.clone(),
                     path,
                     model,
@@ -1073,6 +1160,7 @@ impl Engine {
         Arc::new(progress)
     }
     async fn worker(&self, id: String, cancel: CancellationToken) {
+        let mut delivery = None;
         // Admission and transition to idle share the same lock; a concurrent submit
         // can never be left without an owner between the final pop and exit.
         loop {
@@ -1081,12 +1169,12 @@ impl Engine {
                 st.rev += 1;
                 if cancel.is_cancelled() {
                     st.runs.remove(&id);
-                    let _ = st.store.state(&id, "stopped");
+                    let _ = st.store.finish(&id, "stopped", delivery.take());
                     return;
                 }
                 if let Err(e) = st.check_delivery(&id) {
                     st.runs.remove(&id);
-                    let _ = st.store.state(&id, "stopped");
+                    let _ = st.store.finish(&id, "stopped", delivery.take());
                     let _ = st.store.push(&id, "notice", &e.to_string(), Value::Null);
                     return;
                 }
@@ -1097,6 +1185,15 @@ impl Engine {
                 match admitted {
                     Ok(Some((item, selection))) => {
                         let run = st.runs.get_mut(&id).unwrap();
+                        run.depth = if item.mode == "wake" {
+                            serde_json::from_str::<Value>(&item.text)
+                                .ok()
+                                .and_then(|v| v["depth"].as_u64())
+                                .unwrap_or(1)
+                                .min(255) as u8
+                        } else {
+                            0
+                        };
                         run.token = selection.token.clone();
                         run.agent = selection.agent().into();
                         run.chain = network::chain(&item);
@@ -1111,12 +1208,12 @@ impl Engine {
                     }
                     Ok(None) => {
                         st.runs.remove(&id);
-                        let _ = st.store.state(&id, "idle");
+                        let _ = st.store.finish(&id, "idle", delivery.take());
                         return;
                     }
                     Err(e) => {
                         st.runs.remove(&id);
-                        let _ = st.store.state(&id, "failed");
+                        let _ = st.store.finish(&id, "failed", delivery.take());
                         eprintln!("queue: {e}");
                         return;
                     }
@@ -1125,6 +1222,15 @@ impl Engine {
             use futures_util::FutureExt;
             let title_input = (item.id == 1 && matches!(item.mode.as_str(), "follow" | "steer"))
                 .then(|| clip(item.text.trim(), 4096));
+            let path = selection.session.path.clone();
+            let before = if selection.session.personal && personal_path().is_ok_and(|p| p == path) {
+                let path = path.clone();
+                tokio::task::spawn_blocking(move || personal_files::capture(&path))
+                    .await
+                    .ok()
+            } else {
+                None
+            };
             let turn = std::panic::AssertUnwindSafe(selection.execute(self, item, &cancel, &meter))
                 .catch_unwind();
             tokio::pin!(turn);
@@ -1141,7 +1247,31 @@ impl Engine {
                 }
             };
             meter.pause();
+            let changes = if let Some(before) = before {
+                let path = path.clone();
+                tokio::task::spawn_blocking(move || personal_files::changes(&path, before))
+                    .await
+                    .unwrap_or_default()
+            } else {
+                vec![]
+            };
+            delivery = if self.lock().store.tracking(&id) {
+                tokio::task::spawn_blocking(move || workspaces::git(&path))
+                    .await
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
             let mut st = self.lock();
+            if !changes.is_empty() {
+                let _ = st.store.push(
+                    &id,
+                    "notice",
+                    "Memory updated",
+                    json!({"memory_changes":changes}),
+                );
+            }
             st.rev += 1;
             if outcome.is_err() || cancel.is_cancelled() {
                 let stopped = cancel.is_cancelled();
@@ -1175,9 +1305,11 @@ impl Engine {
                     &note,
                     Value::Null,
                 );
-                let _ = st
-                    .store
-                    .state(&id, if stopped { "stopped" } else { "failed" });
+                let _ = st.store.finish(
+                    &id,
+                    if stopped { "stopped" } else { "failed" },
+                    delivery.take(),
+                );
                 return;
             }
             if let Some(input) = title_input
@@ -1254,10 +1386,17 @@ impl Engine {
             loop {
                 if let Some(input) = pending_input.take() {
                     let project = s.path.clone();
+                    let personal = s.personal;
                     let instructions = cfg.instructions.clone();
                     let mut sources = tokio::task::spawn_blocking({
                         let input = input.clone();
-                        move || context::sources(&project, &instructions, &input)
+                        move || {
+                            if personal {
+                                context::personal_sources(&project, &instructions, &input)
+                            } else {
+                                context::sources(&project, &instructions, &input)
+                            }
+                        }
                     })
                     .await?;
                     for e in cfg.extensions.iter().filter(|e| e.slot == "context") {
@@ -1297,7 +1436,7 @@ impl Engine {
                 let delta = self.lock().store.latest_input(id)?;
                 entries.extend(tokio::task::spawn_blocking(move || delta.load(|_| {})).await??);
             }
-            let defs = tools::definitions(&cfg);
+            let defs = tools::scoped(&cfg, s.personal);
             let plan = context::project(&entries, m, &root.message, &defs, manual, pressure)?;
             let compact = plan.compact;
             ensure!(
@@ -1478,7 +1617,10 @@ impl Engine {
         } else {
             let progress = self.progress(id, &call.name, Some(&call.id));
             match serde_json::from_str::<Value>(&call.arguments) {
-                Ok(args) if crate::peer::is_tool(&call.name) => {
+                Ok(args)
+                    if crate::peer::is_tool(&call.name)
+                        || (s.personal && call.name == "discover") =>
+                {
                     let token = self.lock().runs[id].token.clone();
                     self.peer(&token, &call.name, args).await.map(|r| r.text)
                 }

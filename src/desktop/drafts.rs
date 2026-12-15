@@ -64,7 +64,7 @@ impl Draft {
         format!("{:?}", hash.finish())
     }
     fn matches(&self, host: &Host, path: &str) -> bool {
-        self.session.path == path && self.host == identity(host)
+        !self.session.personal && self.session.path == path && self.host == identity(host)
     }
 }
 
@@ -113,8 +113,55 @@ impl Desk {
         self.blanks
             .items
             .iter()
-            .filter(move |d| d.host == host)
+            .filter(move |d| !d.session.personal && d.host == host)
             .map(|d| &d.session)
+    }
+    pub fn personal_drafts(&self) -> impl Iterator<Item = &Session> {
+        let host = identity(&self.hosts[0]);
+        self.blanks
+            .items
+            .iter()
+            .rev()
+            .filter(move |d| d.session.personal && d.host == host)
+            .map(|d| &d.session)
+    }
+    pub fn open_personal(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+        // A new chat never overwrites a partially composed or in-flight chat.
+        let host = identity(&self.hosts[0]);
+        let id = self
+            .blanks
+            .items
+            .iter()
+            .find(|d| {
+                d.session.personal
+                    && d.host == host
+                    && d.sent.is_none()
+                    && d.text.is_empty()
+                    && d.images.is_empty()
+            })
+            .map(|d| d.session.id.clone());
+        let id = id.unwrap_or_else(|| {
+            let data = &self.machines[0].data;
+            let mut d = Draft::new(&self.hosts[0], data.personal_path.clone(), data);
+            d.session.personal = true;
+            let id = d.session.id.clone();
+            self.blanks.items.push(d);
+            self.persist_blanks();
+            id
+        });
+        self.act(Do::Select(0, id), win, cx);
+    }
+    pub fn register_project(&mut self, n: usize, path: &str) {
+        let m = &mut self.machines[n];
+        if m.online
+            && !path.is_empty()
+            && path != m.data.personal_path
+            && m.registered.insert(path.to_owned())
+        {
+            let _ = self.links[n].try_send(Intent::Call(Request::Register {
+                path: path.to_owned(),
+            }));
+        }
     }
     pub fn blank(&self) -> Option<&Draft> {
         self.blanks.find(&self.id)
@@ -131,6 +178,7 @@ impl Desk {
         true
     }
     pub fn open_blank(&mut self, n: usize, path: String, win: &mut Window, cx: &mut Context<Self>) {
+        self.register_project(n, &path);
         self.collapsed.remove(&(n, path.clone()));
         let id = if let Some(d) = self
             .blanks
@@ -186,6 +234,7 @@ impl Desk {
         d.text = self.editor.read(cx).value().to_string();
         d.sent = Some(d.fingerprint());
         let req = Request::Start {
+            personal: d.session.personal,
             id: self.id.clone(),
             path: d.session.path.clone(),
             model: d.session.model.clone(),
@@ -215,6 +264,9 @@ impl Desk {
             if d.host != host {
                 return true;
             }
+            if d.session.personal && n == 0 && !data.personal_path.is_empty() {
+                d.session.path.clone_from(&data.personal_path);
+            }
             d.resolve(data);
             let id = &d.session.id;
             if !data.sessions.iter().any(|s| s.id == *id) {
@@ -236,8 +288,12 @@ impl Desk {
             self.persist_blanks();
         }
         if let Some((id, sending)) = promote {
-            self.id.clear();
-            self.act(Do::Select(n, id), win, cx);
+            // The editor already owns this ID. Publication is not navigation:
+            // do not close an open picker or steal focus from a settings field.
+            let text = self.drafts.remove(&(n, id.clone())).unwrap_or_default();
+            self.editor
+                .update(cx, |editor, cx| editor.set_value(text, win, cx));
+            let _ = self.links[n].try_send(Intent::Focus(id));
             if sending {
                 self.promoted = Some(std::time::Instant::now());
             }
@@ -253,6 +309,19 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::{Draft, Drafts, Host, Snapshot};
+    #[test]
+    fn personal_draft_is_not_a_project_even_at_the_same_path() {
+        let host = Host::default();
+        let mut d = Draft::new(&host, "/personal".into(), &Snapshot::default());
+        d.session.personal = true;
+        assert!(!d.matches(&host, "/personal"));
+        assert!(
+            serde_json::from_slice::<Draft>(&serde_json::to_vec(&d).unwrap())
+                .unwrap()
+                .session
+                .personal
+        );
+    }
     #[test]
     fn drafts_survive_restart_and_are_scoped_to_endpoint_and_path() -> anyhow::Result<()> {
         let tmp = tempfile::tempdir()?;

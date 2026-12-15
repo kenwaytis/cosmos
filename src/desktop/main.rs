@@ -5,6 +5,8 @@ const WINDOW_TITLE: &str = concat!("Cosmos ", env!("CARGO_PKG_VERSION"));
 mod appearance;
 mod attachments;
 mod drafts;
+mod home;
+use home::Startup;
 mod theme;
 mod updates;
 use appearance::ColorAction;
@@ -65,6 +67,9 @@ enum Do {
     InspectHit(String, i64),
     Tree(tree::Action),
     Home,
+    NewPersonal,
+    TogglePersonal,
+    Overview,
     Open(Menu),
     Create(usize, String),
     Pick,
@@ -105,6 +110,7 @@ struct Machine {
     stage: &'static str,
     online: bool,
     pending: bool,
+    registered: HashSet<String>,
     logging_in: bool,
 }
 impl Machine {
@@ -163,6 +169,9 @@ struct Prefs {
     last_update_check: Option<i64>,
     pending_version: Option<String>,
     start_overview: bool,
+    startup: Startup,
+    personal_session: String,
+    hide_personal: bool,
     hide_sidebar: bool,
     left_width: Option<f32>,
     right_open: bool,
@@ -234,6 +243,8 @@ struct Desk {
     focus: FocusHandle,
     editor: Entity<TextareaState>,
     blanks: drafts::Drafts,
+    replies: home::Replies,
+    save_reply: Option<Task<()>>,
     save_draft: Option<Task<()>>,
     drafts: HashMap<(usize, String), String>,
     collapsed: HashSet<(usize, String)>,
@@ -273,7 +284,8 @@ impl Desk {
                 format!("{}: {e}", tr("Could not save preferences")),
             ),
         };
-        cx.on_release(|desk, _| {
+        cx.on_release(|desk, cx| {
+            desk.capture_reply(cx);
             if desk.save_draft.is_some() {
                 desk.persist_blanks();
             }
@@ -302,6 +314,14 @@ impl Desk {
             } else if matches!(event, InputEvent::Change) {
                 cx.notify();
                 let Some(d) = desk.blanks.get_mut(&desk.id) else {
+                    if desk.personal() {
+                        desk.save_reply = Some(cx.spawn(async move |this, cx| {
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_millis(400))
+                                .await;
+                            let _ = this.update(cx, |desk, cx| desk.capture_reply(cx));
+                        }));
+                    }
                     return;
                 };
                 let value = desk.editor.read(cx).value();
@@ -364,7 +384,7 @@ impl Desk {
             }
         })
         .detach();
-        let host = hosts.iter().position(|h| h.name == prefs.host).unwrap_or(0);
+        let host = prefs.initial_host(&hosts);
         let list = ListState::new(0, ListAlignment::Top, px(720.));
         list.set_follow_mode(prefs.follow_mode());
         list.set_scroll_handler(cx.listener(|desk, _, _, _| desk.rail_jump = None));
@@ -394,7 +414,9 @@ impl Desk {
             links,
             host,
             id: String::new(),
-            resume: !prefs.start_overview,
+            resume: prefs.launch() != Startup::Overview,
+            replies: home::Replies::load(),
+            save_reply: None,
             prefs,
             menu: Menu::Closed,
             field,
@@ -541,7 +563,8 @@ impl Desk {
                     }
                 }
                 prev.error.clear();
-                if !prev.online {
+                let connected = !prev.online;
+                if connected {
                     self.media.retry_failed();
                 }
                 prev.online = true;
@@ -568,7 +591,13 @@ impl Desk {
                     if reset || old == 0 {
                         self.list.reset_with_uniform_height(len, TIMELINE_ROW_HINT);
                         self.list.set_follow_mode(self.prefs.follow_mode());
-                        if self.prefs.manual_scroll {
+                        if old == 0
+                            && n == 0
+                            && let Some(offset) = self.replies.offset(&self.id, len)
+                        {
+                            self.list.pause_following_tail();
+                            self.list.scroll_to(offset);
+                        } else if self.prefs.manual_scroll {
                             self.list.scroll_to_end();
                         }
                     } else {
@@ -583,7 +612,14 @@ impl Desk {
                             matches!(
                                 self.timeline.rows.get(*i).map(|row| &row.part),
                                 Some(timeline::Part::Tool { .. } | timeline::Part::Thought(_))
-                            )
+                            ) || self
+                                .timeline
+                                .rows
+                                .get(*i)
+                                .and_then(|r| r.entry(&d))
+                                .is_some_and(|e| {
+                                    e.kind == "notice" && e.data["memory_changes"].is_array()
+                                })
                         });
                     }
                     if let Some(seq) = self.jump.take()
@@ -624,17 +660,12 @@ impl Desk {
                     });
                 }
                 if self.resume && n == self.host {
-                    self.resume = false;
-                    if self.menu == Menu::Closed
-                        && self.current().is_none()
-                        && (self.resume_blank(n)
-                            || self
-                                .data()
-                                .sessions
-                                .iter()
-                                .any(|s| s.id == self.prefs.session))
-                    {
-                        self.act(Do::Select(n, self.prefs.session.clone()), win, cx);
+                    self.restore_page(win, cx);
+                }
+                if connected {
+                    let paths: Vec<_> = self.blank_projects(n).map(|s| s.path.clone()).collect();
+                    for path in paths {
+                        self.register_project(n, &path);
                     }
                 }
             }
@@ -649,11 +680,20 @@ impl Desk {
                     self.directory = Some(dir);
                 }
                 match req {
+                    Request::PersonalFolder if n == 0 && !reply.text.is_empty() => {
+                        cx.open_with_system(std::path::Path::new(&reply.text));
+                    }
                     Request::DeleteSession { id, .. } => {
                         self.machines[n].data.sessions.retain(|s| s.id != id);
                         self.prefs.seen.remove(&id);
+                        if n == 0 {
+                            self.forget_reply(&id);
+                            if self.prefs.personal_session == id {
+                                self.prefs.personal_session.clear();
+                            }
+                        }
                         if self.host == n && self.id == id {
-                            self.act(Do::Home, win, cx);
+                            self.act(Do::Overview, win, cx);
                         } else {
                             self.save_prefs();
                         }
@@ -753,6 +793,7 @@ impl Desk {
                 }
                 self.machines[n].image_connection = Default::default();
                 self.machines[n].online = false;
+                self.machines[n].registered.clear();
                 self.machines[n].error = e;
             }
             Update::Error(e, req) => {
@@ -848,11 +889,12 @@ impl Desk {
                         .data
                         .sessions
                         .iter()
-                        .find(|s| s.path == path)
+                        .find(|s| !s.personal && s.path == path)
                         .filter(|s| self.machines[n].data.models.contains(&s.model))
                         .map(|s| s.model.clone())
                         .unwrap_or_default();
                     let _ = self.links[n].try_send(Intent::Call(Request::Start {
+                        personal: false,
                         id: uuid::Uuid::new_v4().simple().to_string(),
                         effort: None,
                         fast: None,
@@ -865,7 +907,7 @@ impl Desk {
                 }
                 self.error.clear();
                 self.task.update(cx, |i, cx| i.set_value("", win, cx));
-                self.act(Do::Home, win, cx);
+                self.act(Do::Overview, win, cx);
             }
             Do::Language(language) => {
                 self.prefs.language = language;
@@ -883,9 +925,9 @@ impl Desk {
                     i.set_placeholder(tr("Search all settings…"), win, cx)
                 });
                 self.reset_key(win, cx);
-                self.editor.update(cx, |f, cx| {
-                    f.set_placeholder(tr("Ask for a change, or type ! to run a command…"), win, cx)
-                });
+                let placeholder = self.placeholder();
+                self.editor
+                    .update(cx, |f, cx| f.set_placeholder(placeholder, win, cx));
                 self.task.update(cx, |f, cx| {
                     f.set_placeholder(
                         tr("One prompt, a fresh session in each selected project…"),
@@ -987,6 +1029,8 @@ impl Desk {
             }
             Do::RemoveImage(index) => self.remove_image(index),
             Do::Select(n, id) => {
+                self.save_reply = None;
+                self.capture_reply(cx);
                 self.reset_key(win, cx);
                 self.jump = None;
                 self.tree = Default::default();
@@ -1007,6 +1051,8 @@ impl Desk {
                 self.id = id;
                 self.menu = Menu::Closed;
                 self.toggled.clear();
+                self.restore_reply();
+                let placeholder = self.placeholder();
                 let draft = if let Some(d) = self.blank() {
                     d.text.clone()
                 } else {
@@ -1015,6 +1061,7 @@ impl Desk {
                         .unwrap_or_default()
                 };
                 self.editor.update(cx, |i, cx| {
+                    i.set_placeholder(placeholder, win, cx);
                     i.set_value(draft, win, cx);
                     i.focus(win, cx);
                 });
@@ -1031,7 +1078,9 @@ impl Desk {
                 } else {
                     self.id.clone()
                 }));
-                if let Some(s) = self.current() {
+                if self.personal() {
+                    self.prefs.personal_session = self.id.clone();
+                } else if let Some(s) = self.current().filter(|s| !s.personal) {
                     self.prefs.recent_project = Some((self.hosts[n].name.clone(), s.path.clone()));
                 }
                 self.prefs.host = self.hosts[n].name.clone();
@@ -1065,6 +1114,7 @@ impl Desk {
             Do::NewHere => {
                 let project = self
                     .current()
+                    .filter(|s| !s.personal)
                     .map(|s| (self.host, s.path.clone()))
                     .or_else(|| {
                         let (host, path) = self.prefs.recent_project.as_ref()?;
@@ -1079,9 +1129,14 @@ impl Desk {
                     let sessions = &self.data().sessions;
                     sessions
                         .iter()
-                        .find(|s| s.id == self.prefs.session)
+                        .find(|s| !s.personal && s.id == self.prefs.session)
                         .or_else(|| self.blank_projects(self.host).last())
-                        .or_else(|| sessions.iter().max_by_key(|s| s.updated))
+                        .or_else(|| {
+                            sessions
+                                .iter()
+                                .filter(|s| !s.personal)
+                                .max_by_key(|s| s.updated)
+                        })
                         .map(|s| (self.host, s.path.clone()))
                 });
                 if let Some((n, path)) = project {
@@ -1094,7 +1149,13 @@ impl Desk {
                 self.act(Do::Select(n, String::new()), win, cx);
                 self.act(Do::Open(Menu::New), win, cx);
             }
-            Do::Home => self.act(Do::Select(self.host, String::new()), win, cx),
+            Do::Home => self.open_home(false, win, cx),
+            Do::NewPersonal => self.open_home(true, win, cx),
+            Do::TogglePersonal => {
+                self.prefs.hide_personal = !self.prefs.hide_personal;
+                self.save_prefs();
+            }
+            Do::Overview => self.act(Do::Select(self.host, String::new()), win, cx),
             Do::Open(menu) => {
                 let was_settings = matches!(self.menu, Menu::Settings(_));
                 if was_settings {
@@ -1139,16 +1200,20 @@ impl Desk {
                     self.task.update(cx, |f, cx| f.focus(win, cx));
                 }
                 let default = match menu {
-                    Menu::New => self.current().map(|s| s.path.clone()).unwrap_or_else(|| {
-                        if self.host == 0 {
-                            std::env::current_dir()
-                                .unwrap_or_default()
-                                .display()
-                                .to_string()
-                        } else {
-                            "~".into()
-                        }
-                    }),
+                    Menu::New => self
+                        .current()
+                        .filter(|s| !s.personal)
+                        .map(|s| s.path.clone())
+                        .unwrap_or_else(|| {
+                            if self.host == 0 {
+                                std::env::current_dir()
+                                    .unwrap_or_default()
+                                    .display()
+                                    .to_string()
+                            } else {
+                                "~".into()
+                            }
+                        }),
                     Menu::Rename(n, ref id) => self.machines[n]
                         .data
                         .sessions

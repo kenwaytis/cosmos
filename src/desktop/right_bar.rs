@@ -32,7 +32,7 @@ impl Desk {
         if !self.hosts[self.host].ssh.is_empty() {
             return None;
         }
-        Some(PathBuf::from(&self.current()?.path))
+        Some(PathBuf::from(&self.current().filter(|s| !s.personal)?.path))
     }
     pub(super) fn tools_visible(&self) -> bool {
         self.prefs.right_open && self.menu != Menu::Tree && self.tools.root.is_some()

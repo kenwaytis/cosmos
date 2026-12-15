@@ -381,7 +381,7 @@ impl Desk {
                         self.data().agent(&s.model).is_none_or(|a| a.id == "cell"),
                         |d| d.child(self.button("attach", I::Plus, "", Do::Attach, cx)),
                     )
-                    .when(!blank, |d| {
+                    .when(!blank && !s.personal, |d| {
                         d.child(self.button(
                             "links",
                             I::MessageSquare,
@@ -517,7 +517,9 @@ impl Desk {
                     ))
                     .child(Input::new(&self.field));
                 for peer in self.data().sessions.iter().filter(|s| {
-                    s.id != self.id && format!("{} {}", s.title, s.id).to_lowercase().contains(&q)
+                    !s.personal
+                        && s.id != self.id
+                        && format!("{} {}", s.title, s.id).to_lowercase().contains(&q)
                 }) {
                     let linked = self.data().links.contains(&peer.id);
                     choices.push((
@@ -551,7 +553,15 @@ impl Desk {
                         )
                         .child(
                             label(
-                                format!("{} · {}", self.hosts[n].name, session.path),
+                                format!(
+                                    "{} · {}",
+                                    self.hosts[n].name,
+                                    if session.personal {
+                                        tr("Home")
+                                    } else {
+                                        &session.path
+                                    }
+                                ),
                                 p.foreground.muted,
                             )
                             .truncate(),
@@ -631,15 +641,27 @@ impl Desk {
                             .sessions
                             .iter()
                             .filter(|s| {
-                                format!("{} {}", s.path, s.title)
-                                    .to_lowercase()
-                                    .contains(&value.to_lowercase())
+                                format!(
+                                    "{} {}",
+                                    if s.personal { tr("Home") } else { &s.path },
+                                    s.title
+                                )
+                                .to_lowercase()
+                                .contains(&value.to_lowercase())
                             })
                             .take(30)
                         {
                             choices.push((
                                 I::MessageSquare,
-                                format!("{}   /   {}", leaf(&s.path), session_title(&s.title)),
+                                format!(
+                                    "{}   /   {}",
+                                    if s.personal {
+                                        tr("Home").to_owned()
+                                    } else {
+                                        leaf(&s.path)
+                                    },
+                                    session_title(&s.title)
+                                ),
                                 Do::Select(n, s.id.clone()),
                             ));
                         }
@@ -690,7 +712,7 @@ impl Desk {
                     .child(Textarea::new(&self.task).bg(p.surface.input));
                 let mut seen = HashSet::new();
                 for (n, m) in self.machines.iter().enumerate() {
-                    for s in &m.data.sessions {
+                    for s in m.data.sessions.iter().filter(|s| !s.personal) {
                         let key = (n, s.path.clone());
                         if !seen.insert(key.clone()) {
                             continue;
@@ -795,6 +817,16 @@ impl Desk {
                                 Do::Copy(s.path.clone()),
                             ),
                         ]);
+                    }
+                    if s.personal {
+                        choices.retain(|(_, _, action)| !matches!(action, Do::Copy(_)));
+                        if self.host == 0 {
+                            choices.push((
+                                I::FolderOpen,
+                                "Open personal workspace".into(),
+                                Do::Call(Request::PersonalFolder),
+                            ));
+                        }
                     }
                     if self
                         .data()
@@ -1028,17 +1060,31 @@ impl Render for Desk {
             header = header
                 .child(self.settings_button(true, cx))
                 .child(self.button("new-mini", I::Plus, "", Do::NewHere, cx))
-                .child(self.button("home-mini", I::LayoutGrid, "", Do::Home, cx));
+                .child(self.button("activity-mini", I::LayoutGrid, "", Do::Overview, cx))
+                .child(self.button("home-mini", I::House, "", Do::Home, cx))
+                .child(self.button("personal-mini", I::HousePlus, "", Do::NewPersonal, cx));
         }
         if self.menu == Menu::Tree {
             main = main.child(self.tree_page(width, cx));
         } else if let Some(s) = self.current() {
             let blank = self.blank().is_some();
             header = header
-                .when(blank, |d| {
+                .when_some(self.source_chat(), |d, id| {
+                    d.child(self.button(
+                        "source-chat",
+                        I::Undo2,
+                        if narrow { "" } else { "Back to personal chat" },
+                        Do::Select(0, id),
+                        cx,
+                    ))
+                })
+                .when(s.personal && !self.prefs.hide_sidebar, |d| {
+                    d.child(self.button("chat-home", I::House, "Home", Do::Home, cx))
+                })
+                .when(blank && !s.personal, |d| {
                     d.child(self.project_button(s, cx).max_w(relative(0.45)))
                 })
-                .when(!blank && !narrow, |d| {
+                .when(!blank && !s.personal && !narrow, |d| {
                     d.child(
                         label(leaf(&s.path), p.foreground.secondary)
                             .text_size(px(14.))
@@ -1072,7 +1118,7 @@ impl Render for Desk {
                         .child(self.button("tail", I::ArrowDown, "", Do::Bottom, cx))
                 })
                 .child(self.button("more", I::Ellipsis, "", Do::Open(Menu::Actions), cx))
-                .when(self.hosts[self.host].ssh.is_empty(), |d| {
+                .when(!s.personal && self.hosts[self.host].ssh.is_empty(), |d| {
                     d.child(self.button(
                         "right-toggle",
                         I::PanelRight,
@@ -1113,7 +1159,11 @@ impl Render for Desk {
                                 .line_height(px(40.))
                                 .text_size(px(size))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(tr("What would you like to build?")),
+                                .child(tr(if s.personal {
+                                    "How can I help today?"
+                                } else {
+                                    "What would you like to build?"
+                                })),
                         ),
                 );
                 remaining = 1.;
@@ -1171,26 +1221,49 @@ impl Render for Desk {
                     .justify_center()
                     .gap_2()
                     .pt_3();
-                for (id, icon, title, prompt) in [
-                    (
-                        "explain",
-                        I::CodeXml,
-                        "Explore codebase",
-                        "Explain the structure and main modules of this codebase.",
-                    ),
-                    (
-                        "debug",
-                        I::Bug,
-                        "Debug an issue",
-                        "Help me debug this issue:",
-                    ),
-                    (
-                        "review",
-                        I::ClipboardCheck,
-                        "Review changes",
-                        "Review my uncommitted changes and point out potential risks.",
-                    ),
-                ] {
+                for (id, icon, title, prompt) in if s.personal {
+                    [
+                        (
+                            "plan",
+                            I::ClipboardCheck,
+                            "Make a plan",
+                            "Help me break this goal into steps:",
+                        ),
+                        (
+                            "write",
+                            I::Pencil,
+                            "Draft a message",
+                            "Help me write a message about:",
+                        ),
+                        (
+                            "projects",
+                            I::Layers,
+                            "Check progress",
+                            "Summarize progress across my projects and flag anything waiting for me.",
+                        ),
+                    ]
+                } else {
+                    [
+                        (
+                            "explain",
+                            I::CodeXml,
+                            "Explore codebase",
+                            "Explain the structure and main modules of this codebase.",
+                        ),
+                        (
+                            "debug",
+                            I::Bug,
+                            "Debug an issue",
+                            "Help me debug this issue:",
+                        ),
+                        (
+                            "review",
+                            I::ClipboardCheck,
+                            "Review changes",
+                            "Review my uncommitted changes and point out potential risks.",
+                        ),
+                    ]
+                } {
                     suggestions = suggestions.child(
                         self.button(id, icon, title, Do::Suggest(prompt), cx)
                             .rounded_full()

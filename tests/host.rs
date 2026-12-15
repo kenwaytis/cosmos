@@ -1484,3 +1484,194 @@ fn codex_quota_is_independent_of_cell_and_chat_credentials() {
     assert!(!quota.exists());
     assert_eq!(fs::read_to_string(chat).unwrap(), "chat");
 }
+
+// Use a real Host and two concurrent Cell workers. The Home and developer
+// requests can reach the fixture in either order. Never guess by arrival time.
+fn personal_step(listener: &TcpListener, make: impl FnOnce(&Value) -> Value) -> Value {
+    listener.set_nonblocking(true).unwrap();
+    let start = Instant::now();
+    let mut stream = loop {
+        match listener.accept() {
+            Ok((s, _)) => break s,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    && start.elapsed() < Duration::from_secs(12) =>
+            {
+                thread::sleep(Duration::from_millis(20))
+            }
+            Err(e) => panic!("No next model request: {e}"),
+        }
+    };
+    stream.set_nonblocking(false).unwrap();
+    let body = provider_request(&stream);
+    let delta = make(&body);
+    let reason = if delta.get("tool_calls").is_some() {
+        "tool_calls"
+    } else {
+        "stop"
+    };
+    let message = json!({"choices":[{"delta":delta,"finish_reason":reason}]});
+    let response = format!("data: {message}\n\ndata: [DONE]\n\n");
+    write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",response.len()).unwrap();
+    body
+}
+fn tool_call(i: usize, name: &str, args: Value) -> Value {
+    json!({"index":i,"id":format!("{name}-{i}"),"function":{"name":name,"arguments":args.to_string()}})
+}
+fn is_personal(body: &Value) -> bool {
+    body["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["function"]["name"] == "discover")
+}
+#[test]
+fn personal_delegation_is_one_way_and_freezes_at_first_idle() {
+    let (mut lab, listener) = ask_lab();
+    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
+    let project = lab.dir.path().join("sample");
+    fs::create_dir(&project).unwrap();
+    assert!(
+        lab.relay(json!({"op":"register","path":project}))
+            .error
+            .is_empty()
+    );
+    let home = lab.run(&["run", "--personal", "--detach", "Delegate sample"]);
+    let initial = personal_step(&listener, |b| {
+        assert!(is_personal(b));
+        assert!(!b["messages"][0].to_string().contains("sample"));
+        json!({"tool_calls":[tool_call(0,"discover",json!({}))]})
+    });
+    let start =
+        json!({"workspace":"sample","agent":"cell","message":"Develop","key":"job1","wake":"none"});
+    personal_step(&listener, |b| {
+        assert_eq!(initial["messages"][0], b["messages"][0]);
+        assert!(b["messages"].to_string().contains("sample"));
+        json!({"tool_calls":[tool_call(0,"start_session",start.clone()),tool_call(1,"start_session",start)]})
+    });
+    for _ in 0..2 {
+        personal_step(&listener, |b| {
+            if is_personal(b) {
+                json!({"content":"launched"})
+            } else {
+                assert!(!b["messages"].to_string().contains("MEMORY.md"));
+                json!({"tool_calls":[question_call(0,json!([{"question":"pick"}]))]})
+            }
+        });
+    }
+    lab.run(&["watch", &home]);
+    let snap = lab.snapshot(&home);
+    assert_eq!(snap.sessions.len(), 2);
+    assert_eq!(snap.tasks.len(), 1);
+    assert!(snap.links.is_empty());
+    let task = &snap.tasks[0];
+    let dev = &task.session;
+    assert_eq!(task.source_node, 1);
+    assert_eq!(task.path, project.display().to_string());
+    let s = lab.snapshot(dev);
+    assert!(s.links.is_empty());
+    assert_eq!(s.entries[0].kind, "peer");
+    assert_eq!(s.entries[0].data["source"]["personal"], true);
+    assert!(
+        !lab.relay(json!({"op":"link","id":dev,"peer":home,"connected":true}))
+            .error
+            .is_empty()
+    );
+    lab.run(&["send", &home, "follow up"]);
+    personal_step(&listener, |_| {
+        json!({"tool_calls":[
+            tool_call(0,"send_message",json!({"task":task.id,"wake":"success"})),
+            tool_call(1,"send_message",json!({"task":task.id,"wake":"none"})),
+            tool_call(2,"send_message",json!({"task":task.id,"wake":"done"})),
+            tool_call(3,"send_message",json!({"session":dev,"key":"extra","mode":"steer","message":"extra requirement"}))
+        ]})
+    });
+    personal_step(&listener, |_| json!({"content":"watching"}));
+    lab.run(&["watch", &home]);
+    lab.run(&["send", dev, "--steer", "my edit"]);
+    lab.run(&["send", dev, "final follow-up"]);
+    assert!(lab.relay(json!({"op":"answer","id":dev,"node":s.live.question.unwrap(),"answers":[{"custom":"blue"}]})).error.is_empty());
+    personal_step(&listener, |b| {
+        assert!(b["messages"].to_string().contains("my edit"));
+        assert!(b["messages"].to_string().contains("extra requirement"));
+        json!({"tool_calls":[tool_call(0,"read_session",json!({"session":home}))]})
+    });
+    personal_step(&listener, |b| {
+        assert!(b["messages"].to_string().contains("Not connected"));
+        json!({"content":"intermediate"})
+    });
+    personal_step(&listener, |b| {
+        assert!(!is_personal(b));
+        assert!(b["messages"].to_string().contains("final follow-up"));
+        json!({"content":"DELIVERED"})
+    });
+    personal_step(&listener, |b| {
+        assert!(is_personal(b));
+        assert!(b["messages"].to_string().contains("DELIVERED"));
+        json!({"content":"reported"})
+    });
+    lab.run(&["watch", &home]);
+    lab.run(&["send", dev, "unrelated"]);
+    personal_step(&listener, |_| json!({"content":"NEW WORK"}));
+    lab.run(&["watch", dev]);
+    lab.server.kill().unwrap();
+    lab.server.wait().unwrap();
+    lab.server = Lab::serve(&lab.dir);
+    let s = lab.snapshot(&home);
+    assert_eq!(s.tasks.len(), 2);
+    assert!(s.tasks.iter().all(|t| t.result == "DELIVERED"));
+    assert_eq!(s.tasks.iter().filter(|t| t.notified).count(), 1);
+    assert_eq!(s.entries.iter().filter(|e| e.kind == "wake").count(), 1);
+    assert_eq!(s.sessions.iter().filter(|s| s.personal).count(), 1);
+    assert!(s.sessions.iter().all(|s| s.state == "idle"));
+}
+
+#[test]
+fn home_role_is_explicit_and_group_observation_does_not_message_projects() {
+    let (lab, listener) = ask_lab();
+    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
+    let a = lab.run(&["new"]);
+    let b = lab.run(&["new"]);
+    let home = lab.run(&["run", "--personal", "--detach", "check both"]);
+    let observe = |index, id: &str| {
+        tool_call(
+            index,
+            "send_message",
+            json!({"session":id,"key":id,"wake":"all","group":"done"}),
+        )
+    };
+    personal_step(
+        &listener,
+        |_| json!({"tool_calls":[observe(0,&a),observe(1,&b)]}),
+    );
+    personal_step(&listener, |_| json!({"content":"checking"}));
+    personal_step(&listener, |b| {
+        assert!(is_personal(b));
+        json!({"content":"both idle"})
+    });
+    lab.run(&["watch", &home]);
+    let s = lab.snapshot(&home);
+    assert_eq!(s.tasks.len(), 2);
+    assert!(s.tasks.iter().all(|t| t.notified && t.state == "idle"));
+    assert_eq!(s.entries.iter().filter(|e| e.kind == "wake").count(), 1);
+    assert!(lab.snapshot(&a).entries.is_empty() && lab.snapshot(&b).entries.is_empty());
+    let ordinary = lab.run(&["run", "--detach", "--path", &s.personal_path, "normal"]);
+    personal_step(&listener, |b| {
+        assert!(!is_personal(b));
+        json!({"content":"normal"})
+    });
+    lab.run(&["watch", &ordinary]);
+    assert!(
+        lab.snapshot(&ordinary)
+            .sessions
+            .iter()
+            .any(|s| s.id == ordinary && !s.personal)
+    );
+    assert!(
+        !lab.relay(
+            json!({"op":"peer","token":"forged","name":"discover","arguments":{"personal":true}})
+        )
+        .error
+        .is_empty()
+    );
+}

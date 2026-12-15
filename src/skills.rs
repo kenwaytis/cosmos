@@ -23,14 +23,29 @@ fn description(text: &str) -> String {
         320,
     )
 }
-fn discover(roots: impl IntoIterator<Item = PathBuf>) -> BTreeMap<String, (PathBuf, String)> {
+fn discover(
+    roots: impl IntoIterator<Item = PathBuf>,
+    personal: Option<&Path>,
+) -> BTreeMap<String, (PathBuf, String)> {
     let mut index = BTreeMap::new();
     for root in roots {
+        if let Some(base) = personal
+            && let Ok(rel) = root.strip_prefix(base)
+            && !personal_files::unlinked(base, rel)
+        {
+            continue;
+        }
         let Ok(children) = fs::read_dir(root) else {
             continue;
         };
         for child in children.flatten() {
             let file = child.path().join("SKILL.md");
+            if let Some(base) = personal
+                && let Ok(rel) = file.strip_prefix(base)
+                && !personal_files::unlinked(base, rel)
+            {
+                continue;
+            }
             if !file.is_file() {
                 continue;
             }
@@ -42,12 +57,15 @@ fn discover(roots: impl IntoIterator<Item = PathBuf>) -> BTreeMap<String, (PathB
     }
     index
 }
-pub fn catalog(project: &Path, input: &str) -> (String, Option<(String, String)>) {
-    let skills = discover([
-        home().join("skills"),
-        project.join(".agents/skills"),
-        project.join(".cosmos/skills"),
-    ]);
+pub fn catalog(project: &Path, input: &str, personal: bool) -> (String, Option<(String, String)>) {
+    let skills = discover(
+        [
+            home().join("skills"),
+            project.join(".agents/skills"),
+            project.join(".cosmos/skills"),
+        ],
+        personal.then_some(project),
+    );
     if skills.is_empty() {
         return (String::new(), None);
     }
@@ -84,7 +102,7 @@ mod tests {
                 format!("---\ndescription: '{root}'\n---\nbody"),
             )?;
         }
-        let index = discover([dir.path().join("a"), dir.path().join("b")]);
+        let index = discover([dir.path().join("a"), dir.path().join("b")], None);
         assert_eq!(index["review"].1, "b");
         Ok(())
     }

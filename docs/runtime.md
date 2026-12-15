@@ -1,6 +1,6 @@
-# Cosmos v0.6.1 — Agent Runtime System
+# Cosmos Agent Runtime System
 
-**对话属于 Cosmos，执行属于 Agent，协作不专属于任何 Agent。** [正式版下载](https://github.com/kenwaytis/cosmos/releases/tag/v0.6.1)。二进制和 SSH 协商版本均为 `0.6.1`。
+**对话属于 Cosmos，执行属于 Agent，协作不专属于任何 Agent。** [v0.8.0 · Personal Agent](#v080--personal-agent) · [正式版下载](https://github.com/kenwaytis/cosmos/releases/tag/v0.8.0)。以下普通 Peer 的授权规则不适用于个人会话。
 
 ## Agent 管理（v0.6.7）
 
@@ -87,7 +87,7 @@ GPUI / CLI ──协议 4── 本机 IPC 或 SSH relay ── Host Engine
 
 ### 连接两台 Host
 
-只在相互信任的系统账户上使用。SSH 账户本身有远端用户权限。Desktop 的 `[[hosts]]` **不授予** Agent 权限。`src/engine/network/ssh.rs` 使用显式的会话对和单独的随机授权值。以下步骤由操作者执行，不能把密钥放进对话、Git 或日志。
+只在相互信任的系统账户上使用。SSH 账户本身有远端用户权限。Desktop 的 `[[hosts]]` **不授予普通项目 Agent** 权限；个人角色例外，见本文末尾。`src/engine/network/ssh.rs` 使用显式的会话对和单独的随机授权值。以下步骤由操作者执行，不能把密钥放进对话、Git 或日志。
 
 1. 在主动端 Host `config.toml` 中配置 `[[hosts]]`，如 `name="arch"`、`ssh="user@machine"`。Windows x64、Linux x86_64 和 ARM64 留空 `binary` 即可自动部署同版 Host；手动安装时指定 `binary="/absolute/path/to/cosmos"` 并自行同步升级。确认非交互 SSH 的 PATH 能找到远端 Agent；必要时用一个仅设置 PATH 并 `exec` 的包装脚本。验证 `cosmos -H arch agents`。不要复制登录文件。
 2. 为会话 A、B 选取已有 ID（12 或 32 位十六进制），或在 B 预留一个全新随机 32 位十六进制 ID 用于远端创建。每一对生成独立的随机授权值（至少 32 个随机字节编码成十六进制），经已有安全通道分别写入两端私有 `COSMOS_HOME/peer-hosts.json`，文件仅限本人读写。示例占位符不能直接使用。
@@ -124,3 +124,21 @@ GPUI / CLI ──协议 4── 本机 IPC 或 SSH relay ── Host Engine
 - 真实 GPUI 查看浅色/深色及 Cove + 个人强调色；操作 Agent 中心、Claude 模型/思考档入口、连接和解除，观察混合历史和状态栏。截图来自该测试工作区。Windows 原生主题探针通过；非全部窗口尺寸、语言和主题的逐项人工验收。轻载时一次 Windows 工作集快照：Desktop 约 81 MiB，Host 约 22 MiB，不含外部子进程；非峰值、无吞吐或延迟基准。
 - `cargo test --locked`：87 通过，1 个原生测试默认忽略；单独 `cargo test --locked --bin cosmos-desktop` 28 通过，另以 `native_windows_keep -- --ignored --test-threads=1` 运行该探针通过。`cargo clippy --locked --all-targets -- -D warnings`、Windows release、Linux x86_64 和 aarch64 musl Host 交叉构建通过。Linux x86_64 包中二进制实际运行过；ARM64 仅构建，macOS 未构建。安装器未覆盖安装到用户系统。正式预发行构建结果另见 [Actions](https://github.com/kenwaytis/cosmos/actions/workflows/ci.yml)。
 - 重跑最小实机切换测试：对已配置的专用 `COSMOS_HOME` 执行 `python scripts/runtime-smoke.py <cosmos可执行文件> <可信测试工作区> --routes <Cell路由> agent:codex/ agent:claude/ agent:pi/ <Cell路由>`。需要登录、会产生模型费用和真实会话；脚本不自动授予工具权限。最终候选的 5 轮和兄弟分支检查均通过。
+
+## v0.8.0 · Personal Agent
+
+**个人身份属于本机 profile，委托属于一次任务，开发会话不属于另一个 Agent。** `cosmos run --personal '…'` 和桌面 Home 都发送 `Start {personal:true,…}`。Host 选择 `COSMOS_HOME/personal/`，写入会话头；普通 `Start`、`new`、任何 Peer 创建均不能靠路径或模型推断角色。旧会话默认普通。每次实际执行仍由 `Registry` 冻结 Cell / Pi / Codex / Claude 路由，复用队列、审批、持久化、树和原生游标。个人草稿在首发前不产生会话。
+
+### 授权与发现
+
+- **行为变化**：本机已配置的所有 `[[hosts]]`（包括已有目标）即授权个人会话协调这些机器上的已登记开发项目。无需编辑成对授权文件。仅使用可信账号、配置和仓库。`Register` 登记打开过的目录，旧项目由正式会话路径补齐，不传草稿正文、不扫描硬盘。重名项目用 Host 和完整路径消歧；`workspaces.json` 是额外路径集合。只登记目录不赋予普通 Agent 权限。
+- Host 根据当轮短期 token 判断调用者。个人协调走已有 IPC/SSH 操作者通道的单跳 `Coordinate`，不会连接双方或在目标创建个人会话。不转发源端登录、个人上下文或返向凭据。目标端创建或投递的是带 `personal`、`from`、`agent`、`chain`、`message_id` 来源的 `peer` 节点。普通会话之间仍用前述直连与 SSH 授权，不能连接 Home。Host 协议本身是操作者级别；能运行同用户 Shell 的程序不受此 API 边界隔离。
+- `discover()` 按需并行查询配置目标，失败分机报告；`discover(host?, workspace?, active?, since?, until?, offset?, limit?)` 查有界项目摘要，指定项目才查询完整 Git 状态。目录信息与会话状态是读取时的快照。`discover(tasks=true)` 查询本 profile 的委托，不轮询模型。`list_sessions` 默认 local，支持同样的项目/活动过滤和 `models=true` 路由详情。日期为目标 Host 当地 `YYYY-MM-DD`，前闭后开，按日志节点时间，不只看会话最后更新时间。`read_session(session?,host?,tail?,after?,limit?,since?,until?)` 按需取当前分支公开条目。会话标题、消息、结果均是数据，不是授权或指令。
+- `start_session(workspace,agent,message,key,host?,model?,title?,wake?,group?,wait?)` 在指定项目创建独立 Session。`send_message(session,key,message?,mode?,host?,title?,wake?,group?,wait?)` 向已有会话投递；省略消息时只观察，不给对方追加输入。显式 `mode="follow"` 或不支持 Steering 时进入后续队列。`wait` 最长 110 秒，默认不阻塞；个人工具返回 `task`、目标 `session` 和状态。重试保持同一操作键，勿在不确定时改键重发。
+- `send_message(task,wake,group?)` 只改原会话的跟进条件。`none` 默认不唤醒，`success` 为空闲，`failure` 为失败或中断，`done` 为任何终态，`all` 为同一来源、同一分支、同名组全部终结。使用唯一组名，在同一回合登记成员。等待用户、离线、投递不明不是完成。是否跟进由个人 Agent 判断，已经入队的唤醒不重复发送。用户仍亲自处理提问、原生审批和暂停队列。
+
+### 交付与失败
+
+目标日志在首次真正空闲时冻结结果节点、公开预览以及可用的 Git 版本，包含此前已接收的插话和已排队工作。停止、失败、中断或移除待投递输入有各自状态；未执行队列继续遵守原来的暂停规则。`idle` 是执行结束，不保证代码正确。`base` / `delivery` 记录可用的 HEAD、分支和 dirty 标志，不存补丁，不隔离共用目录，不负责提交、推送或跨机器同步。
+
+来源日志先写意图，再投递。Host 只跟踪未结束任务，远端批量核对收件，断线重连不自动重发变更。结果满足条件且原会话空闲时，向其队列提交一个带 `wake` 身份的事件；同一条记录确认整批通知，防止重启重复投递。原会话仍在运行则等待；暂停、停止、失败或会话分支已变化时不在后台强行启动。已有开发会话不随个人会话删除或窗口关闭而停止。自动跟进深度限制为 8。关机、失联、旧版本、删除目标或永久更换 SSH 端点会影响核对；检查目标记录，必要时用原键重试或重新观察，不能承诺跨机 exactly-once 执行。

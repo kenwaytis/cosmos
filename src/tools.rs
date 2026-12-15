@@ -10,7 +10,11 @@ use tokio_util::sync::CancellationToken;
 
 pub type Progress = Arc<dyn Fn(String) + Send + Sync>;
 const CAP: usize = 48000;
+#[cfg(test)]
 pub fn definitions(cfg: &Config) -> Vec<Value> {
+    scoped(cfg, false)
+}
+pub fn scoped(cfg: &Config, personal: bool) -> Vec<Value> {
     let mut list = vec![];
     let mut add = |name: &str, description: &str, schema: Value| {
         list.push(json!({"type":"function","function":{"name":name,"description":description,"parameters":schema}}))
@@ -59,14 +63,18 @@ pub fn definitions(cfg: &Config) -> Vec<Value> {
             }}}
         }}),
     );
-    for tool in peer::tools() {
+    for tool in peer::scoped(personal) {
         add(
             tool["name"].as_str().unwrap(),
             tool["description"].as_str().unwrap(),
             tool["inputSchema"].clone(),
         );
     }
-    for e in cfg.extensions.iter().filter(|e| e.slot == "tool") {
+    for e in cfg
+        .extensions
+        .iter()
+        .filter(|e| e.slot == "tool" && !(personal && e.name == "discover"))
+    {
         add(
             &e.name,
             &e.description,
