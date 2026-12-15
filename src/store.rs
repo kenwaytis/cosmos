@@ -766,6 +766,20 @@ impl Store {
         );
         Ok(id)
     }
+    pub fn delete_session(&mut self, id: &str, expected: i64) -> Result<()> {
+        let log = self.log(id)?;
+        ensure!(
+            log.session.state != "running" && log.queue.is_empty(),
+            "Stop the session and clear its queue before deleting it"
+        );
+        ensure!(
+            log.session.last == expected,
+            "Session changed. Review it before deleting"
+        );
+        fs::remove_file(&log.path)?;
+        self.logs.remove(id);
+        publish_dir(&self.dir)
+    }
     pub fn published(&self, id: &str, hash: &str) -> Result<bool> {
         let Some(log) = self.logs.get(id) else {
             return Ok(false);

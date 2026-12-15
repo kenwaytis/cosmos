@@ -539,6 +539,10 @@ pub enum Request {
     Stop {
         id: String,
     },
+    DeleteSession {
+        id: String,
+        expected: i64,
+    },
     Change {
         id: String,
         field: String,

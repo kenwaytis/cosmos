@@ -864,6 +864,18 @@ impl Engine {
                 st.check_queued(&id, key)?;
                 (r.text, r.recalled_images) = st.store.recall(&id, key, count, bytes)?;
             }
+            Request::DeleteSession { id, expected } => {
+                ensure!(
+                    !st.runs.contains_key(&id),
+                    "Stop the session and clear its queue before deleting it"
+                );
+                ensure!(
+                    st.network.links(&id).is_empty(),
+                    "Disconnect linked sessions before deleting this session"
+                );
+                st.store.delete_session(&id, expected)?;
+                st.projections.remove(&id);
+            }
             Request::Change { id, field, value } => {
                 st.store.get(&id)?;
                 match field.as_str() {

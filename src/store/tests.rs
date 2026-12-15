@@ -12,6 +12,32 @@ fn session() -> Result<(tempfile::TempDir, Store, String)> {
     Ok((dir, store, id))
 }
 #[test]
+fn deleting_a_session_requires_a_current_idle_log_and_survives_restart() -> Result<()> {
+    let (dir, mut store, id) = session()?;
+    let other = store.create(
+        ".",
+        "keep",
+        "fixture",
+        context::Initialization::new(".", ""),
+    )?;
+    let old = store.get(&id)?.last;
+    store.push(&id, "user", "new message", Value::Null)?;
+    assert!(store.delete_session(&id, old).is_err());
+    store.enqueue(&other, "pending".into(), "follow".into(), vec![], None)?;
+    assert!(
+        store
+            .delete_session(&other, store.get(&other)?.last)
+            .is_err()
+    );
+    store.delete_session(&id, store.get(&id)?.last)?;
+    assert!(store.get(&id).is_err());
+    drop(store);
+    let store = Store::at(dir.path())?;
+    assert!(store.get(&id).is_err());
+    assert_eq!(store.get(&other)?.queued, 1);
+    Ok(())
+}
+#[test]
 fn only_the_original_fallback_title_may_be_replaced() -> Result<()> {
     let (_dir, mut store, custom) = session()?;
     let id = store.create(

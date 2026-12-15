@@ -178,6 +178,8 @@ impl Desk {
             I::Plus if matches!(action, Do::Attach) => "Attach image",
             I::Plus if matches!(action, Do::Project(_)) => "Stage",
             I::Plus => "New session",
+            I::Pencil if matches!(action, Do::Open(Menu::Rename(..))) => "Rename session",
+            I::Trash => "Delete session",
             I::Settings => "Settings",
             I::PanelRight => "Toggle right sidebar",
             I::Files => "Explorer",
@@ -204,6 +206,11 @@ impl Desk {
             I::X => "Dismiss",
             _ => "",
         };
+        let hover_color = if matches!(icon, I::Trash) {
+            p.status.error
+        } else {
+            p.foreground.primary
+        };
         click(id, action, cx)
             .when(text.is_empty() && !tip.is_empty(), |d| {
                 d.tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tr(tip)).build(w, cx))
@@ -216,7 +223,7 @@ impl Desk {
             .rounded_md()
             .text_color(p.foreground.secondary)
             .text_size(px(13.))
-            .hover(move |d| d.bg(p.interaction.hover).text_color(p.foreground.primary))
+            .hover(move |d| d.bg(p.interaction.hover).text_color(hover_color))
             .child(glyph(icon, 15.))
             .when(!text.is_empty(), |d| {
                 d.child(div().min_w_0().truncate().child(tr(text).to_owned()))
@@ -396,6 +403,7 @@ impl Desk {
                     .filter(|v| v.path == s.path)
                     .chain(sessions)
                 {
+                    let editable = m.online && !blank.is_some_and(|s| s.id == item.id);
                     let selected = self.host == n && self.id == item.id;
                     let state = self.status(n, item);
                     let tint = state.color(p);
@@ -411,10 +419,11 @@ impl Desk {
                     };
                     tree = tree.child(
                         click(
-                            format!("session-{}", item.id),
+                            format!("session-{n}-{}", item.id),
                             Do::Select(n, item.id.clone()),
                             cx,
                         )
+                        .group("session-row")
                         .flex_shrink_0()
                         .h(px(34.))
                         .pl_5()
@@ -468,8 +477,44 @@ impl Desk {
                                     p.foreground.muted
                                 },
                             )
-                            .text_size(px(11.)),
-                        ),
+                            .text_size(px(11.))
+                            .when(editable, |d| {
+                                d.min_w(px(40.))
+                                    .text_right()
+                                    .group_hover("session-row", |d| d.invisible())
+                            }),
+                        )
+                        .when(editable, |d| {
+                            d.child(
+                                row()
+                                    .absolute()
+                                    .right_1()
+                                    .invisible()
+                                    .group_hover("session-row", |d| d.visible())
+                                    .child(
+                                        self.button(
+                                            format!("rename-{n}-{}", item.id),
+                                            I::Pencil,
+                                            "",
+                                            Do::Open(Menu::Rename(n, item.id.clone())),
+                                            cx,
+                                        )
+                                        .px_1()
+                                        .h(px(26.)),
+                                    )
+                                    .child(
+                                        self.button(
+                                            format!("delete-{n}-{}", item.id),
+                                            I::Trash,
+                                            "",
+                                            Do::Open(Menu::Delete(n, item.id.clone(), item.last)),
+                                            cx,
+                                        )
+                                        .px_1()
+                                        .h(px(26.)),
+                                    ),
+                            )
+                        }),
                     );
                 }
             }

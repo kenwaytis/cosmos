@@ -490,7 +490,8 @@ impl Desk {
             Menu::New => "New session",
             Menu::Projects => return self.project_popup(win, cx),
             Menu::Dispatch => "Run across projects",
-            Menu::Rename => "Rename session",
+            Menu::Rename(..) => "Rename session",
+            Menu::Delete(..) => "Delete session",
             Menu::Find => "Find a session",
             Menu::Tree => unreachable!("tree is a workspace page"),
             Menu::Actions => "Session actions",
@@ -539,7 +540,55 @@ impl Desk {
                     ));
                 }
             }
-            Menu::New | Menu::Rename | Menu::Find => {
+            Menu::Delete(n, ref id, _) => {
+                if let Some(session) = self.machines[n].data.sessions.iter().find(|s| s.id == *id) {
+                    content = content
+                        .child(
+                            div()
+                                .truncate()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(session_title(&session.title)),
+                        )
+                        .child(
+                            label(
+                                format!("{} · {}", self.hosts[n].name, session.path),
+                                p.foreground.muted,
+                            )
+                            .truncate(),
+                        )
+                        .child(label(
+                            tr("This permanently deletes the conversation, not the project files."),
+                            p.foreground.secondary,
+                        ))
+                        .child(
+                            row()
+                                .mt_2()
+                                .justify_end()
+                                .gap_2()
+                                .child(self.button(
+                                    "cancel-delete",
+                                    I::X,
+                                    "Cancel",
+                                    Do::Open(Menu::Closed),
+                                    cx,
+                                ))
+                                .child(
+                                    self.button(
+                                        "confirm-delete",
+                                        I::Trash,
+                                        "Delete",
+                                        Do::ConfirmDelete,
+                                        cx,
+                                    )
+                                    .text_color(p.status.error)
+                                    .bg(p.status.error_background),
+                                ),
+                        );
+                } else {
+                    content = content.child(label(tr("unknown session"), p.status.error));
+                }
+            }
+            Menu::New | Menu::Rename(..) | Menu::Find => {
                 let value = self.field.read(cx).value().to_string();
                 if self.menu == Menu::New {
                     content = content.child(label(tr("HOST"), p.foreground.muted));
@@ -621,7 +670,7 @@ impl Desk {
                             .child(self.primary(
                                 "confirm",
                                 I::Check,
-                                if self.menu == Menu::Rename {
+                                if matches!(self.menu, Menu::Rename(..)) {
                                     "Save"
                                 } else {
                                     "Create"
@@ -718,7 +767,11 @@ impl Desk {
                     }
                     if self.blank().is_none() {
                         choices.extend([
-                            (I::Pencil, "Rename".into(), Do::Open(Menu::Rename)),
+                            (
+                                I::Pencil,
+                                "Rename".into(),
+                                Do::Open(Menu::Rename(self.host, s.id.clone())),
+                            ),
                             (
                                 I::Pin,
                                 if s.pinned { "Unpin" } else { "Pin" }.into(),

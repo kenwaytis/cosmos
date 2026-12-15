@@ -40,6 +40,12 @@ Queue|加入队列|加入佇列|キューに追加
 Send|发送|傳送|送信
 Ctrl + Enter to steer|Ctrl + Enter 插入指令|Ctrl + Enter 插入指示|Ctrl + Enter で途中指示
 Shift + Enter for a new line|Shift + Enter 换行|Shift + Enter 換行|Shift + Enter で改行
+Delete session|删除会话|刪除對話|セッションを削除
+Delete|删除|刪除|削除
+This permanently deletes the conversation, not the project files.|会话记录将被永久删除，项目文件不受影响。|對話記錄將永久刪除，不影響專案檔案。|会話履歴は完全に削除されます。プロジェクトファイルは削除されません。
+Stop the session and clear its queue before deleting it|请先停止会话并清空队列，再删除会话|請先停止對話並清空佇列，再刪除對話|セッションを停止し、キューを空にしてから削除してください
+Disconnect linked sessions before deleting this session|请先断开与其他会话的连接，再删除会话|請先中斷與其他對話的連線，再刪除對話|他のセッションとの接続を解除してから削除してください
+Session changed. Review it before deleting|会话内容已变更，请重新查看后再删除|對話內容已變更，請重新確認後再刪除|セッションが変更されました。内容を確認してから削除してください
 Rename session|重命名会话|重新命名對話|セッション名を変更
 HOST|主机|主機|ホスト
 PROJECT DIRECTORY|项目目录|專案目錄|プロジェクトの場所

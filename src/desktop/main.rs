@@ -39,7 +39,8 @@ enum Menu {
     Projects,
     Find,
     Tree,
-    Rename,
+    Rename(usize, String),
+    Delete(usize, String, i64),
     Model,
     Effort,
     Agents,
@@ -75,6 +76,7 @@ enum Do {
     Usage,
     ProviderHost(usize),
     Confirm,
+    ConfirmDelete,
     Send(bool),
     Recall(i64),
     Colors(ColorAction),
@@ -604,6 +606,20 @@ impl Desk {
                     self.directory = Some(dir);
                 }
                 match req {
+                    Request::DeleteSession { id, .. } => {
+                        self.machines[n].data.sessions.retain(|s| s.id != id);
+                        self.prefs.seen.remove(&id);
+                        if self.host == n && self.id == id {
+                            self.act(Do::Home, win, cx);
+                        } else {
+                            self.save_prefs();
+                        }
+                        let key = (n, id);
+                        self.drafts.remove(&key);
+                        self.images.remove(&key);
+                        self.questions.remove(&key);
+                        self.recalling.remove(&key);
+                    }
                     Request::Recall { id, .. } => {
                         let key = (n, id);
                         self.recalling.remove(&key);
@@ -1060,7 +1076,10 @@ impl Desk {
                         id: self.id.clone(),
                     });
                 }
-                if matches!(menu, Menu::Agents | Menu::Projects | Menu::Effort) {
+                if matches!(
+                    menu,
+                    Menu::Agents | Menu::Projects | Menu::Effort | Menu::Delete(..)
+                ) {
                     self.focus.focus(win, cx);
                 }
                 if menu == Menu::Model {
@@ -1087,7 +1106,13 @@ impl Desk {
                             "~".into()
                         }
                     }),
-                    Menu::Rename => self.current().map(|s| s.title.clone()).unwrap_or_default(),
+                    Menu::Rename(n, ref id) => self.machines[n]
+                        .data
+                        .sessions
+                        .iter()
+                        .find(|s| s.id == *id)
+                        .map(|s| s.title.clone())
+                        .unwrap_or_default(),
                     _ => String::new(),
                 };
                 if menu == Menu::New && self.host != 0 {
@@ -1097,7 +1122,7 @@ impl Desk {
                 }
                 if matches!(
                     menu,
-                    Menu::New | Menu::Rename | Menu::Find | Menu::Tree | Menu::Links
+                    Menu::New | Menu::Rename(..) | Menu::Find | Menu::Tree | Menu::Links
                 ) {
                     self.field.update(cx, |f, cx| {
                         f.set_placeholder(
@@ -1120,6 +1145,15 @@ impl Desk {
                     }
                 }
             }
+            Do::ConfirmDelete => {
+                if let Menu::Delete(n, ref id, expected) = self.menu {
+                    let _ = self.links[n].try_send(Intent::Call(Request::DeleteSession {
+                        id: id.clone(),
+                        expected,
+                    }));
+                    self.act(Do::Open(Menu::Closed), win, cx);
+                }
+            }
             Do::Confirm => {
                 let v = self.field.read(cx).value().trim().to_string();
                 if v.is_empty() {
@@ -1128,7 +1162,14 @@ impl Desk {
                 match self.menu {
                     Menu::New => self.act(Do::Create(self.host, v), win, cx),
                     Menu::Find => self.request(Request::Search { query: v }),
-                    Menu::Rename => self.act(Do::Change("title".into(), v), win, cx),
+                    Menu::Rename(n, ref id) => {
+                        let _ = self.links[n].try_send(Intent::Call(Request::Change {
+                            id: id.clone(),
+                            field: "title".into(),
+                            value: v,
+                        }));
+                        self.act(Do::Open(Menu::Closed), win, cx);
+                    }
                     _ => {}
                 }
             }
