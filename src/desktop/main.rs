@@ -195,6 +195,10 @@ impl Prefs {
         Ok(())
     }
 }
+
+// Give off-screen rows a scroll range until the virtual list measures them.
+const TIMELINE_ROW_HINT: Pixels = px(80.);
+
 struct Desk {
     media: media::Media,
     documents: targets::Documents,
@@ -562,7 +566,7 @@ impl Desk {
                     let first = self.timeline.update(&d);
                     let len = self.timeline.rows.len();
                     if reset || old == 0 {
-                        self.list.reset(len);
+                        self.list.reset_with_uniform_height(len, TIMELINE_ROW_HINT);
                         self.list.set_follow_mode(self.prefs.follow_mode());
                         if self.prefs.manual_scroll {
                             self.list.scroll_to_end();

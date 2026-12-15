@@ -1,5 +1,7 @@
 use super::*;
 
+pub(super) const RAIL_INSET: Pixels = px(18.);
+
 impl Desk {
     pub(super) fn navigation(&self, cx: &Context<Self>) -> Div {
         let users = &self.timeline.users;
@@ -22,7 +24,7 @@ impl Desk {
             .absolute()
             .top(px(16.))
             .bottom(px(16.))
-            .right(px(10.))
+            .right(RAIL_INSET)
             .w(px(26.))
             .justify_center()
             .child(

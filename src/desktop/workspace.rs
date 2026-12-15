@@ -1,5 +1,7 @@
 use super::sidebars::{Layout, Side};
 use super::*;
+use gpui_component::scroll::{Scrollbar, ScrollbarMode};
+
 impl Desk {
     fn project_button(&self, s: &Session, cx: &Context<Self>) -> Div {
         let p = cx.ink();
@@ -1124,6 +1126,8 @@ impl Render for Desk {
                     .w_full()
                     .flex_basis(px((brand_height + 40. - suggestions_height) * remaining));
                 if self.data().id == self.id {
+                    let timeline = self.list.clone();
+                    let old_width = timeline.viewport_bounds().size.width;
                     messages = messages
                         .child(
                             list(
@@ -1133,9 +1137,28 @@ impl Render for Desk {
                             .flex_1()
                             .w_full()
                             .min_h_0()
-                            .px(px(10.)),
+                            .px(navigation::RAIL_INSET),
                         )
-                        .child(self.navigation(cx));
+                        .child(self.navigation(cx))
+                        .child(Scrollbar::vertical(&self.list).mode(ScrollbarMode::Scrolling))
+                        .on_children_prepainted(move |_, window, _| {
+                            // GPUI drops all height hints on first layout and width changes.
+                            if timeline.viewport_bounds().size.width != old_width {
+                                timeline.clone().with_uniform_item_height(TIMELINE_ROW_HINT);
+                                window.request_animation_frame();
+                            }
+                        })
+                        .capture_any_mouse_down(cx.listener(
+                            |desk, event: &MouseDownEvent, _, _| {
+                                // Scrollbar clicks and drags bypass the list's wheel handler.
+                                let bounds = desk.list.viewport_bounds();
+                                if bounds.contains(&event.position)
+                                    && event.position.x >= bounds.right() - Scrollbar::width()
+                                {
+                                    desk.rail_jump = None;
+                                }
+                            },
+                        ));
                 }
                 body = body.child(messages);
             }
