@@ -225,6 +225,8 @@ struct Output<'a> {
 
 impl Output<'_> {
     fn file(&mut self, name: &str, size: u64, executable: bool, reader: impl Read) -> Result<()> {
+        #[cfg(not(unix))]
+        let _ = executable;
         ensure!(safe_name(name), "unsafe package path: {name:?}");
         ensure!(size <= self.remaining, "expanded package too large");
         self.remaining -= size;
