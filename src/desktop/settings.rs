@@ -36,6 +36,7 @@ impl Page {
 pub(crate) enum Picker {
     Language,
     Startup,
+    SendTiming,
     Theme,
     Channel,
     Visibility,
@@ -75,8 +76,8 @@ pub(crate) enum Setting {
     Sidebar,
     Tools,
     Follow,
-    BusyEnter,
     Startup(bool),
+    SendTiming(SendTiming),
     Theme(Mode),
     Search,
     Clear,
@@ -515,6 +516,7 @@ impl Desk {
                 self.act(Do::Manage("channel".into(), value.to_string()), w, cx);
                 return;
             }
+            Setting::SendTiming(timing) => self.prefs.send_timing = timing,
             Setting::Startup(overview) => self.prefs.start_overview = overview,
             Setting::AutoUpdates => {
                 self.prefs.disable_update_checks = !self.prefs.disable_update_checks;
@@ -535,7 +537,6 @@ impl Desk {
                 });
                 self.list.remeasure();
             }
-            Setting::BusyEnter => self.prefs.follow_on_enter = !self.prefs.follow_on_enter,
             Setting::Follow => {
                 self.prefs.manual_scroll = !self.prefs.manual_scroll;
                 self.list.set_follow_mode(self.prefs.follow_mode());
@@ -847,19 +848,25 @@ mod tests {
         assert!(!p.expand_tools);
         assert!(!p.disable_update_checks && p.pending_version.is_none());
         assert_eq!(p.follow_mode(), FollowMode::Tail);
+        assert_eq!(p.send_timing, crate::SendTiming::AfterTools);
         assert_eq!(p.seen[&p.session], 8);
         assert_eq!(p.language, "zh-CN");
     }
 
     #[test]
-    fn busy_enter_and_alternate_swap_together() {
-        let mut prefs: Prefs = serde_json::from_str("{}").unwrap();
-        assert!(prefs.steer_on_enter(false));
-        assert!(!prefs.steer_on_enter(true));
-        prefs.follow_on_enter = true;
-        let saved: Prefs = serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
-        assert!(!saved.steer_on_enter(false));
-        assert!(saved.steer_on_enter(true));
+    fn running_send_timing_respects_shortcut_and_agent_support() {
+        use crate::SendTiming::*;
+        for (primary, other) in [(AfterTools, AfterRun), (AfterRun, AfterTools)] {
+            let p = Prefs {
+                send_timing: primary,
+                ..Default::default()
+            };
+            let saved: Prefs = serde_json::from_value(serde_json::to_value(p).unwrap()).unwrap();
+            assert_eq!(saved.send_timing.resolve(false, true), primary);
+            assert_eq!(saved.send_timing.resolve(true, true), other);
+            assert_eq!(saved.send_timing.resolve(false, false), AfterRun);
+            assert_eq!(saved.send_timing.resolve(true, false), AfterRun);
+        }
     }
 
     #[test]

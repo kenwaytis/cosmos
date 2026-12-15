@@ -172,7 +172,6 @@ impl Desk {
             ));
         }
         let interactive = busy && self.data().id == s.id && self.data().can_steer;
-        let primary_steer = interactive && self.prefs.steer_on_enter(false);
         for q in queue {
             let text = q.text.clone();
             let timing = if q.delivering {
@@ -391,61 +390,9 @@ impl Desk {
                     })
                     .child(self.button("action", I::Command, "", Do::Open(Menu::Actions), cx))
                     .child(grow())
-                    .when(busy, |d| {
-                        d.child(
-                            self.button(
-                                "stop",
-                                I::Square,
-                                if compact { "" } else { "Stop" },
-                                Do::Call(Request::Stop { id: s.id.clone() }),
-                                cx,
-                            )
-                            .text_color(p.status.error),
-                        )
-                        .when(interactive, |d| {
-                            d.child(self.button(
-                                "alternate-send",
-                                if primary_steer { I::Clock } else { I::Zap },
-                                if compact {
-                                    ""
-                                } else if primary_steer {
-                                    "After completion"
-                                } else {
-                                    "Next step"
-                                },
-                                Do::Send(!primary_steer),
-                                cx,
-                            ))
-                        })
-                    })
                     .child(self.agent_button(s, compact, cx))
                     .child(self.model_button(s, cx))
-                    .child(
-                        self.primary(
-                            "send",
-                            I::ArrowUp,
-                            if primary_steer {
-                                "Next step"
-                            } else if busy {
-                                "After completion"
-                            } else if blank {
-                                ""
-                            } else {
-                                "Send"
-                            },
-                            Do::Send(primary_steer),
-                            cx,
-                        )
-                        .when(blank, |d| {
-                            d.size(px(36.))
-                                .px_0()
-                                .justify_center()
-                                .rounded(px(12.))
-                                .tooltip(|w, cx| {
-                                    gpui_component::tooltip::Tooltip::new(tr("Send")).build(w, cx)
-                                })
-                        }),
-                    ),
+                    .child(self.composer_action(s, cx)),
             );
         area = area.child(input);
         if !blank && let Some(a) = self.data().agent(&s.model).filter(|a| a.id != "cell") {
@@ -481,6 +428,57 @@ impl Desk {
             .flex_shrink_0()
             .child(area)
             .into_any_element()
+    }
+    fn composer_action(&self, s: &Session, cx: &Context<Self>) -> Stateful<Div> {
+        let p = cx.ink();
+        let value = self.editor.read(cx).value();
+        let text = value.trim();
+        let empty = text.is_empty() && self.attached().is_empty();
+        let button = if empty && !self.attaching() && s.state == "running" {
+            click("stop", Do::Call(Request::Stop { id: s.id.clone() }), cx)
+                .bg(p.status.error)
+                .hover(|d| d.opacity(0.88))
+                .tooltip(|w, cx| {
+                    gpui_component::tooltip::Tooltip::new(tr("Cancel turn")).build(w, cx)
+                })
+                .child(div().size(px(12.)).rounded_sm().bg(p.on_error()))
+        } else if empty
+            || self.attaching()
+            || text == "!"
+            || self.sending()
+            || !self.machines[self.host].online
+        {
+            row()
+                .id("send-disabled")
+                .bg(p.surface.subtle)
+                .text_color(p.foreground.disabled)
+                .child(glyph(I::ArrowUp, 16.))
+        } else {
+            let mut tip = format!("{} · Enter", tr("Send"));
+            if !text.starts_with('!')
+                && let Some(mode) = self.running_timing(s, false)
+            {
+                tip = format!("{} · Enter", tr(mode.label()));
+                if let Some(other) = self.running_timing(s, true).filter(|m| *m != mode) {
+                    let key = if cfg!(target_os = "macos") {
+                        "⌘"
+                    } else {
+                        "Ctrl"
+                    };
+                    tip.push_str(&format!("\n{} · {key} + Enter", tr(other.label())));
+                }
+            }
+            self.primary("send", I::ArrowUp, "", Do::Send(false), cx)
+                .px_0()
+                .tooltip(move |w, cx| {
+                    gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                })
+        };
+        button
+            .size(px(32.))
+            .flex_shrink_0()
+            .justify_center()
+            .rounded_full()
     }
     fn popup(&self, win: &Window, cx: &Context<Self>) -> AnyElement {
         let p = cx.ink();

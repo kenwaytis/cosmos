@@ -69,6 +69,15 @@ impl Effort {
         }]
     }
 }
+impl Ink {
+    pub fn on_error(&self) -> Hsla {
+        if contrast(white(), self.status.error) >= 3.0 {
+            white()
+        } else {
+            black()
+        }
+    }
+}
 
 pub fn hex(value: &str) -> Option<Hsla> {
     let s = value.strip_prefix('#')?;

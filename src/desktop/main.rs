@@ -120,6 +120,42 @@ impl Machine {
         })
     }
 }
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(from = "bool", into = "bool")]
+enum SendTiming {
+    #[default]
+    AfterTools,
+    AfterRun,
+}
+impl From<bool> for SendTiming {
+    fn from(follow: bool) -> Self {
+        if follow {
+            Self::AfterRun
+        } else {
+            Self::AfterTools
+        }
+    }
+}
+impl From<SendTiming> for bool {
+    fn from(timing: SendTiming) -> Self {
+        timing == SendTiming::AfterRun
+    }
+}
+impl SendTiming {
+    fn label(self) -> &'static str {
+        match self {
+            Self::AfterTools => "Send immediately after tool calls",
+            Self::AfterRun => "Send when the run finishes",
+        }
+    }
+    fn resolve(self, alternate: bool, supports_steer: bool) -> Self {
+        if supports_steer && (self == Self::AfterTools) != alternate {
+            Self::AfterTools
+        } else {
+            Self::AfterRun
+        }
+    }
+}
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Prefs {
@@ -134,7 +170,8 @@ struct Prefs {
     right_width: Option<f32>,
     expand_tools: bool,
     manual_scroll: bool,
-    follow_on_enter: bool,
+    #[serde(rename = "follow_on_enter")]
+    send_timing: SendTiming,
     language: String,
     #[serde(alias = "dark", deserialize_with = "theme::preferences")]
     theme: theme::Preferences,
@@ -144,13 +181,6 @@ struct Prefs {
     seen: HashMap<String, i64>,
 }
 impl Prefs {
-    fn steer_on_enter(&self, secondary: bool) -> bool {
-        if secondary {
-            self.follow_on_enter
-        } else {
-            !self.follow_on_enter
-        }
-    }
     fn follow_mode(&self) -> FollowMode {
         if self.manual_scroll {
             FollowMode::Normal
@@ -264,10 +294,12 @@ impl Desk {
                 shift: false,
             } = event
             {
-                desk.act(Do::Send(desk.prefs.steer_on_enter(*secondary)), win, cx)
-            } else if matches!(event, InputEvent::Change)
-                && let Some(d) = desk.blanks.get_mut(&desk.id)
-            {
+                desk.act(Do::Send(*secondary), win, cx)
+            } else if matches!(event, InputEvent::Change) {
+                cx.notify();
+                let Some(d) = desk.blanks.get_mut(&desk.id) else {
+                    return;
+                };
                 let value = desk.editor.read(cx).value();
                 if value.as_ref() != d.text {
                     d.text = value.to_string();
@@ -413,6 +445,13 @@ impl Desk {
     }
     fn data(&self) -> &Snapshot {
         &self.machines[self.host].data
+    }
+    fn running_timing(&self, s: &Session, alternate: bool) -> Option<SendTiming> {
+        if s.state != "running" {
+            return None;
+        }
+        let supports = self.data().id == s.id && self.data().can_steer;
+        Some(self.prefs.send_timing.resolve(alternate, supports))
     }
     fn current(&self) -> Option<&Session> {
         self.blank()
@@ -1213,8 +1252,7 @@ impl Desk {
                     self.recalling.insert(k);
                 }
             }
-            Do::Send(steer) => {
-                let steer = steer && self.data().id == self.id && self.data().can_steer;
+            Do::Send(alternate) => {
                 if self.id.is_empty() || self.menu != Menu::Closed {
                     return;
                 }
@@ -1225,7 +1263,15 @@ impl Desk {
                 let (mode, text) = if let Some(cmd) = value.strip_prefix('!') {
                     ("shell", cmd.trim().to_string())
                 } else {
-                    (if steer { "steer" } else { "follow" }, value)
+                    let timing = self
+                        .current()
+                        .and_then(|s| self.running_timing(s, alternate));
+                    let mode = if timing == Some(SendTiming::AfterTools) {
+                        "steer"
+                    } else {
+                        "follow"
+                    };
+                    (mode, value)
                 };
                 if text.is_empty() && (mode == "shell" || self.attached().is_empty()) {
                     return;

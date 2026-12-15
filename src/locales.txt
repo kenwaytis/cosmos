@@ -35,10 +35,12 @@ Reload host configuration|重新加载主机配置|重新載入主機設定|ホ�
 Dismiss|关闭|關閉|閉じる
 Resume paused queue|继续处理队列|繼續處理佇列|キューを再開
 Stop|停止|停止|停止
-Steer|插入指令|插入指示|途中で指示
+Send while running|运行时发送方式|執行時傳送方式|実行中の送信方法
+Send immediately after tool calls|工具调用后立即发送|工具呼叫後立即傳送|ツール呼び出し後すぐに送信
+Send when the run finishes|运行完成后发送|執行完成後傳送|実行完了後に送信
+Use alternate send timing while running|运行时使用另一种发送方式|執行時使用另一種傳送方式|実行中に別の送信方法を使う
 Queue|加入队列|加入佇列|キューに追加
 Send|发送|傳送|送信
-Ctrl + Enter to steer|Ctrl + Enter 插入指令|Ctrl + Enter 插入指示|Ctrl + Enter で途中指示
 Shift + Enter for a new line|Shift + Enter 换行|Shift + Enter 換行|Shift + Enter で改行
 Delete session|删除会话|刪除對話|セッションを削除
 Delete|删除|刪除|削除

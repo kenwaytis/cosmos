@@ -201,7 +201,6 @@ impl Desk {
             I::LayoutGrid => "All workspaces",
             I::Command | I::Ellipsis => "Session actions",
             I::Square => "Stop",
-            I::Zap if matches!(action, Do::Send(true)) => "Next step",
             I::Clock => "After completion",
             I::Undo2 => "Recall",
             I::ArrowLeftRight => "Switch delivery",

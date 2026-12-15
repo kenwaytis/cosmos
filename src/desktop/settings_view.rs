@@ -409,15 +409,9 @@ impl Desk {
             toggle("follow", !prefs.manual_scroll, Setting::Follow, p, cx),
         );
         conversation.setting(
-            "Enter sends at next step while running",
-            &["Next step", "After completion"],
-            toggle(
-                "busy-enter",
-                !prefs.follow_on_enter,
-                Setting::BusyEnter,
-                p,
-                cx,
-            ),
+            "Send while running",
+            &[SendTiming::AfterTools.label(), SendTiming::AfterRun.label()],
+            picker(Picker::SendTiming, tr(prefs.send_timing.label()), p, cx),
         );
         let mut data = Group::new(Page::General, "Local data", q);
         data.setting(
@@ -444,22 +438,7 @@ impl Desk {
             ("Dismiss", "Esc"),
             ("Send", "Enter"),
             ("New line", "Shift Enter"),
-            (
-                if self.prefs.follow_on_enter {
-                    "After completion"
-                } else {
-                    "Next step"
-                },
-                "Enter",
-            ),
-            (
-                if self.prefs.follow_on_enter {
-                    "Next step"
-                } else {
-                    "After completion"
-                },
-                "Ctrl Enter",
-            ),
+            ("Use alternate send timing while running", "Ctrl Enter"),
             ("Recall latest queued message", "↑"),
         ] {
             let group = if chord.ends_with("Enter") || chord == "↑" {
@@ -683,10 +662,10 @@ impl Desk {
             .id(("setting-items", kind as usize))
             .overflow_y_scroll()
             .max_h(px(268.))
-            .w(px(if matches!(kind, Picker::Model | Picker::TitleModel) {
-                386.
-            } else {
-                222.
+            .w(px(match kind {
+                Picker::Model | Picker::TitleModel => 386.,
+                Picker::SendTiming => 292.,
+                _ => 222.,
             }))
             .occlude()
             .rounded_lg()
@@ -705,6 +684,16 @@ impl Desk {
                         self.prefs.language == *code
                             || (*code == "auto" && self.prefs.language.is_empty()),
                         Do::Language(code.to_string()),
+                    )
+                })
+                .collect(),
+            Picker::SendTiming => [SendTiming::AfterTools, SendTiming::AfterRun]
+                .into_iter()
+                .map(|timing| {
+                    (
+                        tr(timing.label()).into(),
+                        self.prefs.send_timing == timing,
+                        Do::Setting(Setting::SendTiming(timing)),
                     )
                 })
                 .collect(),
