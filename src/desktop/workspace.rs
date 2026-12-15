@@ -467,6 +467,9 @@ impl Desk {
                     line = line.child(label(format!("{} {n}", tr(title)), p.foreground.secondary));
                 }
             }
+            if a.id == "codex" {
+                line = line.child(self.bar.clone());
+            }
             area = area.child(line.pb_2());
         } else if !blank {
             area = area.child(self.bar.clone());
@@ -939,7 +942,8 @@ impl Render for Desk {
         self.sync_tools(win, cx);
         let layout = Layout::new(win.viewport_size().width, &self.prefs, self.tools_visible());
         let width = layout.page;
-        self.bar.update(cx, |bar, _| bar.configure(self, width));
+        self.bar
+            .update(cx, |bar, cx| bar.configure(self, width, cx));
         let p = cx.ink();
         let narrow = width < px(640.);
         let mut remaining = 0.;

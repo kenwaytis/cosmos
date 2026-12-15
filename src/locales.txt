@@ -573,3 +573,17 @@ History|提交历史|提交歷史|コミット履歴
 Stage changes and enter a commit message first|请先暂存更改并填写提交信息|請先暫存變更並填寫提交訊息|変更をステージしてコミットメッセージを入力してください
 Drop to attach images|松开以添加图片附件|放開以加入圖片附件|ドロップして画像を添付
 Adding images…|正在添加图片…|正在加入圖片…|画像を追加中…
+Subscription quota|订阅额度|訂閱額度|プラン残量
+Authorize quota access|授权查看额度|授權查看額度|残量の確認を許可
+Authorize separately on this host. Choose the same ChatGPT account and workspace you use for chat.|额度需在当前主机单独授权。请选择与聊天相同的 ChatGPT 账号和工作区。|額度需在目前主機單獨授權。請選擇與聊天相同的 ChatGPT 帳號和工作區。|このホストで別途認証が必要です。チャットと同じ ChatGPT アカウントとワークスペースを選択してください。
+Quota authorization failed. Check port 1455 and retry.|额度授权失败，请检查端口 1455 后重试。|額度授權失敗，請檢查連接埠 1455 後重試。|認証に失敗しました。ポート 1455 を確認して再試行してください。
+Quota unavailable. Try again later.|暂时无法获取额度，请稍后重试。|暫時無法取得額度，請稍後重試。|残量を取得できません。後で再試行してください。
+Too many requests. Try again later.|请求过于频繁，请稍后重试。|請求過於頻繁，請稍後重試。|リクエストが多すぎます。後で再試行してください。
+Disconnect quota|断开额度授权|中斷額度授權|残量の認証を解除
+May be outdated|读数可能已过期|讀數可能已過期|古い情報の可能性があります
+Remaining|剩余|剩餘|残り
+Resets|重置时间|重設時間|リセット
+Weekly|每周|每週|週間
+5 hours|5 小时|5 小時|5 時間
+Open authorization page|打开授权页|開啟授權頁|認証ページを開く
+Remove quota access on this host? Chat sign-in won’t change.|断开当前主机的额度授权？不会影响聊天登录。|中斷目前主機的額度授權？不會影響聊天登入。|このホストの残量の認証を解除しますか？チャットのログインには影響しません。

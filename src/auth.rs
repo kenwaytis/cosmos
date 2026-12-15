@@ -9,6 +9,7 @@ use ring::{
     signature,
 };
 use std::{io::Write, time::Duration};
+pub mod quota;
 const ISSUER: &str = "https://auth.openai.com";
 const RESOURCE: &str = "https://api.openai.com/v1";
 const TOKEN: &str = "https://auth.openai.com/api/accounts/oauth/token";

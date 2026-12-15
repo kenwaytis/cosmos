@@ -6,6 +6,7 @@ use std::{fs, path::PathBuf};
 
 pub mod ask;
 mod auth;
+pub use auth::quota;
 mod context;
 pub mod i18n;
 pub mod peer;

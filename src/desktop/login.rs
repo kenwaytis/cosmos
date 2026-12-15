@@ -7,31 +7,80 @@ use tokio::{
     time::{Duration, timeout},
 };
 
-pub enum Event {
+pub enum Event<T = ()> {
     Browser(String),
-    Finished(Result<()>),
+    Finished(Result<T>),
 }
 pub fn start(host: Host, account: String) -> async_channel::Receiver<Event> {
+    worker(move |tx| async move { authorize(host, Some(account), &tx).await })
+}
+fn quota_request(op: &str, value: String) -> Request {
+    Request::Provider {
+        action: format!("quota.{op}"),
+        value,
+    }
+}
+pub fn quota(
+    host: Host,
+    op: &'static str,
+) -> async_channel::Receiver<Event<cosmos_agent::quota::View>> {
+    worker(move |tx| async move {
+        let op = if op == "login" {
+            tokio::select! {
+                result = authorize(host.clone(), None, &tx) => result?,
+                _ = tx.closed() => anyhow::bail!("cancelled"),
+            }
+            "open"
+        } else {
+            op
+        };
+        let reply = Client::connect(&host)
+            .await?
+            .call(quota_request(op, String::new()))
+            .await?;
+        Ok(serde_json::from_str(&reply.text)?)
+    })
+}
+fn worker<T: Send + 'static, F: Future<Output = Result<T>>>(
+    run: impl FnOnce(async_channel::Sender<Event<T>>) -> F + Send + 'static,
+) -> async_channel::Receiver<Event<T>> {
     let (tx, rx) = async_channel::unbounded();
     std::thread::spawn(move || {
         let result = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(anyhow::Error::from)
-            .and_then(|rt| rt.block_on(authorize(host, account, &tx)));
+            .and_then(|rt| rt.block_on(run(tx.clone())));
         let _ = tx.send_blocking(Event::Finished(result));
     });
     rx
 }
-async fn authorize(host: Host, account: String, tx: &async_channel::Sender<Event>) -> Result<()> {
-    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+async fn authorize<T>(
+    host: Host,
+    account: Option<String>,
+    tx: &async_channel::Sender<Event<T>>,
+) -> Result<()> {
+    let quota = account.is_none();
+    let listener =
+        TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, if quota { 1455 } else { 0 })).await?;
     let port = listener.local_addr()?.port();
     let mut client = Client::connect(&host).await?;
-    let url = client.call(Request::Login { port, account }).await?.text;
+    let (request, path, redirect) = match account {
+        Some(account) => (
+            Request::Login { port, account },
+            "/api/accounts/authorize",
+            format!("http://127.0.0.1:{port}/auth/callback"),
+        ),
+        None => (
+            quota_request("login", String::new()),
+            "/oauth/authorize",
+            cosmos_agent::quota::REDIRECT.into(),
+        ),
+    };
+    let url = client.call(request).await?.text;
     let u = reqwest::Url::parse(&url)?;
     ensure!(
-        u.origin().ascii_serialization() == "https://auth.openai.com"
-            && u.path() == "/api/accounts/authorize",
+        u.origin().ascii_serialization() == "https://auth.openai.com" && u.path() == path,
         "Invalid authorization URL"
     );
     let param = |key: &str| {
@@ -40,7 +89,7 @@ async fn authorize(host: Host, account: String, tx: &async_channel::Sender<Event
             .map(|(_, v)| v.into_owned())
     };
     ensure!(
-        param("redirect_uri") == Some(format!("http://127.0.0.1:{port}/auth/callback")),
+        param("redirect_uri") == Some(redirect),
         "Invalid callback URL"
     );
     let state = param("state").context("Missing OAuth state")?;
@@ -81,7 +130,13 @@ async fn authorize(host: Host, account: String, tx: &async_channel::Sender<Event
     })
     .await
     .context("Login expired")??;
-    let result = client.call(Request::Callback { query }).await;
+    let result = client
+        .call(if quota {
+            quota_request("callback", query)
+        } else {
+            Request::Callback { query }
+        })
+        .await;
     let msg = if result.is_ok() {
         tr("Signed in. Return to Cosmos.")
     } else {

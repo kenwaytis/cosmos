@@ -1,4 +1,6 @@
 use super::*;
+#[path = "quota_card.rs"]
+mod quota_card;
 use crate::formatter::{self as fmt, UNKNOWN};
 use cosmos_agent::metrics::{ContextMetrics, Metrics};
 use std::f32::consts::{PI, TAU};
@@ -8,6 +10,7 @@ enum Group {
     Context,
     Performance,
     Usage,
+    Quota,
 }
 
 #[derive(Default)]
@@ -16,6 +19,8 @@ pub(crate) struct Bar {
     data: Option<Box<Metrics>>,
     open: Option<Group>,
     narrow: bool,
+    external: bool,
+    quota: quota_card::Card,
 }
 impl Bar {
     pub(crate) fn set(
@@ -35,8 +40,20 @@ impl Bar {
             cx.notify();
         }
     }
-    pub(super) fn configure(&mut self, desk: &Desk, width: Pixels) {
+    pub(super) fn configure(&mut self, desk: &Desk, width: Pixels, cx: &mut Context<Self>) {
         self.narrow = width < px(511.);
+        let agent = desk.current().and_then(|s| desk.data().agent(&s.model));
+        self.external = agent.is_some_and(|a| a.id == "codex");
+        if self.quota.configure(desk)
+            && desk.machines[desk.host].online
+            && !desk.id.is_empty()
+            && agent.is_none_or(|a| matches!(a.id.as_str(), "cell" | "codex"))
+        {
+            self.request_quota("open", cx);
+        }
+        if self.open != Some(Group::Quota) {
+            self.quota.confirm = false;
+        }
         if desk.menu != Menu::Closed {
             self.open = None;
         }
@@ -47,6 +64,7 @@ impl Bar {
         }
     }
     pub(crate) fn close(&mut self, cx: &mut Context<Self>) -> bool {
+        self.quota.confirm = false;
         let open = self.open.take().is_some();
         if open {
             cx.notify();
@@ -80,6 +98,7 @@ fn icon(group: Group, fraction: f32) -> impl IntoElement {
                 }
             };
             match group {
+                Group::Quota => (), // Rendered with the shared icon set.
                 Group::Context => {
                     stroke(
                         p.border.default,
@@ -237,9 +256,8 @@ impl Render for Bar {
         let fraction =
             (m.context.and_then(|c| c.percent).unwrap_or_default() / 100.).clamp(0., 1.) as f32;
         let mut bar = row()
-            .w_full()
+            .when(!self.external, |d| d.w_full().pb_2())
             .justify_center()
-            .pb_2()
             .gap(px(if narrow { 4. } else { 14. }))
             .text_size(px(if narrow { 11. } else { 12. }))
             .line_height(px(20.))
@@ -248,10 +266,14 @@ impl Render for Bar {
             (Group::Context, percent),
             (Group::Performance, format!("{} · {tps}", time(t.active_us))),
             (Group::Usage, format!("{} · {rate}", count(u.total))),
+            (Group::Quota, self.quota.summary(narrow)),
         ]
         .into_iter()
         .enumerate()
         {
+            if self.external && group != Group::Quota {
+                continue;
+            }
             let expanded = self.open == Some(group);
             let button = row()
                 .id(("metrics", i))
@@ -264,12 +286,21 @@ impl Render for Bar {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |s, _, _, cx| {
+                        s.quota.confirm = false;
                         s.open = (!expanded).then_some(group);
+                        if group == Group::Quota && !expanded {
+                            s.request_quota("open", cx);
+                        }
                         cx.notify();
                     }),
                 )
-                .child(icon(group, fraction))
-                .child(number(text));
+                .when(group != Group::Quota, |d| d.child(icon(group, fraction)))
+                .when(group == Group::Quota, |d| {
+                    d.child(glyph(I::Layers, 15.)).tooltip(|w, cx| {
+                        gpui_component::tooltip::Tooltip::new(tr("Subscription quota")).build(w, cx)
+                    })
+                })
+                .when(!text.is_empty(), |d| d.child(number(text)));
             let mut anchor = row()
                 .relative()
                 .justify_center()
@@ -277,6 +308,7 @@ impl Render for Bar {
                 .child(button);
             if expanded {
                 let content = match group {
+                    Group::Quota => self.quota_card(cx),
                     Group::Context => context_card(m.context, p),
                     Group::Performance => col()
                         .gap_1()
@@ -316,18 +348,20 @@ impl Render for Bar {
                             p,
                         )),
                 };
-                let partial =
-                    group != Group::Context && (t.partial || (group == Group::Usage && u.partial));
+                let partial = matches!(group, Group::Usage | Group::Performance)
+                    && (t.partial || (group == Group::Usage && u.partial));
                 let panel = col()
                     .id("metric-details")
                     .occlude()
                     .absolute()
                     .bottom(px(28.))
-                    .w(px(248.))
+                    .w(px(if group == Group::Quota { 288. } else { 248. }))
                     .p_3()
                     .gap_1()
                     .when(group == Group::Context, |d| d.left(px(0.)))
-                    .when(group == Group::Usage, |d| d.right(px(0.)))
+                    .when(matches!(group, Group::Usage | Group::Quota), |d| {
+                        d.right(px(0.))
+                    })
                     .bg(p.surface.elevated)
                     .border_1()
                     .border_color(p.border.default)

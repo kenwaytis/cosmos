@@ -115,6 +115,7 @@ impl State {
 pub struct Engine {
     shared: Arc<Mutex<State>>,
     providers: providers::Providers,
+    quota: Arc<tokio::sync::Mutex<quota::Service>>,
     pub shutdown: CancellationToken,
 }
 fn workspace_image(root: &str, path: &str) -> Result<String> {
@@ -255,6 +256,7 @@ impl Engine {
                 rev: now() as u64,
             })),
             providers,
+            quota: Default::default(),
             shutdown: CancellationToken::new(),
         };
         engine.launch_links();
@@ -349,6 +351,17 @@ impl Engine {
             ensure!(action != "scheduled", "Unknown action");
             self.start_agent(id, action, value)?;
             return Ok(Reply::default());
+        }
+        // Codex quota has its own grant, independent of Cell and model discovery.
+        if let Request::Provider { action, value } = &req
+            && let Some(op) = action.strip_prefix("quota.")
+        {
+            return self
+                .quota
+                .lock()
+                .await
+                .handle(&self.providers.http, op, value)
+                .await;
         }
         if matches!(
             req,

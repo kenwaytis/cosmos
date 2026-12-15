@@ -1451,3 +1451,36 @@ done
         thread::sleep(Duration::from_millis(25));
     }
 }
+
+#[test]
+fn codex_quota_is_independent_of_cell_and_chat_credentials() {
+    let lab = Lab::new("cell = false\n");
+    let request = |op: &str, value: &str| {
+        lab.relay(json!({"op":"provider","action":format!("quota.{op}"),"value":value}))
+    };
+    let open = request("open", "");
+    assert!(open.error.is_empty());
+    assert_eq!(
+        serde_json::from_str::<Value>(&open.text).unwrap(),
+        json!({"status":"Disconnected","reading":null})
+    );
+    let login = request("login", "");
+    assert!(
+        login
+            .text
+            .starts_with("https://auth.openai.com/oauth/authorize?")
+    );
+    assert!(!request("callback", "state=wrong&code=x").error.is_empty());
+    let chat = lab.dir.path().join("providers.dat");
+    let quota = lab.dir.path().join("quota.dat");
+    fs::write(&chat, "chat").unwrap();
+    fs::write(&quota, "invalid").unwrap();
+    let invalid = request("open", "");
+    assert_eq!(
+        serde_json::from_str::<Value>(&invalid.text).unwrap()["status"],
+        "Reauthorize"
+    );
+    assert!(request("disconnect", "").error.is_empty());
+    assert!(!quota.exists());
+    assert_eq!(fs::read_to_string(chat).unwrap(), "chat");
+}
