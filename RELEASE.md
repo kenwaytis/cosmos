@@ -1,19 +1,19 @@
-# Local Explorer and Git Sidebar
+# Image Input and ChatGPT Usage Limits
 
-**Cosmos 0.7.0** adds an optional right sidebar to local projects. Open it from the top right of a session or draft. Drag the left edge to resize it. Desktop remembers its visibility, width and selected tool.
+**Cosmos 0.7.1** makes it easier to share screenshots and check ChatGPT subscription limits without leaving a conversation.
 
-- **Explorer.** Expand directories, see Git status markers and double-click ordinary files to open them with the system default app. Select an entry to copy its absolute path or reveal it in the file manager. The existing executable-file restrictions apply.
-- **Source Control.** Inspect the current branch, staged and unstaged changes, untracked files and a graph of up to 80 recent commits. Stage or unstage individual files, then enter a message to commit the entire repository index, including changes staged outside Cosmos.
-- **Refresh.** The sidebar refreshes about every five seconds while visible. Use the refresh button for an immediate update. The Git badge counts changed files, not individual edits.
+- **Image input.** Paste a screenshot or drag image files into the conversation. Click a thumbnail to preview it or × to remove it. With an image-capable model, you can send images without adding text. External CLI agents remain text-only.
+- **Subscription limits.** In Cosmos Cell or Codex sessions, click the stacked icon below the composer. Authorize separately with the same ChatGPT account and workspace you use for chat. Cosmos does not read your CLI login. Credentials are stored on the session Host, so only authorize Hosts you trust. Disconnecting does not sign you out of chat.
+- **Desktop navigation.** Drag the inner edge of either sidebar to resize it. Session rows and collapsed project badges now show agent status consistently. Copy and fork actions sit below each user message on the right.
 
-Source control requires Git on PATH. The sidebar is local only; SSH projects, diff previews and remote Git operations are not supported in this release. Host protocol v4 and journal v2 are unchanged from 0.6.9.
+Host protocol v4 and journal v2 are unchanged from 0.7.0.
 
-[中文使用指南](https://github.com/kenwaytis/cosmos/blob/v0.7.0/docs/guide.zh.md)
+[中文使用指南](https://github.com/kenwaytis/cosmos/blob/v0.7.1/docs/guide.zh.md)
 
 ## Upgrade Desktop and Hosts together
 
 1. Finish active tasks, save drafts and close all clients. On **each machine**, stop idle Hosts with the **old** `cosmos shutdown`. Back up the entire `COSMOS_HOME` (default `~/.cosmos`), including configuration, credentials and sessions. Protect these backups. Back up external agents' native stores separately.
-2. Install **0.7.0** on both sides. Host Protocol **v4** is incompatible with v3. The session journal stays at v2; older readers cannot replay the new queue timing events. To roll back, restore the backup rather than pointing old binaries at a profile written by the new version.
+2. Install **0.7.1** on both sides. Host Protocol **v4** is incompatible with v3. The session journal stays at v2; older readers cannot replay the new queue timing events. To roll back, restore the backup rather than pointing old binaries at a profile written by the new version.
 3. For managed Windows and Linux SSH Hosts, leave `hosts.binary` unset. Desktop checks the installed Host and, if needed, downloads the matching archive and `SHA256SUMS` from **this tag**, not Latest. It installs only the executable. Busy Hosts are not forcibly stopped. If you use a manual binary or service, upgrade and restart it yourself. Reconnect and check Agent Center on the target machine.
 4. `cosmos updates` checks for newer stable builds and never installs an update.
 
