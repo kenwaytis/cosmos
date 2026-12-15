@@ -567,7 +567,7 @@ impl Desk {
                     col()
                         .max_w(relative(0.86))
                         .min_w_0()
-                        .items_start()
+                        .items_end()
                         .gap_1()
                         .child(body)
                         .child(actions),
