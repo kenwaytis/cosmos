@@ -75,6 +75,7 @@ pub(crate) enum Setting {
     Sidebar,
     Tools,
     Follow,
+    BusyEnter,
     Startup(bool),
     Theme(Mode),
     Search,
@@ -534,6 +535,7 @@ impl Desk {
                 });
                 self.list.remeasure();
             }
+            Setting::BusyEnter => self.prefs.follow_on_enter = !self.prefs.follow_on_enter,
             Setting::Follow => {
                 self.prefs.manual_scroll = !self.prefs.manual_scroll;
                 self.list.set_follow_mode(self.prefs.follow_mode());
@@ -847,6 +849,17 @@ mod tests {
         assert_eq!(p.follow_mode(), FollowMode::Tail);
         assert_eq!(p.seen[&p.session], 8);
         assert_eq!(p.language, "zh-CN");
+    }
+
+    #[test]
+    fn busy_enter_and_alternate_swap_together() {
+        let mut prefs: Prefs = serde_json::from_str("{}").unwrap();
+        assert!(prefs.steer_on_enter(false));
+        assert!(!prefs.steer_on_enter(true));
+        prefs.follow_on_enter = true;
+        let saved: Prefs = serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+        assert!(!saved.steer_on_enter(false));
+        assert!(saved.steer_on_enter(true));
     }
 
     #[test]

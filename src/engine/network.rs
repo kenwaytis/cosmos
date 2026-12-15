@@ -107,7 +107,7 @@ impl Network {
     }
 }
 pub(super) fn chain(item: &Pending) -> Vec<String> {
-    if item.mode != "peer" {
+    if !item.peer() {
         return vec![];
     }
     serde_json::from_str::<Value>(&item.text)
@@ -130,9 +130,12 @@ impl State {
     // A message admitted before revocation may still be queued when the
     // preceding turn finishes. Pause rather than execute or silently delete it.
     pub(super) fn check_delivery(&self, id: &str) -> Result<()> {
-        let Some(p) = self.store.next_pending(id)?.filter(|p| p.mode == "peer") else {
+        let Some(p) = self.store.next_pending(id)?.filter(|p| p.peer()) else {
             return Ok(());
         };
+        self.authorize_peer(id, p)
+    }
+    pub(super) fn authorize_peer(&self, id: &str, p: &Pending) -> Result<()> {
         let env: Value = serde_json::from_str(&p.text)?;
         let from = str_arg(&env, "from")?;
         let allowed = if let Some(host) = env["host"].as_str() {
@@ -290,6 +293,12 @@ impl Engine {
         );
         let wait = args["wait"].as_u64().unwrap_or(0).min(110);
         let start = name == "start_session";
+        let steer = match args.get("mode") {
+            None => true,
+            Some(v) if v == "steer" => true,
+            Some(v) if v == "follow" => false,
+            _ => anyhow::bail!("unknown mode"),
+        };
         let mid = context::fingerprint(&json!([sender, name, key]).to_string());
         let id = if let Some(g) = &origin.grant {
             g.session.clone()
@@ -372,6 +381,7 @@ impl Engine {
                             id: 1,
                             text: envelope,
                             mode: "peer".into(),
+                            ..Default::default()
                         },
                         vec![],
                     )?;
@@ -380,8 +390,13 @@ impl Engine {
             } else {
                 ensure!(origin.linked(&st, &id), "Not connected");
                 if !st.store.received(&id, &mid, message)? {
-                    st.store
-                        .enqueue(&id, envelope, "peer".into(), vec![], None)?;
+                    let mode = if steer && st.can_steer(&id)? {
+                        "peer_steer"
+                    } else {
+                        "peer"
+                    };
+                    st.store.enqueue(&id, envelope, mode.into(), vec![], None)?;
+                    st.wake(&id);
                     if !st.runs.contains_key(&id) {
                         self.spawn_worker(&mut st, &id);
                     }
@@ -407,6 +422,8 @@ impl Engine {
                             .iter()
                             .skip_while(|e| e.data["source"]["message_id"] != mid)
                             .skip(1)
+                            // Adjacent steering nodes share one model response.
+                            .skip_while(|e| matches!(e.kind.as_str(), "user" | "peer"))
                             .take_while(|e| !matches!(e.kind.as_str(), "user" | "peer"))
                             .filter(|e| e.kind == "assistant" && !e.text.is_empty())
                             .map(public)

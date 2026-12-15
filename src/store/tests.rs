@@ -400,3 +400,36 @@ fn peer_receipts_are_atomic_and_not_user_messages() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn retime_preserves_ids_and_recall_checks_capacity_before_removal() -> Result<()> {
+    let (dir, mut store, id) = session()?;
+    let image = "data:image/png;base64,YQ==".to_string();
+    store.enqueue(
+        &id,
+        "first".into(),
+        "follow".into(),
+        vec![image.clone()],
+        None,
+    )?;
+    let envelope = json!({"message_id":"k","message":"status","from":"other"});
+    store.enqueue(&id, envelope.to_string(), "peer_steer".into(), vec![], None)?;
+    store.enqueue(&id, "third".into(), "steer".into(), vec![], None)?;
+    assert_eq!(store.next_pending(&id)?.unwrap().id, 2);
+    store.retime(&id, 1, true)?;
+    assert!(store.retime(&id, 2, false).is_err());
+    assert!(store.recall(&id, 2, 0, 0).is_err());
+    assert!(store.recall(&id, 1, 8, 0).is_err());
+    assert!(store.recall(&id, 1, 0, 24 * 1024 * 1024).is_err());
+    drop(store);
+    let mut store = Store::at(dir.path())?;
+    let queue = store.pending(&id)?;
+    assert_eq!(queue.iter().map(|p| p.id).collect::<Vec<_>>(), [1, 2, 3]);
+    assert_eq!(queue[0].image_count, 1);
+    assert_eq!(store.recall(&id, 1, 0, 0)?, ("first".into(), vec![image]));
+    assert!(store.recall(&id, 1, 0, 0).is_err());
+    assert!(store.take(&id, true)?.unwrap().peer());
+    assert_eq!(store.context(&id)?[0].kind, "peer");
+    assert!(store.received(&id, "k", "status")?);
+    Ok(())
+}

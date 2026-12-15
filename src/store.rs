@@ -51,6 +51,10 @@ enum Event {
         edit_parent: Option<i64>,
         start: bool,
     },
+    Retime {
+        key: i64,
+        steer: bool,
+    },
     Drop(i64),
     State(String),
     Settings {
@@ -388,7 +392,7 @@ impl Journal {
                 }
                 ensure!(item.id > self.queue_high, "duplicate queue key");
                 self.queue_high = item.id;
-                if item.mode == "peer" {
+                if item.peer() {
                     let v: Value = serde_json::from_str(&item.text)?;
                     self.receipts.insert(
                         v["message_id"].as_str().context("missing id")?.into(),
@@ -398,7 +402,16 @@ impl Journal {
                     );
                 }
                 self.queue.push((item, images));
-                self.queue.sort_by_key(|(p, _)| (p.mode != "steer", p.id));
+                self.queue.sort_by_key(|(p, _)| (!p.steering(), p.id));
+            }
+            Event::Retime { key, steer } => {
+                let (p, _) = self
+                    .queue
+                    .iter_mut()
+                    .find(|(p, _)| p.id == key && p.editable())
+                    .context("invalid queue entry")?;
+                p.mode = if steer { "steer" } else { "follow" }.into();
+                self.queue.sort_by_key(|(p, _)| (!p.steering(), p.id));
             }
             Event::Drop(key) => {
                 let i = self
@@ -843,6 +856,12 @@ impl Store {
     pub fn tree(&self, id: &str) -> Result<Vec<TreeNode>> {
         Ok(self.log(id)?.tree())
     }
+    pub(crate) fn attachment_plan(&self, id: &str, node: i64) -> Result<ReadPlan> {
+        let log = self.log(id)?;
+        log.check(node)?;
+        ensure!(node > 0, "root has no message");
+        Ok(log.plan(vec![node]))
+    }
     pub fn preview(&self, id: &str, node: i64) -> Result<Entry> {
         self.log(id)?.preview(node)
     }
@@ -891,6 +910,17 @@ impl Store {
     pub fn model_path(&self, id: &str) -> Result<ReadPlan> {
         self.log(id)?.context()
     }
+    /// A steering node has just been committed. Read only that node, not the
+    /// complete branch (which can include many large attachment payloads).
+    pub fn latest_input(&self, id: &str) -> Result<ReadPlan> {
+        let l = self.log(id)?;
+        let head = l.session.head;
+        ensure!(
+            head > 0 && matches!(l.node(head).kind.as_str(), "peer" | "user"),
+            "missing input"
+        );
+        Ok(l.plan(vec![head]))
+    }
     pub fn append(&mut self, id: &str, entry: Entry) -> Result<()> {
         self.writer(id)?.append(entry, None, false)
     }
@@ -928,6 +958,7 @@ impl Store {
             id: l.queue_high.checked_add(1).context("queue key overflow")?,
             text,
             mode,
+            ..Default::default()
         };
         l.commit(Event::Enqueue {
             item,
@@ -937,10 +968,52 @@ impl Store {
         })
     }
     pub fn next_pending(&self, id: &str) -> Result<Option<&Pending>> {
-        Ok(self.log(id)?.queue.first().map(|(p, _)| p))
+        self.pending_at(id, 0)
+    }
+    pub fn pending_at(&self, id: &str, index: usize) -> Result<Option<&Pending>> {
+        Ok(self.log(id)?.queue.get(index).map(|(p, _)| p))
     }
     pub fn pending(&self, id: &str) -> Result<Vec<Pending>> {
-        Ok(self.log(id)?.queue.iter().map(|(p, _)| p.clone()).collect())
+        Ok(self
+            .log(id)?
+            .queue
+            .iter()
+            .map(|(p, images)| Pending {
+                image_count: images.len(),
+                ..p.clone()
+            })
+            .collect())
+    }
+    pub fn retime(&mut self, id: &str, key: i64, steer: bool) -> Result<()> {
+        let l = self.writer(id)?;
+        ensure!(
+            l.queue.iter().any(|(p, _)| p.id == key && p.editable()),
+            "already started"
+        );
+        l.commit(Event::Retime { key, steer })
+    }
+    pub fn recall(
+        &mut self,
+        id: &str,
+        key: i64,
+        count: usize,
+        bytes: usize,
+    ) -> Result<(String, Vec<String>)> {
+        let l = self.writer(id)?;
+        let (p, images) = l
+            .queue
+            .iter()
+            .find(|(p, _)| p.id == key && p.editable())
+            .context("already started")?;
+        ensure!(
+            count.saturating_add(images.len()) <= 8
+                && bytes.saturating_add(images.iter().map(String::len).sum::<usize>())
+                    <= 24 * 1024 * 1024,
+            "Invalid or oversized image"
+        );
+        let result = (p.text.clone(), images.clone());
+        l.commit(Event::Drop(key))?;
+        Ok(result)
     }
     pub fn drop_pending(&mut self, id: &str, key: i64) -> Result<()> {
         let l = self.writer(id)?;
@@ -1039,11 +1112,7 @@ impl Store {
         mut data: Value,
     ) -> Result<Option<Pending>> {
         let l = self.writer(id)?;
-        let Some((p, images)) = l
-            .queue
-            .first()
-            .filter(|(p, _)| !steer_only || p.mode == "steer")
-        else {
+        let Some((p, images)) = l.queue.first().filter(|(p, _)| !steer_only || p.steering()) else {
             return Ok(None);
         };
         let p = p.clone();
@@ -1055,7 +1124,7 @@ impl Store {
         if !images.is_empty() {
             data["images"] = json!(images);
         }
-        let kind = if p.mode == "peer" {
+        let kind = if p.peer() {
             data["source"] = serde_json::from_str::<Value>(&p.text)?;
             "peer"
         } else {

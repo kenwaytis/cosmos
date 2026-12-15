@@ -370,11 +370,26 @@ pub struct Live {
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub tools: std::collections::BTreeMap<String, String>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Pending {
     pub id: i64,
     pub text: String,
     pub mode: String,
+    #[serde(default)]
+    pub image_count: usize,
+    #[serde(default)]
+    pub delivering: bool,
+}
+impl Pending {
+    pub fn peer(&self) -> bool {
+        matches!(self.mode.as_str(), "peer" | "peer_steer")
+    }
+    pub fn steering(&self) -> bool {
+        matches!(self.mode.as_str(), "steer" | "peer_steer")
+    }
+    pub fn editable(&self) -> bool {
+        !self.delivering && matches!(self.mode.as_str(), "follow" | "steer")
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct TreeNode {
@@ -408,11 +423,23 @@ pub struct Snapshot {
     pub entries: Vec<Entry>,
     pub live: Live,
     pub queue: Vec<Pending>,
+    #[serde(default)]
+    pub can_steer: bool,
     pub root: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageRef {
+    Attachment { node: i64, index: usize },
+    Workspace(String),
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
+    Image {
+        id: String,
+        source: ImageRef,
+    },
     Discover,
     AgentTransfer {
         token: String,
@@ -492,6 +519,17 @@ pub enum Request {
         mode: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         images: Vec<String>,
+    },
+    Retime {
+        id: String,
+        key: i64,
+        steer: bool,
+    },
+    Recall {
+        id: String,
+        key: i64,
+        count: usize,
+        bytes: usize,
     },
     Dequeue {
         id: String,
@@ -578,6 +616,8 @@ pub struct Reply {
     pub head: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preview: Option<Entry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recalled_images: Vec<String>,
     pub error: String,
     pub text: String,
     pub id: String,
@@ -613,7 +653,8 @@ pub fn image_url(path: &std::path::Path) -> Result<Option<String>> {
     }
     let mut f = fs::File::open(path)?;
     let mut head = [0; 12];
-    if f.read(&mut head)? < 8 {
+    let count = f.read(&mut head)?;
+    if count < 8 {
         return Ok(None);
     }
     let mime = if head.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -627,12 +668,13 @@ pub fn image_url(path: &std::path::Path) -> Result<Option<String>> {
     } else {
         return Ok(None);
     };
-    ensure!(
-        f.metadata()?.len() <= 8 * 1024 * 1024,
-        "Image exceeds 8 MiB"
-    );
+    const MAX: usize = 8 * 1024 * 1024;
+    ensure!(f.metadata()?.len() <= MAX as u64, "Image exceeds 8 MiB");
+    let mut bytes = head[..count].to_vec();
+    f.take((MAX + 1 - count) as u64).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= MAX, "Image exceeds 8 MiB");
     Ok(Some(format!(
         "data:image/{mime};base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(fs::read(path)?)
+        base64::engine::general_purpose::STANDARD.encode(bytes)
     )))
 }

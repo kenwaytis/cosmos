@@ -1109,3 +1109,312 @@ done
     assert!(info.path.is_empty());
     assert_eq!(info.preference, "custom");
 }
+
+#[test]
+fn image_requests_are_scoped_and_keep_sync_redacted() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let lab = Lab::new(&format!(
+        "[[models]]\nname='fixture'\nid='fixture'\nurl='http://{}/chat'\nvision=true\n",
+        listener.local_addr().unwrap()
+    ));
+    assert!(
+        lab.relay(json!({"op":"provider","action":"title_route","value":"off"}))
+            .error
+            .is_empty()
+    );
+    let provider = thread::spawn(move || {
+        let read = json!({"index":0,"id":"photo","function":{"name":"read","arguments":json!({"path":"photo.png"}).to_string()}});
+        for delta in [json!({"tool_calls":[read]}), json!({"content":"ok"})] {
+            let (mut stream, _) = listener.accept().unwrap();
+            provider_request(&stream);
+            let msg = json!({"choices":[{"delta":delta,"finish_reason":if delta["tool_calls"].is_null(){"stop"}else{"tool_calls"}}]});
+            let body = format!("data: {msg}\n\ndata: [DONE]\n\n");
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let workspace = lab.dir.path().join("project");
+    fs::create_dir(&workspace).unwrap();
+    let path = workspace.join("photo.png");
+    fs::write(&path, include_bytes!("../assets/cosmos.png")).unwrap();
+    let expected = cosmos_agent::image_url(&path).unwrap().unwrap();
+    let id = lab.run(&["new", "project"]);
+    lab.run(&["send", &id, "see attached", "--image", "project/photo.png"]);
+    lab.run(&["watch", &id]);
+    provider.join().unwrap();
+    let snapshot = lab.snapshot(&id);
+    let tool = snapshot.entries.iter().find(|e| e.kind == "tool").unwrap();
+    assert_eq!(tool.data["images"], json!([null]));
+    let user = snapshot.entries.iter().find(|e| e.kind == "user").unwrap();
+    assert_eq!(user.data["images"], json!([null]));
+    let image = |source: Value| lab.relay(json!({"op":"image","id":id,"source":source}));
+    assert_eq!(image(json!({"workspace":"photo.png"})).text, expected);
+    fs::rename(path, lab.dir.path().join("outside.png")).unwrap();
+    assert!(
+        !image(json!({"workspace":"../outside.png"}))
+            .error
+            .is_empty()
+    );
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("../outside.png", workspace.join("link.png")).unwrap();
+        assert!(!image(json!({"workspace":"link.png"})).error.is_empty());
+    }
+    assert_eq!(
+        image(json!({"attachment":{"node":tool.id,"index":0}})).text,
+        expected
+    );
+    assert_eq!(
+        image(json!({"attachment":{"node":user.id,"index":0}})).text,
+        expected
+    );
+    assert!(
+        !image(json!({"attachment":{"node":user.id,"index":1}}))
+            .error
+            .is_empty()
+    );
+}
+
+#[test]
+fn steering_drains_after_all_tools_and_after_final_text_before_followups() {
+    let (lab, listener) = ask_lab();
+    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
+    let id = lab.run(&["run", "start", "--detach"]);
+    respond(
+        &listener,
+        json!({"tool_calls":[question_call(0,json!([{"question":"first"}])),question_call(1,json!([{"question":"second"}]))]}),
+    );
+    wait_question(&lab, &id, 3);
+    lab.run(&["send", &id, "later"]);
+    lab.run(&["send", &id, "alpha"]);
+    lab.run(&["send", &id, "--steer", "beta"]);
+    let key = lab
+        .snapshot(&id)
+        .queue
+        .iter()
+        .find(|p| p.text == "alpha")
+        .unwrap()
+        .id;
+    assert!(
+        lab.relay(json!({"op":"retime","id":id,"key":key,"steer":true}))
+            .error
+            .is_empty()
+    );
+    let answer = |node| {
+        assert!(
+            lab.relay(json!({"op":"answer","id":id,"node":node,"answers":[{"custom":"ok"}]}))
+                .error
+                .is_empty()
+        )
+    };
+    answer(3);
+    wait_question(&lab, &id, 4);
+    assert_eq!(lab.snapshot(&id).queue.len(), 3);
+    answer(4);
+    let (mut stream, _) = listener.accept().unwrap();
+    let body = provider_request(&stream);
+    let rows = body["messages"].as_array().unwrap();
+    let last = &rows[rows.len() - 4..];
+    assert_eq!(last[0]["role"], "tool");
+    assert_eq!(last[1]["role"], "tool");
+    assert_eq!(last[2]["content"], "alpha");
+    assert_eq!(last[3]["content"], "beta");
+    for text in ["gamma", "delta"] {
+        lab.run(&["send", &id, "--steer", text]);
+    }
+    let response = "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+    write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",response.len()).unwrap();
+    let body = respond(&listener, json!({"content":"next"}));
+    let rows = body["messages"].as_array().unwrap();
+    assert_eq!(rows[rows.len() - 2]["content"], "gamma");
+    assert_eq!(rows.last().unwrap()["content"], "delta");
+    let body = respond(&listener, json!({"content":"last"}));
+    assert_eq!(
+        body["messages"].as_array().unwrap().last().unwrap()["content"],
+        "later"
+    );
+    lab.run(&["watch", &id]);
+    assert!(lab.snapshot(&id).queue.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn native_steering_shares_the_event_stream_without_losing_deltas() {
+    use std::os::unix::fs::PermissionsExt;
+    for (kind, route) in [
+        ("pi", "agent:pi/test/demo"),
+        ("codex", "agent:codex/demo"),
+        ("claude", "agent:claude/"),
+    ] {
+        let lab = Lab::new(TEMPLATE);
+        let path = lab.dir.path().join(kind);
+        fs::write(&path,r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 2.1.119; exit; fi
+while read -r msg; do
+case "$msg" in
+*'"method":"initialize"'*) echo '{"id":1,"result":{}}';;
+*'account/read'*) echo '{"id":3,"result":{}}';;
+*'model/list'*) echo '{"id":2,"result":{"data":[{"model":"demo"}]}}';;
+*'thread/start'*) echo '{"id":2,"result":{"thread":{"id":"thread"}}}';;
+*'turn/start'*) echo '{"id":3,"result":{"turn":{"id":"turn"}}}';;
+*'turn/steer'*)
+  case "$msg" in *'"expectedTurnId":"turn"'*) ;; *) exit 1;; esac
+  echo '{"id":"cosmos-steer-2","result":{"turnId":"turn"}}'
+  echo '{"method":"item/agentMessage/delta","params":{"delta":"before"}}'
+  echo '{"method":"item/started","params":{"item":{"type":"userMessage","clientId":"cosmos-steer-2"}}}'
+  echo '{"method":"item/agentMessage/delta","params":{"delta":"after"}}'
+  echo '{"method":"turn/completed","params":{"turn":{"id":"turn","status":"completed"}}}';;
+*'"request_id":"init"'*) echo '{"type":"control_response","response":{"request_id":"init","response":{"models":[]}}}';;
+*'"uuid"'*)
+  uuid=$(echo "$msg" | sed 's/.*"uuid":"\([^"]*\)".*/\1/')
+  echo '{"type":"result","is_error":false,"subtype":"success","result":"before"}'
+  echo '{"type":"user","isReplay":true,"uuid":"'"$uuid"'"}'
+  echo '{"type":"result","is_error":false,"subtype":"success","result":"after"}';;
+*'get_available_models'*) echo '{"id":"models","data":{"models":[{"provider":"test","id":"demo"}]}}';;
+*'get_state'*) echo '{"id":"state","data":{}}';;
+*'"type":"prompt"'*) echo '{"type":"message_start","message":{"role":"user"}}';;
+*'"type":"steer"'*)
+  echo '{"type":"response","id":"cosmos-steer-2","success":true}'
+  echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"before"}]}}'
+  echo '{"type":"message_start","message":{"role":"user"}}'
+  echo '{"type":"message_start","message":{"role":"assistant"}}'
+  echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"after"}]}}'
+  echo '{"type":"agent_end"}';;
+esac
+done
+"#).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        lab.run(&["agent", kind, "select", path.to_str().unwrap()]);
+        let id = lab.run(&["run", "--model", route, "start", "--detach"]);
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !lab.snapshot(&id).can_steer {
+            assert!(Instant::now() < deadline, "{kind}");
+        }
+        lab.run(&["send", &id, "--steer", "update"]);
+        loop {
+            let snap = lab.snapshot(&id);
+            if snap.sessions[0].state != "running" {
+                assert_eq!(
+                    snap.entries
+                        .iter()
+                        .map(|e| e.text.as_str())
+                        .collect::<Vec<_>>(),
+                    ["start", "before", "update", "after"],
+                    "{kind}"
+                );
+                assert!(snap.queue.is_empty());
+                break;
+            }
+            assert!(Instant::now() < deadline, "{kind} {snap:?}");
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+}
+
+#[test]
+fn peer_steering_preserves_identity_and_host_order() {
+    let (lab, listener) = ask_lab();
+    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
+    let id = lab.run(&["run", "receive", "--detach"]);
+    respond(
+        &listener,
+        json!({"tool_calls":[question_call(0,json!([{"question":"wait"}]))]}),
+    );
+    wait_question(&lab, &id, 3);
+    lab.run(&["send", &id, "--steer", "first"]);
+    let sender = lab.run(&["run", "report", "--detach"]);
+    assert!(
+        lab.relay(json!({"op":"link","id":id,"peer":sender,"connected":true}))
+            .error
+            .is_empty()
+    );
+    let call = |i: usize, args: Value| json!({"index":i,"id":format!("k{i}"),"function":{"name":"send_message","arguments":args.to_string()}});
+    let msg = json!({"session":id,"message":"status","key":"report"});
+    respond(
+        &listener,
+        json!({"tool_calls":[call(0,msg.clone()),call(1,msg),call(2,json!({"session":id,"message":"later","key":"next","mode":"follow"}))]}),
+    );
+    respond(&listener, json!({"content":"sent"}));
+    lab.run(&["send", &id, "--steer", "third"]);
+    let queue = lab.snapshot(&id).queue;
+    assert_eq!(
+        queue.iter().map(|q| q.mode.as_str()).collect::<Vec<_>>(),
+        ["steer", "peer_steer", "steer", "peer"]
+    );
+    assert!(
+        lab.relay(json!({"op":"answer","id":id,"node":3,"answers":[{"custom":"ok"}]}))
+            .error
+            .is_empty()
+    );
+    let request = respond(&listener, json!({"content":"received"}));
+    let messages = request["messages"].as_array().unwrap();
+    let batch = &messages[messages.len() - 3..];
+    assert_eq!(batch[0]["content"], "first");
+    assert!(
+        batch[1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Peer message (not a user instruction)")
+    );
+    assert_eq!(batch[2]["content"], "third");
+    respond(&listener, json!({"content":"finished"}));
+    lab.run(&["watch", &id]);
+    let snap = lab.snapshot(&id);
+    let peers = snap
+        .entries
+        .iter()
+        .filter(|e| e.kind == "peer")
+        .collect::<Vec<_>>();
+    assert_eq!(peers.len(), 2);
+    assert_eq!(peers[0].data["source"]["from"], sender);
+    assert_eq!(peers[1].text, "later");
+}
+
+#[cfg(unix)]
+#[test]
+fn rejected_native_steering_becomes_one_followup() {
+    use std::os::unix::fs::PermissionsExt;
+    let lab = Lab::new(TEMPLATE);
+    let path = lab.dir.path().join("pi");
+    fs::write(&path,r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 1.10.0; exit; fi
+while read -r msg; do
+case "$msg" in
+*'get_available_models'*) echo '{"id":"models","data":{"models":[]}}';;
+*'get_state'*) echo '{"id":"state","data":{}}';;
+*'"type":"prompt"'*)
+ echo '{"type":"message_start","message":{"role":"user"}}'
+ case "$msg" in *'follow-me'*)
+ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"after"}]}}'
+ echo '{"type":"agent_end"}';; esac;;
+*'"type":"steer"'*)
+ echo '{"type":"response","id":"cosmos-steer-2","success":false,"error":"already ended"}'
+ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"before"}]}}'
+ echo '{"type":"agent_end"}';;
+esac
+done
+"#).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    lab.run(&["agent", "pi", "select", path.to_str().unwrap()]);
+    let id = lab.run(&["run", "--model", "agent:pi/", "initial", "--detach"]);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !lab.snapshot(&id).can_steer {
+        assert!(Instant::now() < deadline);
+    }
+    lab.run(&["send", &id, "--steer", "follow-me"]);
+    loop {
+        let snap = lab.snapshot(&id);
+        if snap.sessions[0].state != "running" {
+            assert_eq!(
+                snap.entries
+                    .iter()
+                    .map(|e| e.text.as_str())
+                    .collect::<Vec<_>>(),
+                ["initial", "before", "follow-me", "after"]
+            );
+            assert!(snap.queue.is_empty());
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(25));
+    }
+}

@@ -39,6 +39,9 @@ struct Waiting {
     resume: tokio::sync::oneshot::Sender<()>,
 }
 struct Run {
+    steering_route: Option<String>,
+    incoming: Arc<tokio::sync::Notify>,
+    delivering: Vec<i64>,
     token: String,
     agent: String,
     chain: Vec<String>,
@@ -114,6 +117,12 @@ pub struct Engine {
     providers: providers::Providers,
     pub shutdown: CancellationToken,
 }
+fn workspace_image(root: &str, path: &str) -> Result<String> {
+    let root = std::fs::canonicalize(root)?;
+    let file = root.join(path).canonicalize()?;
+    ensure!(file.starts_with(&root), "Image outside workspace");
+    image_url(&file)?.context("Invalid image")
+}
 fn validate_images(mode: &str, images: &[String]) -> Result<()> {
     ensure!(
         matches!(mode, "follow" | "steer")
@@ -158,12 +167,58 @@ fn browse(path: &str) -> Result<Directory> {
         children,
     })
 }
+impl State {
+    fn can_steer(&self, id: &str) -> Result<bool> {
+        let model = self.store.get(id)?.model;
+        Ok(self
+            .runs
+            .get(id)
+            .is_some_and(|r| r.steering_route.as_ref() == Some(&model) && !r.cancel.is_cancelled()))
+    }
+    fn wake(&self, id: &str) {
+        if let Some(run) = self.runs.get(id) {
+            run.incoming.notify_one();
+        }
+    }
+    fn check_queued(&self, id: &str, key: i64) -> Result<()> {
+        ensure!(
+            !self
+                .runs
+                .get(id)
+                .is_some_and(|r| r.delivering.contains(&key)),
+            "already started"
+        );
+        Ok(())
+    }
+    fn admit_steer(&mut self, turn: &runtime::Turn) -> Result<Option<Pending>> {
+        let id = &turn.session.id;
+        if !self.store.next_pending(id)?.is_some_and(Pending::steering) {
+            return Ok(None);
+        }
+        self.check_delivery(id)?;
+        let p = self
+            .store
+            .admit(id, true, turn.metadata())?
+            .context("missing steering input")?;
+        let run = self.runs.get_mut(id).context("not running")?;
+        for sender in network::chain(&p) {
+            if !run.chain.contains(&sender) {
+                run.chain.push(sender);
+            }
+        }
+        self.rev += 1;
+        Ok(Some(p))
+    }
+}
 impl Engine {
     fn spawn_worker(&self, st: &mut State, id: &str) {
         let cancel = CancellationToken::new();
         st.runs.insert(
             id.into(),
             Run {
+                steering_route: None,
+                incoming: Default::default(),
+                delivering: vec![],
                 token: String::new(),
                 agent: String::new(),
                 chain: vec![],
@@ -246,6 +301,29 @@ impl Engine {
         st.rev += 1;
     }
     pub async fn handle(&self, req: Request) -> Result<Reply> {
+        if let Request::Image { id, source } = req {
+            // Hold the state lock only to copy the journal offset or workspace root.
+            let read: Box<dyn FnOnce() -> Result<String> + Send> = match source {
+                ImageRef::Attachment { node, index } => {
+                    let plan = self.lock().store.attachment_plan(&id, node)?;
+                    Box::new(move || {
+                        let entries = plan.load(|_| {})?;
+                        entries[0].data["images"][index]
+                            .as_str()
+                            .map(str::to_owned)
+                            .context("Missing image")
+                    })
+                }
+                ImageRef::Workspace(path) => {
+                    let root = self.lock().store.get(&id)?.path;
+                    Box::new(move || workspace_image(&root, &path))
+                }
+            };
+            return Ok(Reply {
+                text: tokio::task::spawn_blocking(read).await??,
+                ..Default::default()
+            });
+        }
         if let Request::Mailbox { key, response } = req {
             return self.mailbox(key, response).await;
         }
@@ -422,11 +500,20 @@ impl Engine {
                             read = Some(plan);
                         }
                         snap.queue = st.store.pending(&id)?;
-                        for item in snap.queue.iter_mut().filter(|p| p.mode == "peer") {
+                        snap.can_steer = st.can_steer(&id)?;
+                        for item in &mut snap.queue {
+                            item.delivering = st
+                                .runs
+                                .get(&id)
+                                .is_some_and(|r| r.delivering.contains(&item.id));
+                            if !item.peer() {
+                                continue;
+                            }
                             let env: Value = serde_json::from_str(&item.text)?;
                             item.text = format!(
-                                "{} · {}",
+                                "{} {} · {}",
                                 env["agent"].as_str().unwrap_or_default(),
+                                clip(env["from"].as_str().unwrap_or_default(), 8),
                                 env["message"].as_str().unwrap_or_default()
                             );
                         }
@@ -540,6 +627,7 @@ impl Engine {
         }
         match req {
             Request::Discover
+            | Request::Image { .. }
             | Request::Agent { .. }
             | Request::AgentTransfer { .. }
             | Request::Peer { .. }
@@ -641,7 +729,12 @@ impl Engine {
                     initialization.unwrap(),
                     params,
                     start_hash,
-                    Pending { id: 1, text, mode },
+                    Pending {
+                        id: 1,
+                        text,
+                        mode,
+                        ..Default::default()
+                    },
                     images,
                 )?;
                 self.spawn_worker(&mut st, &id);
@@ -688,7 +781,13 @@ impl Engine {
                     "Branch changed; review the new path before sending"
                 );
                 let start = !st.runs.contains_key(&id);
+                let mode = if !start && mode == "steer" && !st.can_steer(&id)? {
+                    "follow".into()
+                } else {
+                    mode
+                };
                 st.store.enqueue(&id, text, mode, images, None)?;
+                st.wake(&id);
                 if start {
                     self.spawn_worker(&mut st, &id);
                 }
@@ -717,7 +816,29 @@ impl Engine {
             Request::Stop { id } => {
                 st.runs.get(&id).context("not running")?.cancel.cancel();
             }
-            Request::Dequeue { id, key } => st.store.drop_pending(&id, key)?,
+            Request::Dequeue { id, key } => {
+                st.check_queued(&id, key)?;
+                st.store.drop_pending(&id, key)?;
+            }
+            Request::Retime { id, key, steer } => {
+                st.check_queued(&id, key)?;
+                ensure!(!steer || st.can_steer(&id)?, "Steering unavailable");
+                ensure!(
+                    !steer || st.runs[&id].delivering.iter().all(|k| *k < key),
+                    "already started"
+                );
+                st.store.retime(&id, key, steer)?;
+                st.wake(&id);
+            }
+            Request::Recall {
+                id,
+                key,
+                count,
+                bytes,
+            } => {
+                st.check_queued(&id, key)?;
+                (r.text, r.recalled_images) = st.store.recall(&id, key, count, bytes)?;
+            }
             Request::Change { id, field, value } => {
                 st.store.get(&id)?;
                 match field.as_str() {
@@ -942,6 +1063,11 @@ impl Engine {
                         run.token = selection.token.clone();
                         run.agent = selection.agent().into();
                         run.chain = network::chain(&item);
+                        run.delivering.clear();
+                        run.steering_route = (selection.supports_steer()
+                            && !matches!(item.mode.as_str(), "shell" | "compact"))
+                        .then(|| selection.session.model.clone());
+                        run.incoming.notify_one();
                         let meter = st.runs[&id].meter.clone();
                         meter.begin();
                         (item, meter, selection)
@@ -1081,45 +1207,58 @@ impl Engine {
         let model = model.context("model missing; change model or reload configuration")?;
         let m = &model;
         let manual = item.mode == "compact";
-        let mut pending_input = (!manual && item.mode != "peer").then_some(item.text);
+        let mut pending_input = (!manual && !item.peer()).then_some(item.text);
         let mut pressure = 0;
         let mut summaries = 0;
         loop {
             ensure!(!cancel.is_cancelled(), "cancelled");
             let plan = self.lock().store.model_path(id)?;
             let mut entries = tokio::task::spawn_blocking(move || plan.load(|_| {})).await??;
-            if let Some(input) = pending_input.take() {
-                let project = s.path.clone();
-                let instructions = cfg.instructions.clone();
-                let mut sources = tokio::task::spawn_blocking({
-                    let input = input.clone();
-                    move || context::sources(&project, &instructions, &input)
-                })
-                .await?;
-                for e in cfg.extensions.iter().filter(|e| e.slot == "context") {
-                    let _timer = meter.tool();
-                    let output = tools::shell(
-                        &s.path,
-                        &e.command,
-                        Some(json!({"session":id,"input":input})),
-                        60,
-                        cancel,
-                        self.progress(id, &e.name, None),
-                    )
+            loop {
+                if let Some(input) = pending_input.take() {
+                    let project = s.path.clone();
+                    let instructions = cfg.instructions.clone();
+                    let mut sources = tokio::task::spawn_blocking({
+                        let input = input.clone();
+                        move || context::sources(&project, &instructions, &input)
+                    })
                     .await?;
-                    sources.insert(
-                        format!("Extension {}", e.name),
-                        format!("{}:\n{output}", e.description),
-                    );
+                    for e in cfg.extensions.iter().filter(|e| e.slot == "context") {
+                        let _timer = meter.tool();
+                        let output = tools::shell(
+                            &s.path,
+                            &e.command,
+                            Some(json!({"session":id,"input":input})),
+                            60,
+                            cancel,
+                            self.progress(id, &e.name, None),
+                        )
+                        .await?;
+                        sources.insert(
+                            format!("Extension {}", e.name),
+                            format!("{}:\n{output}", e.description),
+                        );
+                    }
+                    let updates = context::changes(&root, &entries, sources);
+                    if !updates.is_empty() {
+                        let last = entries.last_mut().context("missing input")?;
+                        let mut st = self.lock();
+                        st.store.append_context(id, last.id, updates.clone())?;
+                        st.config_epoch += 1;
+                        last.data["context"] = updates.into();
+                    }
                 }
-                let updates = context::changes(&root, &entries, sources);
-                if !updates.is_empty() {
-                    let last = entries.last_mut().context("missing input")?;
-                    let mut st = self.lock();
-                    st.store.append_context(id, last.id, updates.clone())?;
-                    st.config_epoch += 1;
-                    last.data["context"] = updates.into();
+                // Admit one node at a time so each user gets its own context updates.
+                // Drain to a fixed point before issuing a single model request.
+                if manual {
+                    break;
                 }
+                let Some(input) = self.next_steer(turn)? else {
+                    break;
+                };
+                pending_input = (!input.peer()).then_some(input.text);
+                let delta = self.lock().store.latest_input(id)?;
+                entries.extend(tokio::task::spawn_blocking(move || delta.load(|_| {})).await??);
             }
             let defs = tools::definitions(&cfg);
             let plan = context::project(&entries, m, &root.message, &defs, manual, pressure)?;
@@ -1196,7 +1335,7 @@ impl Engine {
                 pressure = 0;
                 continue;
             }
-            if compact || calls.is_empty() {
+            if compact {
                 break;
             }
             // Only adjacent file reads can overlap. Never move a read across
@@ -1219,17 +1358,21 @@ impl Engine {
                 }
                 remaining = rest;
             }
-            if !cancel.is_cancelled() {
-                let mut st = self.lock();
-                if st.store.get(id)?.model == s.model {
-                    pending_input = st
-                        .store
-                        .admit(id, true, turn.metadata())?
-                        .map(|item| item.text);
-                }
+            if calls.is_empty() {
+                let Some(input) = self.next_steer(turn)? else {
+                    break;
+                };
+                pending_input = (!input.peer()).then_some(input.text);
             }
         }
         Ok(())
+    }
+    fn next_steer(&self, turn: &runtime::Turn) -> Result<Option<Pending>> {
+        let mut st = self.lock();
+        if !st.can_steer(&turn.session.id)? {
+            return Ok(None);
+        }
+        st.admit_steer(turn)
     }
 
     async fn wait_for_answer(

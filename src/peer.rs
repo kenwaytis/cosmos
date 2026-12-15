@@ -32,8 +32,8 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "send_message",
-            "Queue a message for a connected peer. Use a stable unique key for retries. Optional wait in seconds. Never auto-reply in a loop.",
-            json!({"session":string,"message":string,"key":string,"wait":number}),
+            "Send to a connected peer at its next step by default (steer), or after completion (follow). Use a stable unique key for retries. Optional wait in seconds. Never auto-reply in a loop.",
+            json!({"session":string,"message":string,"key":string,"wait":number,"mode":{"type":"string","enum":["steer","follow"]}}),
             &["session", "message", "key"],
         ),
     ]

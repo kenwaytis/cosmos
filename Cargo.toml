@@ -1,6 +1,6 @@
 [package]
 name = "cosmos-agent"
-version = "0.6.7"
+version = "0.6.9"
 edition = "2024"
 license = "Apache-2.0"
 description = "A native, reconnectable workbench for coding agents"
@@ -17,7 +17,7 @@ required-features = ["desktop"]
 
 [features]
 default = ["desktop"]
-desktop = ["dep:gpui", "dep:gpui_platform", "dep:gpui-component", "dep:gpui-base", "dep:gpui-kit-assets", "dep:async-channel", "dep:toml_edit", "dep:notify"]
+desktop = ["dep:image", "dep:markdown", "dep:regex", "dep:percent-encoding", "dep:gpui", "dep:gpui_platform", "dep:gpui-component", "dep:gpui-base", "dep:gpui-kit-assets", "dep:async-channel", "dep:toml_edit", "dep:notify"]
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
@@ -26,6 +26,10 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dependencies]
+image = {version="0.25", optional=true, default-features=false, features=["png","jpeg","gif","webp"]}
+markdown = {version="1", optional=true}
+regex = {version="1", optional=true}
+percent-encoding = {version="2", optional=true}
 semver = "1"
 ring = "0.17"
 flate2 = "1"

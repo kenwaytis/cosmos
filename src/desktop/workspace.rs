@@ -147,7 +147,10 @@ impl Desk {
         let p = cx.ink();
         let busy = s.state == "running";
         let blank = self.blank().is_some();
-        let mut area = conversation::column().gap_2().when(!blank, |d| d.pt_2());
+        let mut area = conversation::column()
+            .gap_2()
+            .when(blank, |d| d.max_w(px(796.)))
+            .when(!blank, |d| d.pt_2());
         let queue = if self.data().id == s.id {
             self.data().queue.as_slice()
         } else {
@@ -167,31 +170,82 @@ impl Desk {
                 cx,
             ));
         }
+        let interactive = busy && self.data().id == s.id && self.data().can_steer;
+        let primary_steer = interactive && self.prefs.steer_on_enter(false);
         for q in queue {
+            let text = q.text.clone();
+            let timing = if q.delivering {
+                "Delivering"
+            } else if !q.editable() && !q.peer() {
+                &q.mode
+            } else if q.steering() && (!busy || interactive) {
+                "Next step"
+            } else {
+                "After completion"
+            };
+            let actions = row()
+                .invisible()
+                .group_hover("pending-row", |d| d.visible())
+                .when(q.editable(), |d| {
+                    d.child(self.button(
+                        format!("recall-{}", q.id),
+                        I::Undo2,
+                        "",
+                        Do::Recall(q.id),
+                        cx,
+                    ))
+                })
+                .when(q.editable() && (interactive || q.steering()), |d| {
+                    d.child(self.button(
+                        format!("retime-{}", q.id),
+                        I::ArrowLeftRight,
+                        "",
+                        Do::Call(Request::Retime {
+                            id: s.id.clone(),
+                            key: q.id,
+                            steer: !q.steering(),
+                        }),
+                        cx,
+                    ))
+                })
+                .child(self.button(
+                    format!("remove-{}", q.id),
+                    I::X,
+                    "",
+                    Do::Call(Request::Dequeue {
+                        id: s.id.clone(),
+                        key: q.id,
+                    }),
+                    cx,
+                ));
             queued = queued.child(
                 row()
+                    .group("pending-row")
                     .flex_shrink_0()
                     .px_2()
                     .gap_2()
+                    .min_h(px(30.))
                     .bg(p.surface.subtle)
                     .rounded_md()
-                    .child(label(tr(&q.mode).to_owned(), p.accent.text))
+                    .child(label(tr(timing).to_owned(), p.accent.text))
+                    .when(q.peer(), |d| d.child(label(tr("peer"), p.foreground.muted)))
                     .child(
                         grow()
+                            .id(format!("pending-{}", q.id))
                             .truncate()
                             .text_size(px(13.))
-                            .child(timeline::single_line(&q.text)),
+                            .child(timeline::single_line(&q.text))
+                            .tooltip(move |w, cx| {
+                                gpui_component::tooltip::Tooltip::new(text.clone()).build(w, cx)
+                            }),
                     )
-                    .child(self.button(
-                        format!("remove-{}", q.id),
-                        I::X,
-                        "",
-                        Do::Call(Request::Dequeue {
-                            id: s.id.clone(),
-                            key: q.id,
-                        }),
-                        cx,
-                    )),
+                    .when(q.image_count > 0, |d| {
+                        d.child(label(
+                            format!("{} × {}", tr("Image"), q.image_count),
+                            p.foreground.secondary,
+                        ))
+                    })
+                    .when(!q.delivering, |d| d.child(actions)),
             );
         }
         if !queue.is_empty() {
@@ -218,23 +272,39 @@ impl Desk {
             .map(|d| &d.images)
             .or_else(|| self.images.get(&(self.host, self.id.clone())))
             .map_or(0, Vec::len);
-        if blank || count > 0 {
-            let mut tools = row().gap_2();
-            if blank {
-                tools = tools.mb_1().child(self.project_button(s, cx)).child(grow());
-            }
-            if count > 0 {
-                tools = tools
+        if count > 0 {
+            area = area.child(
+                row()
+                    .gap_2()
                     .child(
                         label(format!("{} × {count}", tr("Image")), p.accent.text).flex_shrink_0(),
                     )
-                    .child(self.button("clear-images", I::X, "Remove", Do::ClearImages, cx));
-            }
-            area = area.child(tools);
+                    .child(self.button("clear-images", I::X, "Remove", Do::ClearImages, cx)),
+            );
         }
         let input = col()
+            // Textarea consumes ↑ as MoveUp before key-down bubbles to the desk.
+            .capture_action(cx.listener(|s, _: &gpui_component::input::MoveUp, w, cx| {
+                if s.menu == Menu::Closed
+                    && s.media.zoom.is_none()
+                    && s.data().id == s.id
+                    && s.editor.focus_handle(cx).is_focused(w)
+                    && !s.editor.read(cx).is_composing()
+                    && s.editor.read(cx).value().is_empty()
+                    && let Some(key) = s
+                        .data()
+                        .queue
+                        .iter()
+                        .filter(|p| p.editable())
+                        .map(|p| p.id)
+                        .max()
+                {
+                    cx.stop_propagation();
+                    s.act(Do::Recall(key), w, cx);
+                }
+            }))
             .w_full()
-            .rounded(px(16.))
+            .rounded(px(if blank { PAGE_RADIUS } else { 16. }))
             .border_1()
             .border_color(if self.question().is_some() {
                 p.status.waiting
@@ -249,6 +319,7 @@ impl Desk {
             .shadow_sm()
             .p(px(10.))
             .gap_2()
+            .when(blank, |d| d.p(px(14.)).gap_4())
             .child(
                 Textarea::new(&self.editor)
                     .bg(p.surface.input)
@@ -286,30 +357,50 @@ impl Desk {
                             )
                             .text_color(p.status.error),
                         )
-                        .when(
-                            self.data()
-                                .agent(&s.model)
-                                .is_some_and(|a| a.features.iter().any(|f| f == "steer")),
-                            |d| {
-                                d.child(self.button(
-                                    "steer",
-                                    I::Zap,
-                                    if compact { "" } else { "Steer" },
-                                    Do::Send(true),
-                                    cx,
-                                ))
-                            },
-                        )
+                        .when(interactive, |d| {
+                            d.child(self.button(
+                                "alternate-send",
+                                if primary_steer { I::Clock } else { I::Zap },
+                                if compact {
+                                    ""
+                                } else if primary_steer {
+                                    "After completion"
+                                } else {
+                                    "Next step"
+                                },
+                                Do::Send(!primary_steer),
+                                cx,
+                            ))
+                        })
                     })
                     .child(self.agent_button(s, compact, cx))
                     .child(self.model_button(s, cx))
-                    .child(self.primary(
-                        "send",
-                        I::ArrowUp,
-                        if busy { "Queue" } else { "Send" },
-                        Do::Send(false),
-                        cx,
-                    )),
+                    .child(
+                        self.primary(
+                            "send",
+                            I::ArrowUp,
+                            if primary_steer {
+                                "Next step"
+                            } else if busy {
+                                "After completion"
+                            } else if blank {
+                                ""
+                            } else {
+                                "Send"
+                            },
+                            Do::Send(primary_steer),
+                            cx,
+                        )
+                        .when(blank, |d| {
+                            d.size(px(36.))
+                                .px_0()
+                                .justify_center()
+                                .rounded(px(12.))
+                                .tooltip(|w, cx| {
+                                    gpui_component::tooltip::Tooltip::new(tr("Send")).build(w, cx)
+                                })
+                        }),
+                    ),
             );
         area = area.child(input);
         if !blank && let Some(a) = self.data().agent(&s.model).filter(|a| a.id != "cell") {
@@ -710,8 +801,9 @@ impl Desk {
     }
 }
 
-fn title_bar(win: &Window, p: &Ink) -> impl IntoElement {
-    use gpui_component::{TITLE_BAR_HEIGHT, TitleBar};
+fn title_bar(win: &Window, p: &Ink, toggle: Stateful<Div>) -> impl IntoElement {
+    use gpui_component::TitleBar;
+    let height = px(52.);
 
     // GNOME's system layout may only include Close. Keep all three controls
     // outside the draggable caption, with native hit testing on Windows.
@@ -721,8 +813,6 @@ fn title_bar(win: &Window, p: &Ink) -> impl IntoElement {
             .id(id)
             .w(px(44.))
             .h_full()
-            .border_b_1()
-            .border_color(p.border.default)
             .justify_center()
             .text_color(p.foreground.primary)
             .hover(|d| {
@@ -757,7 +847,8 @@ fn title_bar(win: &Window, p: &Ink) -> impl IntoElement {
         I::WindowMaximize
     };
     row()
-        .h(TITLE_BAR_HEIGHT)
+        .relative()
+        .h(height)
         .flex_shrink_0()
         .bg(p.surface.base)
         .child(
@@ -765,8 +856,19 @@ fn title_bar(win: &Window, p: &Ink) -> impl IntoElement {
                 TitleBar::new()
                     .window_controls(false)
                     .bg(p.surface.base)
-                    .border_color(p.border.default),
+                    .border_b(px(0.))
+                    .h(height)
+                    .pl(px(20.))
+                    .child(brand().text_color(p.foreground.primary)),
             ),
+        )
+        // The toggle must not be part of the native caption's drag hit area.
+        .child(
+            toggle
+                .absolute()
+                .left(px(SIDEBAR_WIDTH - 48.))
+                .top(px(11.))
+                .occlude(),
         )
         .child(control(
             "window-minimize",
@@ -797,15 +899,21 @@ impl Render for Desk {
                 self.promoted = None;
             }
         }
+        let toggle = || self.button("bar", I::PanelLeft, "", Do::ToggleBar, cx);
         let mut header = row()
             .h(px(57.))
             .px_4()
             .flex_shrink_0()
             .gap_2()
-            .border_b_1()
-            .border_color(p.border.default)
-            .child(self.button("bar", I::PanelLeft, "", Do::ToggleBar, cx));
-        let mut main = col().flex_1().h_full().min_w_0();
+            .when(!CUSTOM_TITLE_BAR, |d| d.child(toggle()));
+        let mut main = col()
+            .flex_1()
+            .h_full()
+            .min_w_0()
+            .min_h_0()
+            .rounded(px(PAGE_RADIUS))
+            .overflow_hidden()
+            .bg(p.surface.canvas);
         if self.prefs.hide_sidebar {
             header = header
                 .child(self.settings_button(true, cx))
@@ -817,6 +925,9 @@ impl Render for Desk {
         } else if let Some(s) = self.current() {
             let blank = self.blank().is_some();
             header = header
+                .when(blank, |d| {
+                    d.child(self.project_button(s, cx).max_w(relative(0.45)))
+                })
                 .when(!blank && !narrow, |d| {
                     d.child(
                         label(leaf(&s.path), p.foreground.secondary)
@@ -851,48 +962,51 @@ impl Render for Desk {
                         .child(self.button("tail", I::ArrowDown, "", Do::Bottom, cx))
                 })
                 .child(self.button("more", I::Ellipsis, "", Do::Open(Menu::Actions), cx));
-            let width =
-                win.viewport_size().width - px(if !self.prefs.hide_sidebar { 254. } else { 0. });
+            let width = page_width(win, !self.prefs.hide_sidebar);
             let short = win.viewport_size().height < px(620.);
-            let brand_height = if short { 68. } else { 120. };
+            let compact = width < px(580.);
+            let brand_height = if short { 66. } else { 174. };
+            let suggestions_height = if short || compact { 0. } else { 54. };
+            // Balance the page header above the welcome group. Release the space
+            // gradually as the first message moves the editor to the bottom.
+            let offset = if short { 0. } else { 84. };
             let mut body = col().flex_1().min_h_0().w_full();
-            // Equal flexible space above and below the start group. On publication
-            // give that space to the timeline without replacing the editor.
+            // Keep the editor mounted when a local draft becomes a live session.
             if blank {
-                let size = if short { 38. } else { 54. };
-                body = body
-                    .bg(linear_gradient(
-                        145.,
-                        linear_color_stop(p.accent.fill.opacity(0.055), 0.),
-                        linear_color_stop(p.accent.fill.opacity(0.), 0.72),
-                    ))
-                    .child(grow().min_h_0())
-                    .child(
-                        col()
-                            .h(px(brand_height))
-                            .min_h_0()
-                            .overflow_hidden()
-                            .items_center()
-                            .child(
-                                row()
-                                    .gap(px(14.))
-                                    .line_height(px(size))
-                                    .text_size(px(size * 0.78))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(mark(size))
-                                    .child("Cosmos"),
-                            ),
-                    );
+                let size = if compact { 19. } else { 30. };
+                body = body.child(grow().min_h_0()).child(
+                    col()
+                        .h(px(brand_height))
+                        .min_h_0()
+                        .overflow_hidden()
+                        .items_center()
+                        .gap_3()
+                        .when(!short, |d| {
+                            d.child(
+                                svg()
+                                    .data(include_bytes!("../../assets/workspace-planet.svg"))
+                                    .w(px(144.))
+                                    .h(px(94.))
+                                    .text_color(p.accent.fill),
+                            )
+                        })
+                        .child(
+                            div()
+                                .line_height(px(40.))
+                                .text_size(px(size))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(tr("What would you like to build?")),
+                        ),
+                );
                 remaining = 1.;
             } else {
-                // Compensate for the removed brand and selector and the new
-                // metrics row at the start of the slide (two 40px rows).
+                // The metrics row appears below the composer as the suggestions leave.
                 let mut messages = col()
                     .relative()
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .flex_basis(px((brand_height + 80.) * remaining));
+                    .flex_basis(px((brand_height + 40. - suggestions_height) * remaining));
                 if self.data().id == self.id {
                     messages = messages
                         .child(
@@ -910,8 +1024,49 @@ impl Render for Desk {
                 body = body.child(messages);
             }
             body = body.child(self.composer(s, width < px(690.), cx));
+            if blank && suggestions_height > 0. {
+                let mut suggestions = row()
+                    .h(px(suggestions_height))
+                    .min_h_0()
+                    .overflow_hidden()
+                    .justify_center()
+                    .gap_2()
+                    .pt_3();
+                for (id, icon, title, prompt) in [
+                    (
+                        "explain",
+                        I::CodeXml,
+                        "Explore codebase",
+                        "Explain the structure and main modules of this codebase.",
+                    ),
+                    (
+                        "debug",
+                        I::Bug,
+                        "Debug an issue",
+                        "Help me debug this issue:",
+                    ),
+                    (
+                        "review",
+                        I::ClipboardCheck,
+                        "Review changes",
+                        "Review my uncommitted changes and point out potential risks.",
+                    ),
+                ] {
+                    suggestions = suggestions.child(
+                        self.button(id, icon, title, Do::Suggest(prompt), cx)
+                            .rounded_full()
+                            .border_1()
+                            .border_color(p.border.default)
+                            .h(px(36.))
+                            .px_3(),
+                    );
+                }
+                body = body.child(suggestions);
+            }
             if remaining > 0. {
-                body = body.child(grow().min_h_0().flex_grow(remaining));
+                body = body
+                    .child(grow().min_h_0().flex_grow(remaining))
+                    .child(div().h(px(offset * remaining)).min_h_0());
             }
             main = main.child(header).child(body);
         } else {
@@ -940,6 +1095,7 @@ impl Render for Desk {
                     .px_4()
                     .py_2()
                     .bg(p.status.error_background)
+                    .rounded_b(px(PAGE_RADIUS))
                     .child(
                         grow()
                             .text_color(p.status.error)
@@ -953,7 +1109,7 @@ impl Render for Desk {
             .relative()
             .flex_1()
             .min_h_0()
-            .bg(p.surface.canvas)
+            .bg(p.surface.base)
             .text_color(p.foreground.primary)
             .text_size(px(14.))
             .line_height(px(22.))
@@ -971,6 +1127,14 @@ impl Render for Desk {
                     return;
                 }
                 let k = &e.keystroke;
+                if s.media.zoom.is_some() {
+                    if k.key == "escape" {
+                        s.close_zoom(cx);
+                    }
+                    cx.stop_propagation();
+                    w.prevent_default();
+                    return;
+                }
                 if k.key == "escape" && s.bar.update(cx, |bar, cx| bar.close(cx)) {
                     cx.stop_propagation();
                     w.prevent_default();
@@ -1034,6 +1198,12 @@ impl Render for Desk {
                     Some(Do::Tree(tree::Action::Compose(tree::Mode::Read)))
                 } else if k.key == "escape" && s.menu != Menu::Closed {
                     Some(Do::Open(Menu::Closed))
+                } else if k.key == "escape"
+                    && s.menu == Menu::Closed
+                    && s.current()
+                        .is_some_and(|session| session.state == "running")
+                {
+                    Some(Do::Call(Request::Stop { id: s.id.clone() }))
                 } else if k.modifiers.control || k.modifiers.platform {
                     match k.key.as_str() {
                         "," => Some(Do::Open(Menu::Settings(Page::General))),
@@ -1063,19 +1233,68 @@ impl Render for Desk {
             root = root.child(
                 self.sidebar_view.clone().cached(
                     StyleRefinement::default()
-                        .w(px(254.))
+                        .w(px(SIDEBAR_WIDTH))
                         .h_full()
                         .flex_shrink_0(),
                 ),
             );
         }
-        root = root.child(main);
+        // Keep overlays on the full workspace, outside the clipped page.
+        root = root.child(
+            grow()
+                .h_full()
+                .pr(px(PAGE_INSET))
+                .pb(px(PAGE_INSET))
+                .when(self.prefs.hide_sidebar, |d| d.pl(px(PAGE_INSET)))
+                .when(!CUSTOM_TITLE_BAR, |d| d.pt(px(PAGE_INSET)))
+                .child(main),
+        );
         if !matches!(self.menu, Menu::Closed | Menu::Tree) {
             root = root.child(self.popup(win, cx));
         }
+        if self.copied.is_some() {
+            root = root.child(
+                div()
+                    .absolute()
+                    .bottom_4()
+                    .right_4()
+                    .rounded_lg()
+                    .shadow_lg()
+                    .px_4()
+                    .py_2()
+                    .bg(p.surface.elevated)
+                    .child(tr("Remote path copied")),
+            );
+        }
+        if let Some(image) = self.media.zoom.clone() {
+            root = root.child(
+                div()
+                    .id("large-image")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size_full()
+                    .overflow_hidden()
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .bg(p.surface.canvas.opacity(0.96))
+                    .p_6()
+                    .cursor_pointer()
+                    .child(
+                        img(image)
+                            .size_full()
+                            .min_w_0()
+                            .min_h_0()
+                            .object_fit(ObjectFit::Contain),
+                    )
+                    .child(div().absolute().top_2().right_2().child(glyph(I::X, 20.)))
+                    .on_click(cx.listener(|d, _, _, cx| d.close_zoom(cx))),
+            );
+        }
         col()
             .size_full()
-            .when(CUSTOM_TITLE_BAR, |d| d.child(title_bar(win, p)))
+            .when(CUSTOM_TITLE_BAR, |d| d.child(title_bar(win, p, toggle())))
             .child(root)
     }
 }

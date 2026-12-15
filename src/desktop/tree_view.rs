@@ -298,6 +298,7 @@ impl Desk {
             .border_t_1()
             .border_color(p.border.default)
             .bg(p.surface.elevated)
+            .rounded_b(px(PAGE_RADIUS))
             .flex_shrink_0()
             .px_4()
             .py_2()
@@ -454,8 +455,7 @@ impl Desk {
     pub(super) fn tree_page(&self, win: &Window, cx: &Context<Self>) -> Div {
         let p = cx.ink();
         let t = &self.tree;
-        let compact =
-            win.viewport_size().width < px(if self.prefs.hide_sidebar { 730. } else { 984. });
+        let compact = page_width(win, !self.prefs.hide_sidebar) < px(730.);
         let title = self
             .current()
             .map(|s| session_title(&s.title))
@@ -464,10 +464,10 @@ impl Desk {
             .gap_2()
             .h(px(57.))
             .px_4()
-            .border_b_1()
-            .border_color(p.border.default)
             .flex_shrink_0()
-            .child(self.button("tree-bar", I::PanelLeft, "", Do::ToggleBar, cx))
+            .when(!CUSTOM_TITLE_BAR, |d| {
+                d.child(self.button("tree-bar", I::PanelLeft, "", Do::ToggleBar, cx))
+            })
             .child(glyph(I::GitFork, 16.))
             .child(
                 div()

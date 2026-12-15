@@ -62,7 +62,18 @@ GPUI / CLI ──协议 4── 本机 IPC 或 SSH relay ── Host Engine
 | Codex | `app-server` stdio | initialize、model/list、account/read、thread/start/resume、turn/start/interrupt、Items、命令/文件/权限、简单 MCP 单次批准与问答；按模型声明提供 effort 和 Fast。未知审批不放行。|
 | Claude Code | 双向 Stream JSON + control request | `--resume`、部分文本流、工具结果、can_use_tool、基础 AskUserQuestion、interrupt、MCP、原生模型别名与 effort。保留原生第三方配置。参考 SDK 的控制响应格式，不另装 SDK、Python 或 Node 应用层。|
 
-外部 CLI 按轮启动并恢复原生存储，**不是**每会话常驻进程池。停止先发协议中断，随后关闭 stdin、限时等待并回收直接子进程；不能保证所有第三方扩展孙进程都退出。外部 `steer` 和协作收件使用下一轮队列，不在运行中直接注入。外部指标仅显示原生最后请求或最后一轮上报值：各家 input 是否包含缓存定义不同，不能相加比较。未做统一外部缓存比率、推理摘要、结构化补丁审阅或完整复杂审批表单。审批只处理原生 CLI 发出的请求，不替代其已有信任配置。
+外部 CLI 按轮启动并恢复原生存储，**不是**每会话常驻进程池。停止先发协议中断，随后关闭 stdin、限时等待并回收直接子进程；不能保证所有第三方扩展孙进程都退出。外部指标仅显示原生最后请求或最后一轮上报值：各家 input 是否包含缓存定义不同，不能相加比较。未做统一外部缓存比率、推理摘要、结构化补丁审阅或完整复杂审批表单。审批只处理原生 CLI 发出的请求，不替代其已有信任配置。
+
+## 运行中投递
+
+0.6.9 的 Host 按入队 ID 排序，用户与协作方共享「下一步」队列。「完成后」在当前任务自然结束后逐条启动。切换时机保留 ID；取回再发送获得新 ID。停止、异常或重启不自动重放未完成的队列。
+
+- **Cell**：每次模型请求前依次追加所有插话，各自保留独立节点、图片和上下文更新。等待本批所有工具完成，回答没有工具调用也检查队列。手动压缩、独立 Shell 任务、已选模型不同于本轮冻结路由时不注入。
+- **Pi RPC**：`steer` 的排队回执不是消费，等 `message_start`。原生消费数量遵循 Pi 的 `steeringMode`：默认逐条；要一次消费全部，可在 Pi 设置中选择 `all`。Cosmos 不写 Pi 的全局设置。
+- **Codex App Server**：0.147.0 起启用 `turn/steer`，携带 `expectedTurnId` 和消息标识。以对应的 `item/started` 用户事件确认，不以请求成功作为消费。
+- **Claude Code**：2.1.119 起使用双向 Stream JSON 和 `--replay-user-messages`，按 UUID 匹配回显。无工具时 `result` 可能先到，此时继续等已发送输入的回显和下一段结果。
+
+以上版本是 Cosmos 的保守启用门槛，并非上游最早支持版本。未识别的 Codex/Claude 版本只用「完成后」。外部 CLI 接管消息后显示「投递中」，不能取回、切换或删除。原生端决定实际分批时机；拒绝插话时保留给后续轮次。进程异常退出、连接断开或回执缺失时，先核对原生记录和 Cosmos 队列再恢复。
 
 ## 通信与授权
 
@@ -70,8 +81,8 @@ GPUI / CLI ──协议 4── 本机 IPC 或 SSH relay ── Host Engine
 
 - `list_sessions`：自己、直接相连的会话、状态、可用执行器与路由、授权的远端。设置 `host` 可查询对应授权端点。
 - `read_session(session?, after?, limit?)`：默认自己，当前活动分支的公开条目；按节点 ID 翻页，每页 1–50 条，单条有截断。不提供任意原生日志或私有推理。
-- `start_session(agent, model?, message, key, wait?, host?)`：本地在当前工作区建立独立会话并连接；远程必须指定已授权的预留端点。`send_message(session, message, key, wait?, host?)`：向已有端点收件队列提交。保留 `from/agent/message_id/host/chain`，树上是 `peer`，不是可编辑的用户消息。原生只接收用户文本的协议使用明确标记的协作信封。
-- 每次逻辑操作使用唯一的 `key`，重试复用同一 key。收件凭据随 Enqueue 回放；同键不同消息会拒绝。`wait` 为秒，0 异步，最长 110；等待目标空闲后，取消息节点后至下次输入前的最后文本回复。停止发送者取消等待，不撤销对方已收到的任务。超时或断线后先查状态，必要时用原键重试。目标正在运行则排队；重启后未完成的队列需 `cosmos resume ID`，不重复执行已经取出的工具。撤权会阻止下一次待投递消息出队；不追回已交付历史。
+- `start_session(agent, model?, message, key, wait?, host?)`：本地在当前工作区建立独立会话并连接；远程必须指定已授权的预留端点。`send_message(session, message, key, mode?, wait?, host?)`：默认 `steer`，显式 `follow` 安排后续任务。保留 `from/agent/message_id/host/chain`，树上是 `peer`，不是可编辑的用户消息。原生只接收用户文本的协议使用明确标记的协作信封。
+- 每次逻辑操作使用唯一的 `key`，重试复用同一 key。收件凭据随 Enqueue 回放；同键不同消息会拒绝。`wait` 为秒，0 异步，最长 110；等待目标空闲后，取这一批连续输入后至下次输入前的最后文本回复。停止发送者取消等待，不撤销对方已收到的任务。超时或断线后先查状态，必要时用原键重试。目标正在运行则排队；重启后未完成的队列需 `cosmos resume ID`，不重复执行已经取出的工具。撤权会阻止下一次待投递消息出队；不追回已交付历史。
 - 本地等待边只在等待期间存在，检测循环；因果链防重复传播，深度保护 12 跳，按因果来源限制 60 秒内突发创建 12 个会话。不是总工具调用上限。没有跨机全局等待图，不保证任意分布式死锁检测。没有中央监督者、隐式主从或工作流 DSL。
 
 ### 连接两台 Host

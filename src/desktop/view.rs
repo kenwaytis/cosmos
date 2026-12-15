@@ -12,11 +12,26 @@ impl Render for Sidebar {
             .unwrap_or_else(|_| div().into_any_element())
     }
 }
-use gpui_component::{
-    input::{Input, Textarea},
-    text::TextView,
-};
+use gpui_component::input::{Input, Textarea};
 use gpui_kit_assets::IconName as I;
+
+const SIDEBAR_WIDTH: f32 = 254.;
+const PAGE_INSET: f32 = 12.;
+const PAGE_RADIUS: f32 = 20.;
+
+fn page_width(win: &Window, sidebar: bool) -> Pixels {
+    let left = if sidebar { SIDEBAR_WIDTH } else { PAGE_INSET };
+    win.viewport_size().width - px(left + PAGE_INSET)
+}
+
+fn brand() -> Div {
+    row().gap_2().child(mark(25.)).child(
+        div()
+            .text_size(px(18.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child("Cosmos"),
+    )
+}
 
 fn row() -> Div {
     div().flex().flex_row().items_center()
@@ -163,7 +178,10 @@ impl Desk {
             I::LayoutGrid => "All workspaces",
             I::Command | I::Ellipsis => "Session actions",
             I::Square => "Stop",
-            I::Zap if matches!(action, Do::Send(true)) => "Steer",
+            I::Zap if matches!(action, Do::Send(true)) => "Next step",
+            I::Clock => "After completion",
+            I::Undo2 => "Recall",
+            I::ArrowLeftRight => "Switch delivery",
             I::SlidersHorizontal if matches!(action, Do::Open(Menu::Effort)) => "Reasoning",
             I::Copy if matches!(action, Do::Colors(ColorAction::Copy(_))) => "Copy to theme folder",
             I::Copy => "Copy",
@@ -419,26 +437,11 @@ impl Desk {
             }
         }
         col()
-            .w(px(254.))
+            .w(px(SIDEBAR_WIDTH))
             .h_full()
             .flex_shrink_0()
-            .bg(p.surface.base)
-            .border_r_1()
-            .border_color(p.border.default)
-            .child(
-                row()
-                    .h(px(62.))
-                    .px_5()
-                    .gap_2()
-                    .child(mark(25.))
-                    .child(
-                        grow()
-                            .text_size(px(18.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Cosmos"),
-                    )
-                    .child(self.button("search", I::Search, "", Do::Open(Menu::Find), cx)),
-            )
+            .pt_2()
+            .when(!CUSTOM_TITLE_BAR, |d| d.child(brand().px_5().h(px(48.))))
             .child(
                 row()
                     .px_3()
@@ -454,14 +457,21 @@ impl Desk {
                             .border_color(p.border.default),
                     ),
             )
-            .child(tree)
             .child(
-                row()
-                    .p_3()
-                    .border_t_1()
-                    .border_color(p.border.default)
-                    .child(self.settings_button(false, cx)),
+                row().px_3().py_2().child(
+                    self.button(
+                        "search",
+                        I::Search,
+                        "Find session",
+                        Do::Open(Menu::Find),
+                        cx,
+                    )
+                    .flex_1()
+                    .justify_start(),
+                ),
             )
+            .child(tree)
+            .child(row().p_3().child(self.settings_button(false, cx)))
             .into_any_element()
     }
     fn overview(&self, cx: &Context<Self>) -> AnyElement {

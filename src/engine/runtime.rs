@@ -38,9 +38,9 @@ impl Adapter {
     fn features(self) -> &'static str {
         match self {
             Cell => "stream tools ask steer compact cache vision",
-            Pi => "RPC stream tools extensions compact resume effort",
-            Codex => "App-Server stream tools approvals resume effort",
-            Claude => "Stream-JSON tools approvals resume MCP effort",
+            Pi => "RPC stream steer tools extensions compact resume effort",
+            Codex => "App-Server stream steer tools approvals resume effort",
+            Claude => "Stream-JSON steer tools approvals resume MCP effort",
         }
     }
     fn route(self, model: &str) -> String {
@@ -151,6 +151,7 @@ impl Registry {
                     .kind
                     .features()
                     .split_whitespace()
+                    .filter(|f| *f != "steer" || d.supports_steer())
                     .map(str::to_owned)
                     .collect(),
                 version: d.version.clone(),
@@ -390,6 +391,19 @@ impl Driver {
         }
     }
 
+    // Older CLIs may accept input but omit the consumption receipt. Never
+    // silently reissue an accepted prompt as a follow-up on those versions.
+    fn supports_steer(&self) -> bool {
+        let minimum = match self.kind {
+            Cell | Pi => return true,
+            Codex => semver::Version::new(0, 147, 0),
+            Claude => semver::Version::new(2, 1, 119),
+        };
+        self.version
+            .split_whitespace()
+            .find_map(|v| semver::Version::parse(v.trim_start_matches('v')).ok())
+            .is_some_and(|v| v >= minimum)
+    }
     fn command(&self) -> Result<Command> {
         #[cfg(windows)]
         let updated = if self.kind == Codex
@@ -669,6 +683,9 @@ pub(super) struct Turn {
     pub token: String,
 }
 impl Turn {
+    pub fn supports_steer(&self) -> bool {
+        self.driver.supports_steer()
+    }
     pub fn agent(&self) -> &'static str {
         self.driver.kind.id()
     }

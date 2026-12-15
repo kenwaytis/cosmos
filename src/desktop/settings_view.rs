@@ -408,6 +408,17 @@ impl Desk {
             &[],
             toggle("follow", !prefs.manual_scroll, Setting::Follow, p, cx),
         );
+        conversation.setting(
+            "Enter sends at next step while running",
+            &["Next step", "After completion"],
+            toggle(
+                "busy-enter",
+                !prefs.follow_on_enter,
+                Setting::BusyEnter,
+                p,
+                cx,
+            ),
+        );
         let mut data = Group::new(Page::General, "Local data", q);
         data.setting(
             "Configuration file",
@@ -433,9 +444,25 @@ impl Desk {
             ("Dismiss", "Esc"),
             ("Send", "Enter"),
             ("New line", "Shift Enter"),
-            ("Steer", "Ctrl Enter"),
+            (
+                if self.prefs.follow_on_enter {
+                    "After completion"
+                } else {
+                    "Next step"
+                },
+                "Enter",
+            ),
+            (
+                if self.prefs.follow_on_enter {
+                    "Next step"
+                } else {
+                    "After completion"
+                },
+                "Ctrl Enter",
+            ),
+            ("Recall latest queued message", "↑"),
         ] {
-            let group = if chord.ends_with("Enter") {
+            let group = if chord.ends_with("Enter") || chord == "↑" {
                 &mut composer
             } else {
                 &mut workspace

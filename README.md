@@ -2,7 +2,7 @@
 
 # Cosmos
 
-**v0.6.7 · Agent management and SSH installs** — [Setup, capabilities, SSH grants and real verification](docs/runtime.md). A single conversation can use Cosmos Cell, Pi, Codex and Claude Code. Upgrade Desktop and Hosts together (protocol v4). [Stable downloads](https://github.com/kenwaytis/cosmos/releases/latest) · [Upgrade and limitations](RELEASE.md)
+**v0.6.9 · [Unified workspace](docs/workspace-lab/native.png) and interactive agent runtime** — [Setup, capabilities, SSH grants and real verification](docs/runtime.md). A single conversation can use Cosmos Cell, Pi, Codex and Claude Code. Upgrade Desktop and Hosts together (protocol v4). [Stable downloads](https://github.com/kenwaytis/cosmos/releases/latest) · [Upgrade and limitations](RELEASE.md)
 
 **Run coding agents from a native desktop app or the command line, locally or over SSH.** Start a task in the desktop app, close the window, and follow the same session from a terminal. The host runs alongside your checkout and keeps the conversation, tool results and queued work in one append-only JSONL file per session. No cloud coordinator is required.
 
@@ -56,7 +56,7 @@ If tasks are running, retry when ready or cancel. **Force upgrade** / **Force un
 - The right-edge marks in chat jump to user messages on the current branch. Hover for previews; scroll the rail independently for longer histories.
 - **New session** (Ctrl/⌘ + N) opens the current or last project’s existing draft; no Host session until the first send. Use the **+** next to a Host to choose another directory.
 
-Update Desktop, CLI and Hosts together. Cosmos 0.6.7 uses protocol v4 and log v2; older clients cannot answer questions. Rename extensions called `ask_user` before upgrading. [Release notes](RELEASE.md)
+Update Desktop, CLI and Hosts together. Cosmos 0.6.9 uses protocol v4 and log v2; older clients cannot answer questions. Rename extensions called `ask_user` before upgrading. [Release notes](RELEASE.md)
 
 ## v0.4.1 · OpenAI subscription prompt caching
 
@@ -99,7 +99,7 @@ You should see `hello` in the session history. For a remote Windows or Linux hos
 ## Working with sessions
 
 - **Monitor projects.** Projects are grouped by host. Active sessions float to the top of Overview. Dispatch a prompt to several projects, inspect their progress, or switch without losing your draft.
-- **Control a running session.** Enter queues a follow-up; Ctrl/Cmd + Enter steers at a tool boundary. Stop leaves pending work intact. Fork at a message, change models, summarize context, or search the original transcript.
+- **Control a running session.** Enter sends at the next step; Ctrl/Cmd + Enter queues work for after completion. Swap them in Settings → General → Conversations. Hover to recall, change timing or remove a pending message. ↑ in an empty editor recalls your latest queued message. Esc stops the run and preserves pending work. Unsupported adapters show only **After completion**. Fork at a message, change models, summarize context, or search the original transcript.
 - **Seven built-in tools.** `ask_user`, `read`, `write`, `edit`, `shell`, `web_search`, `web_fetch`. The last two use DeepSeek standalone APIs, regardless of the selected model. Add capabilities with executable extensions, Markdown skills, host and project instructions. GUI actions can fill the composer or open a native output panel.
 - **Choose a provider.** Experimental OpenAI sign-in, DeepSeek API, OpenAI Responses or Chat Completions-compatible streaming servers, Anthropic Messages and local servers. Configure full URLs, environment keys, additional headers and provider-specific JSON.
 
@@ -123,6 +123,12 @@ Each host authenticates independently. Use **Model center** for the selected mac
 2. For DeepSeek models or web tools, enter a DeepSeek API key and choose **Save key**. This takes precedence over `DEEPSEEK_API_KEY` on the host. Web requests are separately billed, including when a different model invokes them. Search sends the query and Fetch sends the URL to DeepSeek. Web content is untrusted.
 3. Open a folder. Use the composer to select a model, supported reasoning level and images. Model changes take effect on the next turn. Switching providers can send the conversation and previous tool results to the new provider; start a new session if that history must stay private. Branches share immutable ancestors in the same session. **Settings → General → Language** overrides system detection (English, 简体中文, 繁體中文, 日本語); `COSMOS_LANG` overrides CLI display. Identifiers, JSON and conversation language are independent of UI language.
 
+### Images and links in chat
+
+Attachments, expanded `read` image results and Markdown images such as `![chart](reports/chart.png)` fit the conversation column. Click an image to enlarge it; click again or press Esc to close. Workspace images must resolve inside the session project. **Public HTTP(S) images load automatically from Desktop**, so the image server can see your IP and the requested URL even in an SSH session. Previews support PNG, JPEG, GIF and WebP (first frame, up to 8 MiB and 24 megapixels).
+
+HTTP(S) links open in your default browser. Click a Markdown file link, a path such as `src/main.rs:42` or a filename in inline code to open it in the local default application. Relative paths start at the session project. Directories open in the file manager. Line suffixes are removed, not passed to an editor. In SSH sessions clicking a path copies it instead of opening a matching local file.
+
 ### Configuration and CLI
 
 Open **Settings** with the gear or Ctrl/⌘ + comma. Search across all five pages with Ctrl/⌘ + F while settings are open. Desktop preferences are saved immediately. **Hosts & connections** manages SSH destinations; new destinations connect on save; reopen Cosmos after edits or removals. **General → Configuration file → Open folder location** opens the local configuration directory in the system file manager. Use an external editor for additional models and extensions. Use `api = "responses"` for an API-key Responses endpoint or `vision = true` for image-capable Chat Completions. The first configured model normally supplies the initial default; the host preference takes precedence. Set `key_env` to an environment variable **name**, never its value. `cosmos reload` rereads TOML; use `cosmos refresh` to rediscover providers. Changing the daemon environment requires an idle `cosmos shutdown` and relaunch. A model is not needed for `!` commands. For manual upgrades (including ZIP and SSH), close old clients and shut down the idle Host before replacing binaries. See [protocol v4](docs/architecture.md#wire-contract-v4).
@@ -139,6 +145,7 @@ cosmos run --model Local 'Inspect this checkout and explain the test entry point
 cosmos run --detach 'Investigate the failing tests. Do not edit yet.'
 cosmos ls
 cosmos watch SESSION_ID
+# CLI scripts still default to follow-up; opt in to next-step delivery.
 cosmos send SESSION_ID --steer 'Focus on the parser first.'
 cosmos export SESSION_ID > transcript.md
 ```

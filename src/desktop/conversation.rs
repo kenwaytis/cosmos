@@ -1,4 +1,5 @@
 use super::*;
+use crate::media::Source;
 use crate::timeline::{Part, Phase, Tool, single_line};
 use serde_json::Value;
 #[path = "question_view.rs"]
@@ -81,7 +82,7 @@ impl Desk {
                         line = line.child(
                             self.details(cx)
                                 .child(self.copy_header(ix, "thought", "Thinking", thought, cx))
-                                .child(self.markdown(ix, "thought", thought)),
+                                .child(self.markdown(ix, "thought", thought, cx)),
                         );
                     }
                     line
@@ -144,17 +145,32 @@ impl Desk {
             return details;
         }
         let mut details = self.details(cx);
+        #[derive(serde::Deserialize)]
+        struct DisplayArgs {
+            path: Option<String>,
+            command: Option<String>,
+        }
         let args = tool
             .raw
-            .filter(|_| tool.name == "shell")
-            .and_then(|s| serde_json::from_str::<Value>(s).ok());
-        if let Some(cmd) = tool
-            .command
-            .or_else(|| args.as_ref()?.get("command")?.as_str())
-        {
+            .filter(|_| matches!(tool.name, "shell" | "read" | "write" | "edit"))
+            .and_then(|s| serde_json::from_str::<DisplayArgs>(s).ok());
+        if let Some(cmd) = tool.command.or_else(|| args.as_ref()?.command.as_deref()) {
             details = details
                 .child(self.copy_header(ix, "command", "Command", cmd, cx))
                 .child(text_block(cmd));
+        }
+        if matches!(tool.name, "read" | "write" | "edit")
+            && let Some(path) = args.and_then(|a| a.path)
+            && matches!(targets::parse(&path), Some(targets::Target::Path(_)))
+        {
+            details = details.child(
+                label(path.clone(), cx.ink().accent.text)
+                    .id(("tool-path", ix))
+                    .truncate()
+                    .cursor_pointer()
+                    .hover(|d| d.underline())
+                    .on_click(cx.listener(move |d, _, _, cx| d.open_target(&path, cx))),
+            );
         }
         if let Some(raw) = tool.raw {
             details = details
@@ -190,6 +206,12 @@ impl Desk {
             details = details
                 .child(output)
                 .child(self.tool_output(ix, tool.name, text, tool.phase, cx));
+        }
+        if let Part::Tool {
+            result: Some(n), ..
+        } = self.timeline.rows[ix].part
+        {
+            details = self.attachments(details, &self.data().entries[n], cx);
         }
         details
     }
@@ -280,18 +302,89 @@ impl Desk {
             .child(grow())
             .child(self.button((key, ix), I::Copy, "", Do::Copy(text.to_owned()), cx))
     }
-    fn markdown(&self, ix: usize, key: &str, text: &str) -> Div {
-        div().w_full().min_w_0().overflow_hidden().child(
-            TextView::markdown(
-                format!("{key}-{}-{}-{ix}", self.host, self.id),
-                text.to_owned(),
-            )
+    fn attachments(&self, mut item: Div, e: &Entry, cx: &Context<Self>) -> Div {
+        let n = e.data["images"].as_array().map_or(0, Vec::len);
+        for index in 0..n {
+            let src = Source::Host(
+                self.host,
+                self.id.clone(),
+                cosmos_agent::ImageRef::Attachment { node: e.id, index },
+            );
+            let color = cx.ink().foreground.muted;
+            item = item.child(
+                img(Self::picture(Some(src.clone()), cx.weak_entity()))
+                    .id(format!("attachment-{}-{index}", e.id))
+                    .max_w_full()
+                    .object_fit(ObjectFit::Contain)
+                    .cursor_pointer()
+                    .with_loading(move || label(tr("Image"), color).into_any_element())
+                    .with_fallback(move || {
+                        label(tr("Invalid or oversized image"), color).into_any_element()
+                    })
+                    .on_click(cx.listener(move |d, _, _, cx| d.zoom(&src, cx))),
+            );
+        }
+        item
+    }
+    fn markdown(&self, ix: usize, key: &str, text: &str, cx: &Context<Self>) -> Div {
+        let host = self.host;
+        let id = self.id.clone();
+        let view = cx.weak_entity();
+        let desk = view.clone();
+        let doc = self.documents.get(text);
+        let images = doc
+            .images
+            .into_iter()
+            .map(|url| Source::markdown(host, &id, &url))
+            .collect::<Vec<_>>();
+        let session = id.clone();
+        let row_id = format!("{key}-{host}-{id}-{ix}");
+        let configure = move |body: gpui_component::text::TextView| {
+            body.image_source(move |uri| {
+                Self::picture(Source::markdown(host, &id, uri.as_ref()), view.clone())
+            })
+            .link(|link, _| {
+                (link.url.starts_with("cosmos-zoom:") || targets::parse(&link.url).is_some())
+                    .then(|| link.clone())
+            })
+            .on_link_click(move |url, event, _, cx| {
+                if event.is_right_click() {
+                    return;
+                }
+                let _ = desk.update(cx, |d, cx| {
+                    if host != d.host || session != d.id {
+                        return;
+                    }
+                    if let Some(i) = url
+                        .strip_prefix("cosmos-zoom:")
+                        .and_then(|n| n.parse::<usize>().ok())
+                    {
+                        if let Some(Some(src)) = images.get(i) {
+                            d.zoom(src, cx);
+                        }
+                    } else {
+                        d.open_target(url, cx);
+                    }
+                });
+            })
             .selectable(true)
             .w_full()
-            .min_w_0(),
-        )
+            .min_w_0()
+        };
+        div()
+            .w_full()
+            .min_w_0()
+            .overflow_hidden()
+            .child(self.markdown_rows.view(ix, row_id, doc.text, configure))
     }
-    fn tool_output(&self, ix: usize, name: &str, text: &str, phase: Phase, cx: &App) -> AnyElement {
+    fn tool_output(
+        &self,
+        ix: usize,
+        name: &str,
+        text: &str,
+        phase: Phase,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let p = cx.ink();
         if phase == Phase::Done {
             if name == "web_search"
@@ -332,7 +425,7 @@ impl Desk {
                 return rows.into_any_element();
             }
             if name == "web_fetch" {
-                return self.markdown(ix, "fetch", text).into_any_element();
+                return self.markdown(ix, "fetch", text, cx).into_any_element();
             }
             if matches!(name, "edit" | "write") {
                 return col()
@@ -446,13 +539,12 @@ impl Desk {
             .gap_1()
             .child(head)
             .when(user, |d| d.items_end());
-        if let Some(n) = e.data["images"].as_array().map(Vec::len).filter(|n| *n > 0) {
-            item = item.child(label(format!("{} × {n}", tr("Image")), p.accent.text));
-        }
+        item = self.attachments(item, e, cx);
         if matches!(kind, "assistant" | "summary")
             || kind == "partial" && e.data["blocks"].is_array()
         {
-            item.child(self.markdown(ix, "body", text)).child(actions)
+            item.child(self.markdown(ix, "body", text, cx))
+                .child(actions)
         } else {
             let body = div()
                 .min_w_0()
@@ -463,10 +555,12 @@ impl Desk {
                 .when(matches!(kind, "command" | "output"), |d| {
                     d.font_family(mono()).text_size(px(13.))
                 })
-                .child(if matches!(kind, "error" | "notice") {
-                    diagnostic(text)
+                .child(if user && text.contains(['/', '\\', '`', ']']) {
+                    self.markdown(ix, "user", text, cx).into_any_element()
+                } else if matches!(kind, "error" | "notice") {
+                    diagnostic(text).into_any_element()
                 } else {
-                    text.to_owned()
+                    text.to_owned().into_any_element()
                 });
             if user {
                 item.child(

@@ -1,0 +1,1790 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Cosmos · 工作区设计预览</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      font:
+        14px/1.5 Inter,
+        "Segoe UI",
+        "Microsoft YaHei",
+        "Noto Sans CJK SC",
+        sans-serif;
+      color: #292827;
+      background: #fff;
+    }
+    button,
+    textarea,
+    input {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: none;
+    }
+    button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      cursor: pointer;
+      padding: 7px 10px;
+      border-radius: 8px;
+      white-space: nowrap;
+    }
+    button:hover {
+      background: var(--hover, #0001);
+    }
+    button:focus-visible {
+      outline: 2px solid currentColor;
+    }
+    svg {
+      width: 17px;
+      height: 17px;
+      flex: none;
+      vertical-align: middle;
+    }
+    strong {
+      font-weight: 600;
+    }
+    small {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    [hidden] {
+      display: none !important;
+    }
+    #app {
+      --shell: #f3f2ef;
+      --paper: #fff;
+      --ink: #292827;
+      --muted: #797975;
+      --accent: #bf502e;
+      --soft: #f9e5da;
+      --line: #e6e4df;
+      --hover: #0000000a;
+      --box: var(--paper);
+      --width: 258px;
+      --gap: 12px;
+      --radius: 20px;
+      height: calc(100dvh - 62px);
+      display: grid;
+      grid-template: "head head" 52px "side page" 1fr / var(--width) 1fr;
+      background: var(--shell);
+      color: var(--ink);
+      overflow: hidden;
+      position: relative;
+    }
+    header,
+    nav,
+    footer,
+    .row,
+    .tools,
+    .bar,
+    .top,
+    .choices {
+      display: flex;
+      align-items: center;
+    }
+    header {
+      grid-area: head;
+      justify-content: space-between;
+      padding: 0 7px 0 20px;
+    }
+    header .row {
+      gap: 10px;
+      font-size: 19px;
+      letter-spacing: -0.6px;
+    }
+    header button {
+      width: 43px;
+      color: var(--muted);
+    }
+    header .bar button:last-child:hover {
+      background: #cd493d;
+      color: white;
+    }
+    .logo {
+      width: 26px;
+      height: 26px;
+    }
+    #toggle {
+      margin-left: calc(var(--width) - 164px);
+      width: 32px;
+    }
+    aside {
+      grid-area: side;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      padding: 9px 14px 16px;
+      gap: 5px;
+    }
+    aside button {
+      width: 100%;
+      justify-content: start;
+      min-height: 37px;
+      gap: 11px;
+      text-align: left;
+    }
+    aside button small {
+      margin-left: auto;
+    }
+    #new {
+      background: var(--accent);
+      color: white;
+      font-weight: 500;
+      height: 40px;
+      margin-bottom: 3px;
+    }
+    #new small {
+      color: inherit;
+      opacity: 0.85;
+    }
+    #new:hover,
+    .send:hover {
+      filter: brightness(1.1);
+    }
+    #tree {
+      flex: 1;
+      overflow: auto;
+      scrollbar-width: thin;
+      margin: 10px -3px;
+      padding: 0 3px;
+    }
+    .group {
+      color: var(--muted);
+      padding: 12px 10px 6px;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .group svg {
+      margin-left: auto;
+    }
+    .group i,
+    .status i {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #50a17e;
+    }
+    .folder {
+      font-weight: 550;
+    }
+    .folder svg:last-child {
+      margin-left: auto;
+      color: var(--muted);
+      width: 14px;
+    }
+    .session {
+      font-size: 13px;
+      padding-left: 20px;
+      color: color-mix(in srgb, var(--ink) 82%, var(--paper));
+      gap: 8px;
+    }
+    .session svg {
+      width: 14px;
+      color: var(--muted);
+    }
+    .session span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .session.active {
+      background: var(--soft);
+      color: var(--accent);
+    }
+    .bottom {
+      margin-top: auto;
+    }
+    #find {
+      width: 100%;
+      background: var(--paper);
+      border-radius: 8px;
+      padding: 9px;
+    }
+    main {
+      grid-area: page;
+      min-width: 0;
+      min-height: 0;
+      margin: 0 var(--gap) var(--gap) 0;
+      border-radius: var(--radius);
+      background: var(--paper);
+      box-shadow: 0 1px 4px #3023110a;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      overflow: auto;
+    }
+    .top {
+      justify-content: space-between;
+      padding: 15px 21px;
+      min-height: 61px;
+      gap: 8px;
+    }
+    .top > span {
+      flex: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .top button {
+      color: var(--muted);
+      padding: 7px;
+    }
+    .top svg {
+      width: 18px;
+      height: 18px;
+    }
+    .project {
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--ink) !important;
+    }
+    .project svg:last-child,
+    .tools button svg:last-child:not(:first-child) {
+      width: 13px;
+    }
+    .desk {
+      width: min(740px, 86%);
+      margin: auto;
+      text-align: center;
+      padding: 12px 0 8vh;
+    }
+    .planet {
+      width: 144px;
+      height: 96px;
+      color: var(--accent);
+    }
+    h1 {
+      font-size: clamp(26px, 2.4vw, 36px);
+      font-weight: 600;
+      letter-spacing: -1px;
+      margin: 11px 0 31px;
+    }
+    .composer {
+      background: var(--box);
+      border: 1px solid color-mix(in srgb, var(--line) 80%, var(--muted));
+      border-radius: 21px;
+      padding: 16px 14px 12px;
+      box-shadow:
+        0 5px 19px #4737210d,
+        0 1px 4px #37220a09;
+    }
+    .composer:focus-within {
+      border-color: var(--accent);
+    }
+    textarea {
+      display: block;
+      resize: none;
+      padding: 2px 6px;
+      width: 100%;
+      outline: 0;
+      height: 78px;
+      font-size: 15px;
+    }
+    textarea::placeholder {
+      color: var(--muted);
+    }
+    .tools {
+      gap: 3px;
+    }
+    .tools button {
+      font-size: 13px;
+      padding: 8px;
+      gap: 7px;
+    }
+    .tools .send {
+      background: var(--accent);
+      color: white;
+      border-radius: 12px;
+      width: 36px;
+      height: 36px;
+      margin-left: 6px;
+    }
+    .send svg {
+      width: 20px;
+      height: 20px;
+    }
+    .tools button:first-child svg {
+      width: 20px;
+      height: 20px;
+    }
+    .tools #agent {
+      margin-left: auto;
+      color: var(--muted);
+    }
+    .choices {
+      margin-top: 20px;
+      justify-content: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .choices button {
+      border: 1px solid var(--line);
+      border-radius: 30px;
+      font-size: 13px;
+      padding: 8px 15px;
+      color: color-mix(in srgb, var(--ink) 80%, var(--paper));
+    }
+    .choices svg {
+      color: var(--accent);
+      width: 16px;
+    }
+    .status {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 14px 25px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .status span {
+      margin-left: auto;
+    }
+    .status svg {
+      width: 14px;
+    }
+    #messages {
+      text-align: left;
+      overflow: auto;
+      min-height: 80px;
+      flex: 1;
+      line-height: 1.85;
+      padding: 16px 5px;
+    }
+    #messages p {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    #messages .request {
+      background: var(--shell);
+      border-radius: 14px;
+      padding: 13px 18px;
+      margin: 0 0 30px auto;
+      width: fit-content;
+      max-width: 85%;
+    }
+    #messages details {
+      padding: 10px 14px;
+      background: var(--shell);
+      border-radius: 9px;
+      margin: 14px 0;
+    }
+    summary {
+      cursor: pointer;
+    }
+    .chat .desk {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-height: 0;
+      padding-bottom: 0;
+      gap: 15px;
+    }
+    .chat .choices,
+    .chat .hero,
+    #app:not(.chat) #messages {
+      display: none;
+    }
+    #app.fold {
+      grid-template-columns: 0 1fr;
+    }
+    .fold aside {
+      display: none;
+    }
+    .fold main {
+      margin-left: var(--gap);
+    }
+    footer {
+      height: 62px;
+      border-top: 1px solid #e5e5e5;
+      justify-content: center;
+      gap: 22px;
+      font-size: 13px;
+    }
+    footer b {
+      min-width: 120px;
+    }
+    nav {
+      gap: 4px;
+    }
+    nav button {
+      font-size: 12px;
+      width: 34px;
+      height: 32px;
+      color: #656565;
+    }
+    nav .chosen {
+      background: #292827;
+      color: white;
+    }
+    footer > button {
+      border: 1px solid #e3e3e3;
+    }
+    dialog {
+      border: 0;
+      border-radius: 20px;
+      color: #292827;
+      padding: 24px;
+      width: min(900px, 94%);
+      box-shadow: 0 22px 80px #0002;
+    }
+    dialog::backdrop {
+      background: #16162266;
+      backdrop-filter: blur(5px);
+    }
+    dialog .row {
+      justify-content: space-between;
+      margin-bottom: 18px;
+      font-size: 17px;
+    }
+    #grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+      gap: 12px;
+    }
+    #grid button {
+      display: block;
+      text-align: left;
+      white-space: normal;
+      border: 1px solid #ddd;
+      padding: 10px;
+    }
+    #grid small {
+      display: block;
+      color: #777;
+      margin-top: 5px;
+    }
+    #grid .chosen {
+      border-color: #bf502e;
+    }
+    #grid svg {
+      width: 100%;
+      height: auto;
+      margin-bottom: 10px;
+    }
+    #popup {
+      position: fixed;
+      z-index: 4;
+      padding: 5px;
+      background: var(--box);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      box-shadow: 0 6px 30px #0002;
+      min-width: 155px;
+    }
+    #popup button {
+      display: flex;
+      width: 100%;
+      justify-content: start;
+    }
+    #toast {
+      position: absolute;
+      bottom: 15px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--ink);
+      color: var(--paper);
+      padding: 9px 16px;
+      border-radius: 12px;
+      z-index: 6;
+    }
+    /* Shared surfaces and optional navigation regions. */
+    #rail,
+    #tabs,
+    #recent,
+    #context,
+    #dock {
+      display: none;
+    }
+    #rail,
+    #tabs,
+    #recent,
+    #context,
+    #dock,
+    aside {
+      min-width: 0;
+    }
+    #tabs,
+    #dock {
+      align-items: center;
+      gap: 5px;
+      overflow: auto;
+      scrollbar-width: thin;
+    }
+    #tabs button,
+    #dock button {
+      flex-shrink: 0;
+    }
+    #tabs button.selected,
+    #rail button.selected {
+      background: var(--paper);
+      color: var(--accent);
+    }
+    #rail {
+      grid-area: rail;
+      flex-direction: column;
+      gap: 10px;
+      padding: 10px;
+    }
+    #rail button {
+      height: 42px;
+      border-radius: 13px;
+      font-weight: 600;
+    }
+    #rail button:last-child {
+      margin-top: auto;
+    }
+    #recent {
+      text-align: left;
+      margin-top: 28px;
+    }
+    #recent > strong,
+    #context strong {
+      display: block;
+      margin: 0 0 10px 6px;
+    }
+    #recent .session {
+      width: 100%;
+      justify-content: start;
+      padding: 12px;
+      gap: 12px;
+    }
+    #recent small {
+      margin-left: auto;
+    }
+    #context {
+      grid-area: context;
+      flex-direction: column;
+      padding: 18px;
+      overflow: auto;
+      gap: 10px;
+    }
+    #context section {
+      padding: 14px 10px;
+      background: var(--paper);
+      border-radius: 16px;
+    }
+    #context button {
+      justify-content: start;
+      width: 100%;
+    }
+    #context .file {
+      padding: 6px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+    }
+    #context .file small {
+      margin-left: auto;
+    }
+    #dock {
+      grid-area: dock;
+      justify-self: center;
+      background: var(--paper);
+      padding: 6px 12px;
+      border-radius: 20px;
+      box-shadow: 0 3px 14px #30231110;
+      margin: 0 10px 10px;
+      max-width: 96vw;
+    }
+    #dock button:first-child {
+      background: var(--accent);
+      color: white;
+    }
+    @media (min-width: 761px) {
+      /* 02. Invert containment: navigation is a floating card on a single canvas. */
+      [data-v="2"] aside {
+        margin: 0 0 16px 16px;
+        background: var(--paper);
+        border-radius: 22px;
+        box-shadow: 0 7px 22px #30231110;
+        padding-top: 15px;
+      }
+      :is([data-v="2"], [data-v="6"], [data-v="9"]) main {
+        background: none;
+        box-shadow: none;
+      }
+      [data-v="2"]:not(.chat) .hero {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        margin-bottom: 24px;
+      }
+      [data-v="2"] h1 {
+        margin: 0;
+      }
+      [data-v="2"] .planet {
+        width: 92px;
+      }
+      [data-v="2"] .top {
+        margin: 0 24px;
+        background: var(--paper);
+        border-radius: 32px;
+        min-height: 46px;
+        padding: 4px 14px;
+        flex: none;
+      }
+      [data-v="2"] .choices button {
+        background: var(--paper);
+      }
+      /* 03. Project switcher runs horizontally above a full-width page. */
+      #app[data-v="3"] {
+        grid-template: "head" 52px "side" auto "page" 1fr / 1fr;
+      }
+      [data-v="3"] aside,
+      [data-v="3"] #tree,
+      [data-v="3"] .bottom {
+        flex-direction: row;
+        align-items: center;
+        margin: 0;
+        gap: 8px;
+        overflow: auto;
+      }
+      [data-v="3"] aside {
+        padding: 6px 22px 12px;
+      }
+      [data-v="3"] #tree,
+      [data-v="3"] .bottom {
+        display: flex;
+      }
+      [data-v="3"] #tree > div,
+      [data-v="3"] aside small {
+        display: none;
+      }
+      [data-v="3"] aside button {
+        width: auto;
+        flex: none;
+      }
+      [data-v="3"] #new {
+        margin: 0 10px 0 0;
+      }
+      [data-v="3"] #find {
+        width: 140px;
+      }
+      [data-v="3"] main {
+        margin-left: 12px;
+      }
+      [data-v="3"] .choices button {
+        flex: 1;
+        padding: 20px 10px;
+        background: var(--shell);
+        border: 0;
+        border-radius: 12px;
+      }
+      [data-v="3"] .folder {
+        background: var(--paper);
+        padding: 6px 15px;
+      }
+      [data-v="3"]
+        #tree:has(.session:not([hidden]))
+        .folder:has(+ div:not(:has(.session:not([hidden])))) {
+        display: none;
+      }
+      /* 04. Slim rail; history lives in the page, drawer is optional. */
+      #app[data-v="4"] {
+        grid-template: "head head" 52px "rail page" 1fr / 64px 1fr;
+      }
+      :is([data-v="4"], [data-v="5"]) #rail {
+        display: flex;
+      }
+      #app:is([data-v="4"], [data-v="6"], [data-v="7"], [data-v="8"]) aside {
+        position: absolute;
+        grid-area: auto;
+        inset: 52px auto 12px 10px;
+        width: 260px;
+        background: var(--paper);
+        border-radius: 18px;
+        box-shadow: 0 6px 34px #30231122;
+        z-index: 2;
+        padding-top: 14px;
+      }
+      #app[data-v="4"] aside {
+        left: 66px;
+      }
+      [data-v="4"]:not(.chat) #recent,
+      [data-v="6"]:not(.chat) #recent {
+        display: block;
+      }
+      :is([data-v="4"], [data-v="6"], [data-v="8"], [data-v="10"]) .hero {
+        text-align: left;
+      }
+      :is([data-v="4"], [data-v="6"], [data-v="8"], [data-v="10"]) .planet {
+        display: none;
+      }
+      [data-v="4"] #recent button {
+        border-bottom: 1px solid var(--line);
+        border-radius: 0;
+      }
+      [data-v="4"] .choices {
+        justify-content: start;
+      }
+      [data-v="4"] .desk,
+      [data-v="6"] .desk {
+        padding-bottom: 2vh;
+      }
+      /* 05. Project index and filtered session list have independent columns. */
+      #app[data-v="5"] {
+        grid-template: "head head head" 52px "rail side page" 1fr / 64px 230px 1fr;
+      }
+      #app[data-v="5"].fold {
+        grid-template-columns: 64px 0 1fr;
+      }
+      [data-v="5"] aside {
+        background: var(--paper);
+        border-radius: 18px;
+        margin: 0 10px 12px 0;
+        padding: 14px 10px;
+      }
+      [data-v="5"] #tree .group,
+      [data-v="5"] #tree .folder:not(.current),
+      [data-v="5"] #tree .folder:not(.current) + div {
+        display: none;
+      }
+      [data-v="5"] .session {
+        padding-left: 10px;
+      }
+      [data-v="5"] .choices button {
+        border: none;
+      }
+      /* 06. Home dashboard; recent sessions are the primary navigation. */
+      #app:is([data-v="6"], [data-v="7"], [data-v="8"]) {
+        grid-template-columns: 0 1fr;
+      }
+      [data-v="6"] .desk {
+        width: min(970px, 91%);
+      }
+      [data-v="6"]:not(.chat) .desk {
+        display: grid;
+        grid-template-columns: 1fr 26%;
+        gap: 16px;
+        text-align: left;
+      }
+      [data-v="6"] .hero,
+      [data-v="6"] #recent {
+        grid-column: span 2;
+      }
+      [data-v="6"] h1 {
+        margin: 0;
+      }
+      [data-v="6"] .choices {
+        flex-direction: column;
+        align-items: stretch;
+        margin: 0;
+      }
+      [data-v="6"] .choices button {
+        justify-content: start;
+        flex: 1;
+        border: 0;
+        background: var(--paper);
+        border-radius: 14px;
+      }
+      [data-v="6"]:not(.chat) #recent {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 12px;
+      }
+      [data-v="6"] #recent strong {
+        grid-column: 1/-1;
+        margin: 0;
+      }
+      [data-v="6"] #recent button {
+        padding: 20px;
+        background: var(--paper);
+        border-radius: 16px;
+        display: grid;
+        grid-template-columns: auto 1fr;
+        justify-items: start;
+      }
+      [data-v="6"] #recent small {
+        grid-column: 2;
+        margin: 0;
+      }
+      [data-v="6"] #recent button:hover,
+      [data-v="6"] .choices button:hover {
+        background: var(--soft);
+      }
+      [data-v="6"].chat #recent {
+        display: flex;
+        order: -1;
+        align-items: center;
+        gap: 8px;
+        margin-top: 0;
+        overflow: auto;
+        flex: none;
+      }
+      [data-v="6"].chat #recent strong {
+        margin: 0;
+        white-space: nowrap;
+      }
+      [data-v="6"].chat #recent button {
+        padding: 9px 14px;
+        display: flex;
+        width: auto;
+        flex: none;
+      }
+      [data-v="6"].chat #recent button.active {
+        background: var(--soft);
+      }
+      [data-v="6"].chat #recent small {
+        display: none;
+      }
+      /* 07. Bottom app navigation and a temporary drawer. */
+      #app[data-v="7"] {
+        grid-template: "head" 52px "page" 1fr "dock" auto / 1fr;
+      }
+      [data-v="7"] #dock {
+        display: flex;
+      }
+      #app[data-v="7"] aside {
+        bottom: 76px;
+      }
+      :is([data-v="7"], [data-v="8"]) main {
+        margin-left: 12px;
+      }
+      [data-v="7"] .composer {
+        display: flex;
+        align-items: center;
+        padding: 9px 14px;
+        border-radius: 32px;
+      }
+      [data-v="7"] textarea {
+        height: 36px;
+        padding-top: 7px;
+        flex: 1;
+        min-width: 0;
+      }
+      [data-v="7"] .desk {
+        width: min(880px, 94%);
+      }
+      /* 08. Session tabs and a persistent project inspector. */
+      #app[data-v="8"] {
+        grid-template: "head head" 52px "tabs tabs" auto "page context" 1fr / 1fr 238px;
+      }
+      [data-v="8"] #tabs {
+        grid-area: tabs;
+        display: flex;
+        padding: 0 14px;
+      }
+      [data-v="8"] #tabs button {
+        padding: 11px 16px;
+        border-radius: 14px 14px 0 0;
+      }
+      [data-v="8"] main {
+        margin-right: 0;
+        border-top-left-radius: 0;
+      }
+      [data-v="8"] #context {
+        display: flex;
+        padding: 0 12px 12px;
+      }
+      [data-v="8"] .choices {
+        justify-content: start;
+      }
+      /* 09. Flat chronological history and a fixed writing dock. */
+      [data-v="9"] aside {
+        padding-top: 16px;
+      }
+      [data-v="9"] #tree .group,
+      [data-v="9"] .folder {
+        display: none;
+      }
+      [data-v="9"] #tree > div:not(.group) {
+        display: block !important;
+      }
+      [data-v="9"] .session {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        padding: 10px 12px;
+        gap: 4px;
+        width: 100%;
+        background: var(--paper);
+        margin-bottom: 7px;
+        border-radius: 12px;
+      }
+      [data-v="9"] .session.active,
+      [data-v="9"] .session:hover {
+        background: var(--soft);
+      }
+      [data-v="9"] .session:after {
+        content: attr(data-project);
+        font-size: 12px;
+        color: var(--muted);
+      }
+      [data-v="9"] .session svg {
+        display: none;
+      }
+      [data-v="9"] .desk {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        justify-content: center;
+        padding-bottom: 0;
+        min-height: 0;
+        width: 94%;
+      }
+      [data-v="9"] .hero {
+        margin: auto 0 0;
+      }
+      [data-v="9"] .choices {
+        margin: 0 0 auto;
+        order: 1;
+      }
+      [data-v="9"] .composer {
+        order: 2;
+        margin-top: 20px;
+      }
+      [data-v="9"] textarea {
+        height: 54px;
+      }
+      /* 10. Editor and response sit side by side, with the library on the right. */
+      #app[data-v="10"] {
+        grid-template: "head head" 52px "page side" 1fr / 1fr 247px;
+      }
+      #app[data-v="10"].fold {
+        grid-template-columns: 1fr 0;
+      }
+      [data-v="10"] main {
+        margin-left: 12px;
+        margin-right: 0;
+      }
+      [data-v="10"] .desk {
+        width: 90%;
+        display: grid;
+        grid-template-columns: 1fr 36%;
+        gap: 24px;
+        text-align: left;
+        padding: 0;
+      }
+      [data-v="10"] .hero {
+        grid-column: span 2;
+      }
+      [data-v="10"] h1 {
+        margin: 0;
+      }
+      [data-v="10"] .choices {
+        flex-direction: column;
+        align-items: stretch;
+        margin: 0;
+      }
+      [data-v="10"] .choices button {
+        padding: 20px;
+        justify-content: start;
+        border-radius: 14px;
+        flex: 1;
+      }
+      [data-v="10"] .composer {
+        display: flex;
+        flex-direction: column;
+        min-height: 278px;
+      }
+      [data-v="10"] textarea {
+        flex: 1;
+      }
+      [data-v="10"].chat .desk {
+        grid-template-columns: 40% 1fr;
+        grid-template-rows: minmax(0, 1fr);
+        padding: 14px 0;
+      }
+      [data-v="10"] #messages {
+        grid-column: 2;
+        grid-row: 1;
+      }
+      [data-v="10"] .tools {
+        flex-wrap: wrap;
+      }
+      [data-v="10"] .send {
+        margin-left: auto;
+      }
+    }
+    @media (max-height: 700px) {
+      #app .planet {
+        height: 58px;
+        width: 92px;
+      }
+      #app h1 {
+        font-size: 26px;
+        margin: 6px 0 16px;
+      }
+      #app .desk {
+        padding: 0;
+      }
+      #app textarea {
+        height: 52px;
+      }
+      .status {
+        padding: 8px 20px;
+      }
+    }
+    @media (max-width: 960px) {
+      #app {
+        --width: 215px;
+      }
+      footer {
+        gap: 8px;
+      }
+      nav button {
+        width: 26px;
+      }
+      .desk {
+        width: 92%;
+      }
+      .choices {
+        gap: 4px;
+      }
+      .choices button {
+        padding: 6px;
+      }
+    }
+    @media (max-width: 760px) {
+      #app aside {
+        position: absolute;
+        inset: 52px auto 0 0;
+        grid-area: auto;
+        width: 245px;
+        background: var(--shell);
+        z-index: 2;
+        box-shadow: 6px 0 14px #0001;
+        margin: 0;
+      }
+      #app main {
+        grid-column: 1/-1;
+        margin: 0 7px 7px;
+      }
+      nav button:not(.chosen):not(:first-child):not(:last-child) {
+        display: none;
+      }
+      nav .chosen {
+        display: none;
+      }
+      footer b {
+        min-width: 0;
+      }
+      footer button {
+        padding: 6px;
+        font-size: 12px;
+      }
+      header {
+        padding-left: 12px;
+      }
+      header button {
+        width: 32px;
+      }
+      #toggle {
+        margin-left: 4px;
+      }
+      #app .choices button {
+        padding: 6px;
+        font-size: 12px;
+      }
+      #app .tools button {
+        padding: 6px;
+        gap: 3px;
+        font-size: 12px;
+      }
+      #agent svg:first-child,
+      .choices svg {
+        display: none;
+      }
+      .composer {
+        padding: 11px 7px;
+      }
+      .top {
+        padding: 10px;
+      }
+      .desk {
+        width: 94%;
+      }
+      #app h1 {
+        font-size: 24px;
+      }
+      .tools {
+        gap: 0;
+      }
+      #app .send {
+        margin-left: 0;
+      }
+      footer {
+        gap: 4px;
+      }
+      footer > button svg {
+        display: none;
+      }
+    }
+
+    @media (min-width: 761px) {
+      [data-v="5"] aside:has(#find:not([hidden])) #tree .folder,
+      [data-v="5"] aside:has(#find:not([hidden])) #tree .folder + div {
+        display: block;
+      }
+    }
+  </style>
+  <div id="app">
+    <header>
+      <div class="row">
+        <svg
+          class="logo"
+          xmlns="http://www.w3.org/2000/svg"
+          viewBox="0 0 128 128"
+          width="128"
+          height="128"
+        >
+          <rect x="3" y="3" width="122" height="122" rx="32" fill="#b84f2e" />
+          <g
+            fill="none"
+            stroke="#fff2dc"
+            stroke-width="9"
+            stroke-linecap="round"
+          >
+            <path d="M73 25A40 40 0 1 0 103 73" />
+            <path d="M44 64a20 20 0 1 0 20-20" />
+          </g>
+          <path
+            d="M94 17Q95 37 114 38Q95 40 94 59Q92 40 74 38Q92 37 94 17"
+            fill="#fff2dc"
+          />
+        </svg>
+        <strong>Cosmos</strong
+        ><button id="toggle" title="切换侧栏" data-icon="panel"></button>
+      </div>
+      <div class="bar">
+        <button title="最小化" data-icon="minus"></button
+        ><button title="最大化" data-icon="square"></button
+        ><button title="关闭" data-icon="x"></button>
+      </div>
+    </header>
+    <div id="rail"></div>
+    <div id="tabs"></div>
+    <div id="context">
+      <section>
+        <strong>工作区</strong>
+        <div class="file" data-icon="folder" id="contextProject">cosmos</div>
+        <div class="file" data-icon="branch">main</div>
+      </section>
+      <section>
+        <strong>相关文件</strong>
+        <div class="file" data-icon="code">view.rs</div>
+        <div class="file" data-icon="code">main.rs</div>
+      </section>
+      <section id="history"><strong>会话历史</strong></section>
+    </div>
+    <div id="dock">
+      <button data-action="new" data-icon="plus">新建会话</button
+      ><button data-action="toggle" data-icon="panel">会话列表</button
+      ><button data-action="search" data-icon="search">搜索</button
+      ><button data-action="archive" data-icon="archive">归档</button
+      ><button data-action="settings" data-icon="gear">设置</button>
+    </div>
+    <aside>
+      <button id="new" data-icon="plus">新建会话<small>Ctrl N</small></button
+      ><button id="search" data-icon="search">
+        搜索会话<small>Ctrl K</small></button
+      ><input hidden id="find" placeholder="搜索会话…" />
+      <div id="tree"></div>
+      <div class="bottom">
+        <button data-icon="archive" id="archive">归档</button
+        ><button data-icon="gear" id="settings">设置</button>
+      </div>
+    </aside>
+    <main>
+      <div class="top">
+        <button class="project" id="project"></button><span id="title"></span
+        ><button data-icon="tree" title="会话树" id="branches"></button
+        ><button data-icon="dots" title="更多操作" id="more"></button>
+      </div>
+      <section class="desk">
+        <div class="hero">
+          <svg
+            class="planet"
+            viewBox="0 0 160 104"
+            fill="none"
+            aria-hidden="true"
+          >
+            <g transform="rotate(-23 80 52)">
+              <circle cx="80" cy="52" r="36" fill="currentColor" />
+              <g stroke="var(--paper)" opacity=".32" stroke-linecap="round">
+                <path
+                  d="M54 28Q80 37 106 28M48 38Q80 47 112 38M54 76Q80 84 106 76"
+                  stroke-width="3"
+                />
+                <path
+                  d="M59 23Q80 29 101 23M46 43Q80 52 114 43M50 71Q80 80 110 71"
+                />
+              </g>
+              <path
+                d="M45 47C-32 59 192 72 115 47"
+                stroke="var(--paper)"
+                stroke-width="7"
+              />
+              <path
+                d="M46 45C-66 61 226 70 114 45"
+                stroke="currentColor"
+                stroke-width="3.5"
+              />
+            </g>
+            <path
+              fill="currentColor"
+              d="M27 11q1 11 11 12-10 1-11 12-1-11-11-12 10-1 11-12M132 63q1 9 9 10-8 1-9 10-1-9-9-10 8-1 9-10M111 2q0 7 7 8-7 1-7 8-1-7-7-8 6-1 7-8"
+            />
+            <g fill="currentColor">
+              <circle cx="46" cy="12" r="2" />
+              <circle cx="42" cy="88" r="2.5" />
+              <circle cx="146" cy="51" r="2" />
+              <circle cx="12" cy="54" r="1.6" />
+            </g>
+          </svg>
+          <h1>今天想构建什么？</h1>
+        </div>
+        <div id="messages"></div>
+        <div class="composer">
+          <textarea
+            placeholder="描述你想要的修改，或输入 ! 运行命令…"
+            aria-label="输入任务"
+          ></textarea>
+          <div class="tools">
+            <button data-icon="plus" id="attach" title="添加附件"></button
+            ><button data-icon="command" title="快捷指令" id="command"></button
+            ><button id="agent"></button><button id="model"></button
+            ><button class="send" title="发送" data-icon="up"></button>
+          </div>
+        </div>
+        <div class="choices">
+          <button data-icon="code">理解代码库</button
+          ><button data-icon="bug">排查问题</button
+          ><button data-icon="check">审查更改</button>
+        </div>
+        <div id="recent"><strong>最近会话</strong></div>
+      </section>
+      <div class="status">
+        <i></i> 本机 <span data-icon="branch"> main</span>
+      </div>
+    </main>
+    <div id="popup" hidden></div>
+    <div id="toast" hidden></div>
+  </div>
+  <footer>
+    <button id="all" data-icon="grid">全部方案</button><b></b>
+    <nav></nav>
+    <button id="scene" data-icon="chat">查看会话</button>
+  </footer>
+  <dialog>
+    <div class="row">
+      <strong>选择工作区设计</strong
+      ><button title="返回" data-icon="x"></button>
+    </div>
+    <div id="grid"></div>
+  </dialog>
+  <script>
+    const $ = (s) => document.querySelector(s),
+      $$ = (s) => document.querySelectorAll(s);
+    const paths = {
+      panel: "M5 4H19Q21 4 21 6V18Q21 20 19 20H5Q3 20 3 18V6Q3 4 5 4M9 4V20",
+      minus: "M5 12H19",
+      square: "M5 5H19V19H5Z",
+      x: "M5 5L19 19M19 5L5 19",
+      plus: "M5 12H19M12 5V19",
+      search: "M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10M15 15L21 21",
+      archive: "M3 4H21V9H3ZM5 9V20H19V9M10 13H14",
+      gear: "M10 2H14L15 5L18 6L21 6L23 10L20 12L21 15L21 18L17 20L15 19L14 22H10L9 19L6 18L3 18L1 14L4 12L3 9L3 6L7 4L9 5ZM16 12A4 4 0 1 1 8 12A4 4 0 1 1 16 12",
+      tree: "M9 4H15V10H9ZM12 10V13M5 16V13H19V16M2 16H8V21H2ZM16 16H22V21H16Z",
+      dots: "M4 12h.6M12 12h.6M20 12h.6",
+      command:
+        "M9 9H6A3 3 0 1 1 9 6V18A3 3 0 1 1 6 15H18A3 3 0 1 1 15 18V6A3 3 0 1 1 18 9Z",
+      up: "M12 20V4M5 11L12 4L19 11",
+      code: "M6 7L1 12L6 17M18 7L23 12L18 17M15 4L9 20",
+      bug: "M6 11A6 6 0 0 1 18 11V15A6 6 0 0 1 6 15ZM9 6L6 3M15 6L18 3M6 10L2 8M18 10L22 8M6 14H2M18 14H22M7 18L3 21M17 18L21 21M12 15V21",
+      check: "M17 5H20V21H4V5H7M8 3H16V7H8ZM8 14L11 17L16 11",
+      branch:
+        "M8 5A2 2 0 1 1 4 5A2 2 0 1 1 8 5M8 19A2 2 0 1 1 4 19A2 2 0 1 1 8 19M20 5A2 2 0 1 1 16 5A2 2 0 1 1 20 5M6 7V17M18 7Q18 14 7 16",
+      chat: "M6 4H18Q21 4 21 7V15Q21 18 18 18H9L4 21V7Q4 4 6 4Z",
+      grid: "M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z",
+      folder: "M2 18V6Q2 4 4 4H9L12 7H19Q21 7 21 9V18Q21 20 19 20H4Q2 20 2 18Z",
+      down: "M6 9L12 15L18 9",
+      left: "M15 6L9 12L15 18",
+      right: "M9 6L15 12L9 18",
+      orbit:
+        "M20 13A8 8 0 1 1 12 4M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12M18 2V8M15 5H21",
+    };
+    const icon = (k) =>
+      `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="${k === "dots" ? 3 : 1.7}" aria-hidden="true"><path d="${paths[k]}"/></svg>`;
+    $$("[data-icon]").forEach((el) =>
+      el.insertAdjacentHTML("afterbegin", icon(el.dataset.icon)),
+    );
+    // Each layout diagram describes the page, navigation and input rectangles.
+    const designs = [
+      [
+        "一体圆角",
+        "顶栏与侧栏相连，主区内嵌",
+        [
+          [40, 12, 106, 76],
+          [5, 14, 30, 8],
+          [60, 46, 66, 18],
+        ],
+      ],
+      [
+        "悬浮侧岛",
+        "侧栏和工具条悬浮在画布上",
+        [
+          [5, 12, 31, 76],
+          [40, 12, 105, 10],
+          [60, 46, 66, 18],
+        ],
+      ],
+      [
+        "横向项目栏",
+        "按项目下拉选择会话",
+        [
+          [4, 26, 142, 62],
+          [5, 12, 140, 10],
+          [40, 50, 70, 16],
+        ],
+      ],
+      [
+        "窄轨导航",
+        "图标入口，最近会话放在正文",
+        [
+          [16, 12, 130, 76],
+          [4, 12, 8, 76],
+          [48, 26, 66, 18],
+          [48, 51, 66, 6],
+          [48, 61, 66, 6],
+          [48, 71, 66, 6],
+        ],
+      ],
+      [
+        "双级侧栏",
+        "先选项目，再选项目内的会话",
+        [
+          [52, 12, 94, 76],
+          [4, 12, 9, 76],
+          [16, 12, 32, 76],
+          [67, 46, 64, 18],
+        ],
+      ],
+      [
+        "会话看板",
+        "上方输入任务，下方平铺历史",
+        [
+          [22, 26, 72, 21],
+          [97, 26, 30, 21],
+          [22, 54, 33, 22],
+          [58, 54, 33, 22],
+          [94, 54, 33, 22],
+        ],
+      ],
+      [
+        "底部导航坞",
+        "常用操作下移，按需展开侧栏",
+        [
+          [4, 12, 142, 62],
+          [38, 78, 74, 10],
+          [30, 42, 90, 10],
+        ],
+      ],
+      [
+        "多标签工作区",
+        "顶部切会话，右侧查看上下文",
+        [
+          [4, 23, 106, 65],
+          [4, 12, 92, 9],
+          [114, 23, 32, 65],
+          [22, 50, 70, 18],
+        ],
+      ],
+      [
+        "底部输入台",
+        "历史按时间排列，输入区固定",
+        [
+          [40, 12, 106, 76],
+          [4, 12, 32, 17],
+          [4, 32, 32, 17],
+          [4, 52, 32, 17],
+          [44, 64, 98, 19],
+        ],
+      ],
+      [
+        "并排编辑",
+        "左边写任务，中间读回复，右边切会话",
+        [
+          [4, 12, 106, 76],
+          [114, 14, 30, 8],
+          [12, 26, 42, 50],
+          [58, 26, 44, 50],
+        ],
+      ],
+    ];
+    const app = $("#app"),
+      input = $("textarea"),
+      pop = $("#popup"),
+      dialog = $("dialog");
+    const number = (n) => String(n).padStart(2, "0");
+    let v,
+      chat = false,
+      timer;
+    function change(n) {
+      location.hash = number(((n + 9) % 10) + 1);
+    }
+    function render() {
+      v = Number(location.hash.slice(1));
+      if (!Number.isInteger(v) || v < 1 || v > 10) v = 1;
+      app.dataset.v = v;
+      resetSidebar();
+      setupRail();
+      updateNavigation();
+      pop.hidden = true;
+      $("footer b").textContent = number(v) + " · " + designs[v - 1][0];
+      $("nav").innerHTML =
+        `<button title="上一版 (←)">${icon("left")}</button>` +
+        designs
+          .map(
+            ([name], i) =>
+              `<button title="${name}" class="${v === i + 1 ? "chosen" : ""}">${number(i + 1)}</button>`,
+          )
+          .join("") +
+        `<button title="下一版 (→)">${icon("right")}</button>`;
+      $$("nav button").forEach(
+        (b, i) =>
+          (b.onclick = () => change(i === 0 ? v - 1 : i === 11 ? v + 1 : i)),
+      );
+    }
+    window.onhashchange = render;
+
+    $("#all").onclick = () => {
+      $("#grid").innerHTML = designs
+        .map(
+          ([name, desc, rects], i) =>
+            `<button class="${i + 1 === v ? "chosen" : ""}"><svg viewBox="0 0 150 92"><rect width="150" height="92" rx="6" fill="#f3f2ef"/>${rects.map(([x, y, w, h], j) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" stroke="#dad6cf" fill="${j === 1 ? "#f9e5da" : "white"}"/>`).join("")}</svg><strong>${number(i + 1)} ${name}</strong><small>${desc}</small></button>`,
+        )
+        .join("");
+      $$("#grid button").forEach(
+        (b, i) =>
+          (b.onclick = () => {
+            change(i + 1);
+            dialog.close();
+          }),
+      );
+      dialog.showModal();
+    };
+    $("dialog button").onclick = () => dialog.close();
+    function note(text) {
+      clearTimeout(timer);
+      $("#toast").textContent = text;
+      $("#toast").hidden = false;
+      timer = setTimeout(() => ($("#toast").hidden = true), 2300);
+    }
+    function menu(anchor, items, select) {
+      pop.replaceChildren();
+      pop.hidden = false;
+      items.forEach((item) => {
+        const b = document.createElement("button");
+        b.textContent = item;
+        b.onclick = () => {
+          pop.hidden = true;
+          select(item);
+        };
+        pop.append(b);
+      });
+      const r = anchor.getBoundingClientRect();
+      pop.style.left =
+        Math.min(r.left, innerWidth - pop.offsetWidth - 10) + "px";
+      pop.style.top =
+        (r.bottom + pop.offsetHeight > app.offsetHeight
+          ? r.top - pop.offsetHeight - 5
+          : r.bottom + 5) + "px";
+    }
+    document.addEventListener("pointerdown", (e) => {
+      if (!pop.contains(e.target)) pop.hidden = true;
+    });
+    const groups = [
+      ["cosmos", "优化工作区布局", "会话树交互设计", "修复消息滚动问题"],
+      ["web-app", "重构登录页面", "更新组件库"],
+      ["api-server", "接口性能分析"],
+    ];
+    const times = ["刚刚", "2 小时", "昨天", "昨天", "周一", "3 天"];
+    let idx = 0;
+    for (const [i, [folder, ...sessions]] of groups.entries()) {
+      if (i !== 1)
+        $("#tree").insertAdjacentHTML(
+          "beforeend",
+          `<div class="group"><i></i>${i ? "dev-server" : "本机"} </div>`,
+        );
+      $("#tree").insertAdjacentHTML(
+        "beforeend",
+        `<button class="folder">${icon("folder")}${folder}${icon("down")}</button><div>${sessions.map((s) => `<button class="session" data-project="${folder}">${icon("chat")}<span>${s}</span><small>${times[idx++]}</small></button>`).join("")}</div>`,
+      );
+    }
+    function picker(id, items, glyph) {
+      const b = $(id);
+      function pick(item) {
+        b.innerHTML = (glyph ? icon(glyph) : "") + item + icon("down");
+        if (id === "#project") {
+          $("#contextProject").innerHTML = icon("folder") + item;
+          updateNavigation();
+        }
+      }
+      pick(items[0]);
+      b.onclick = () => menu(b, items, pick);
+      return pick;
+    }
+    const project = picker(
+      "#project",
+      groups.map((g) => g[0]),
+      "folder",
+    );
+    picker("#agent", ["Cosmos Cell", "Codex", "Claude Code"], "orbit");
+    picker("#model", ["DeepSeek", "GPT-5", "Qwen"]);
+    const narrow = () => innerWidth <= 760;
+    function resetSidebar() {
+      app.classList.toggle("fold", narrow() || [4, 6, 7, 8].includes(v));
+      if (!find.hidden) $("#search").click();
+    }
+    matchMedia("(max-width:760px)").onchange = resetSidebar;
+    $("#toggle").onclick = () => app.classList.toggle("fold");
+    function scene(
+      on,
+      name = "优化工作区布局",
+      prompt = "请帮我优化工作区布局，让侧栏和顶栏自然融为一体。",
+      reply = "我会让顶栏与侧栏共用背景，去掉横向分割线，只用圆角和留白区分主工作区。",
+    ) {
+      chat = on;
+      app.classList.toggle("chat", on);
+      $("#title").textContent = on ? " / " + name : "";
+      $("#scene").innerHTML =
+        icon(on ? "plus" : "chat") + (on ? "新建页" : "查看会话");
+      $$(".session").forEach((b) =>
+        b.classList.toggle(
+          "active",
+          on && b.querySelector("span").textContent === name,
+        ),
+      );
+      if (narrow() || [4, 6, 7, 8].includes(v)) app.classList.add("fold");
+      updateNavigation();
+      $("#messages").innerHTML =
+        '<p class="request"></p><strong>Cosmos Cell</strong> <small> · 示例会话</small><details><summary>查看项目文件</summary>src/desktop/view.rs<br>src/desktop/main.rs</details><p></p>';
+      $(".request").textContent = prompt;
+      $("#messages p:last-child").textContent = reply;
+    }
+    $("#scene").onclick = () => scene(!chat);
+    $("#new").onclick = () => {
+      scene(false);
+      input.value = "";
+      input.focus();
+    };
+    $$(".session").forEach(
+      (b, i) =>
+        (b.onclick = () => {
+          project(b.dataset.project);
+          const name = b.querySelector("span").textContent;
+          if (!i) scene(true);
+          else
+            scene(
+              true,
+              name,
+              "请帮我" + name + "。",
+              "我会先查看相关实现和现有测试，再整理「" +
+                name +
+                "」的修改建议。",
+            );
+        }),
+    );
+    $$(".folder").forEach(
+      (b) =>
+        (b.onclick = () => {
+          const list = b.nextElementSibling;
+          if (v === 3 && !narrow()) {
+            const entries = [
+              ...list.querySelectorAll(".session:not([hidden])"),
+            ];
+            menu(
+              b,
+              [
+                "新建会话",
+                ...entries.map((e) => e.querySelector("span").textContent),
+              ],
+              (item) => {
+                if (item === "新建会话") {
+                  project(b.textContent.trim());
+                  $("#new").click();
+                } else
+                  entries
+                    .find((e) => e.querySelector("span").textContent === item)
+                    .click();
+              },
+            );
+            return;
+          }
+          list.hidden = !list.hidden;
+          b.lastElementChild.style.transform = list.hidden
+            ? "rotate(-90deg)"
+            : "";
+        }),
+    );
+    const find = $("#find");
+    $("#search").onclick = () => {
+      find.hidden = !find.hidden;
+      find.value = "";
+      find.oninput();
+      if (!find.hidden) find.focus();
+    };
+    find.oninput = () => {
+      $$("#tree .session").forEach(
+        (b) =>
+          (b.hidden = !b.textContent
+            .toLowerCase()
+            .includes(find.value.toLowerCase())),
+      );
+      if (find.value && (v !== 3 || narrow()))
+        $$(".folder").forEach((b) => {
+          if (b.nextElementSibling.hidden) b.click();
+        });
+    };
+    function updateNavigation() {
+      const name = $("#project").textContent.trim();
+      $$(".folder").forEach((b) =>
+        b.classList.toggle("current", b.textContent.trim() === name),
+      );
+      $$("#rail [data-project]").forEach((b) =>
+        b.classList.toggle("selected", b.dataset.project === name),
+      );
+      $$("#tabs button").forEach((b) =>
+        b.classList.toggle(
+          "selected",
+          b.textContent === $("#title").textContent.slice(3) ||
+            (!chat && b.textContent === "新建会话"),
+        ),
+      );
+      $$(".status")[0].childNodes[1].textContent =
+        name === "api-server" ? " dev-server " : " 本机 ";
+    }
+    function setupRail() {
+      const rail = $("#rail");
+      rail.replaceChildren();
+      const add = (title, html, click) => {
+        const b = document.createElement("button");
+        b.title = title;
+        b.innerHTML = html;
+        b.onclick = click;
+        rail.append(b);
+        return b;
+      };
+      if (v === 5) {
+        for (const [folder] of groups) {
+          add(folder, folder[0].toUpperCase(), () => {
+            project(folder);
+            scene(false);
+            app.classList.remove("fold");
+            const f = $(".folder.current");
+            if (f.nextElementSibling.hidden) f.click();
+          }).dataset.project = folder;
+        }
+      } else {
+        add("新建会话", icon("plus"), () => $("#new").click());
+        add("会话列表", icon("chat"), () => $("#toggle").click());
+        add("搜索会话", icon("search"), openSearch);
+      }
+      add("设置", icon("gear"), () => $("#settings").click());
+    }
+    function openSearch() {
+      app.classList.remove("fold");
+      if (find.hidden) $("#search").click();
+      else find.focus();
+    }
+    $$("[data-action]").forEach(
+      (b) =>
+        (b.onclick = () =>
+          b.dataset.action === "search"
+            ? openSearch()
+            : $("#" + b.dataset.action).click()),
+    );
+    function shortcut(target, source, label, glyph) {
+      const b = document.createElement("button");
+      b.innerHTML = icon(glyph) + label;
+      b.onclick = () => source.click();
+      $(target).append(b);
+      return b;
+    }
+    shortcut("#tabs", $("#new"), "新建会话", "plus");
+    $$(".session").forEach((source, i) => {
+      const title = source.querySelector("span").textContent;
+      if (i < 3) {
+        const b = shortcut("#recent", source, title, "chat");
+        b.className = "session";
+        b.innerHTML = source.innerHTML;
+      }
+      shortcut("#tabs", source, title, "chat");
+      shortcut("#history", source, title, "chat");
+    });
+    render();
+    const prompts = [
+      "请概述这个代码库的结构和主要模块。",
+      "帮我排查以下问题：",
+      "请审查当前未提交的更改，指出潜在风险。",
+    ];
+    function fill(s) {
+      input.value = s;
+      input.focus();
+    }
+    $$(".choices button").forEach(
+      (b, i) => (b.onclick = () => fill(prompts[i])),
+    );
+    $("#command").onclick = (e) => menu(e.currentTarget, prompts, fill);
+    $(".send").onclick = () => {
+      const text = input.value.trim();
+      if (!text) return input.focus();
+      scene(true, "预览会话", text, "这是本地界面预览，未向模型发送消息。");
+      input.value = "";
+    };
+    input.onkeydown = (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        $(".send").click();
+      }
+    };
+    $("#more").onclick = (e) =>
+      menu(e.currentTarget, ["新建会话", "切换侧栏", "全部方案"], (s) =>
+        [$("#new"), $("#toggle"), $("#all")][
+          ["新建会话", "切换侧栏", "全部方案"].indexOf(s)
+        ].click(),
+      );
+    $("#settings").onclick = () => $("#all").click();
+    $$(".bar button,#archive,#branches,#attach").forEach(
+      (b) =>
+        (b.onclick = () =>
+          note((b.title || b.textContent) + " · 仅展示控件位置")),
+    );
+    window.onkeydown = (e) => {
+      if (dialog.open) return;
+      if ((e.ctrlKey || e.metaKey) && ["k", "n"].includes(e.key)) {
+        e.preventDefault();
+        app.classList.remove("fold");
+        $(e.key === "k" ? "#search" : "#new").click();
+        return;
+      }
+      if (e.key === "Escape") {
+        pop.hidden = true;
+        if (!find.hidden) $("#search").click();
+        document.activeElement.blur();
+        return;
+      }
+      if (
+        e.target.matches("input,textarea") ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey
+      )
+        return;
+      if (e.key === "ArrowRight") change(v + 1);
+      if (e.key === "ArrowLeft") change(v - 1);
+      if (/^\d$/.test(e.key)) change(+e.key || 10);
+    };
+  </script>
+</html>

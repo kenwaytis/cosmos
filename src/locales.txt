@@ -95,8 +95,8 @@ interrupted|已中断|已中斷|中断
 stopped|已停止|已停止|停止済み
 failed|失败|失敗|失敗
 sessions|会话|對話|セッション
-steer|插入指令|插入指示|途中指示
-follow|后续任务|後續工作|次の依頼
+steer|下一步|下一步|次のステップ
+follow|完成后|完成後|完了後
 compact|压缩|壓縮|要約
 shell|命令行|命令列|シェル
 Ask for a change, or type ! to run a command…|描述你想要的修改，或输入 ! 运行命令…|說明想要的修改，或輸入 ! 執行指令…|変更内容を入力するか、! でコマンドを実行…
@@ -534,3 +534,22 @@ Sign-in required|需要登录|需要登入|ログインが必要です
 Native default|原生默认模型|原生預設模型|標準モデル
 Install and use the latest stable release on this host? Existing installations are not changed.|在此主机上安装并使用最新稳定版？不会修改已有的外部安装。|在此主機上安裝並使用最新穩定版？不會修改已有的外部安裝。|このホストに最新の安定版をインストールして使用しますか？既存の外部インストールは変更されません。
 Preferred source unavailable|首选来源不可用，请重新检测或选择其他来源|首選來源無法使用，請重新偵測或選擇其他來源|選択したインストールが見つかりません。再検出するか別のものを選択してください
+Remote path copied|已复制远程路径|已複製遠端路徑|リモートパスをコピーしました
+Cannot open path|无法打开路径|無法開啟路徑|パスを開けません
+Next step|下一步|下一步|次のステップ
+After completion|完成后|完成後|完了後
+Enter sends at next step while running|运行中按 Enter 在下一步发送|執行中按 Enter 在下一步傳送|実行中は Enter で次のステップに送信
+Recall latest queued message|取回最近的待发送消息|取回最新待傳送訊息|最新の待機中のメッセージを取り戻す
+Recall|取回|取回|取り戻す
+Switch delivery|切换发送时机|切換傳送時機|送信タイミングを切り替え
+Recall in progress|正在取回消息|正在取回訊息|メッセージを取り戻しています
+Delivering|投递中|傳送中|送信中
+peer_steer|协作消息 · 下一步|協作訊息 · 下一步|エージェント · 次のステップ
+Steering unavailable|当前仅支持完成后发送|目前僅支援完成後傳送|現在は完了後のみ送信可能
+What would you like to build?|今天想构建什么？|今天想建構什麼？|今日は何を作りますか？
+Explore codebase|理解代码库|瞭解程式碼庫|コードを理解
+Debug an issue|排查问题|排查問題|問題を調査
+Review changes|审查更改|審查變更|変更をレビュー
+Explain the structure and main modules of this codebase.|请概述这个代码库的结构和主要模块。|請概述這個程式碼庫的結構和主要模組。|このコードベースの構成と主要なモジュールを説明してください。
+Help me debug this issue:|帮我排查以下问题：|幫我排查以下問題：|次の問題の原因を調べてください：
+Review my uncommitted changes and point out potential risks.|请审查当前未提交的更改，指出潜在风险。|請審查目前未提交的變更，指出潛在風險。|未コミットの変更をレビューして、潜在的なリスクを指摘してください。

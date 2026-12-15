@@ -213,7 +213,7 @@ fn context_card(c: Option<ContextMetrics>, p: &Ink) -> Div {
 impl Render for Bar {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.ink();
-        let narrow = win.viewport_size().width < px(if self.sidebar { 765. } else { 511. });
+        let narrow = page_width(win, self.sidebar) < px(511.);
         let m = self.data.as_deref().copied().unwrap_or_default();
         let t = m.session;
         let u = t.usage;

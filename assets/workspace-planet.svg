@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="104" viewBox="0 0 160 104">
+  <defs>
+    <mask id="bands">
+      <circle cx="80" cy="52" r="36" fill="white"/>
+      <g fill="none" stroke="black" stroke-linecap="round">
+        <path opacity=".32" stroke-width="3" d="M54 28Q80 37 106 28M48 38Q80 47 112 38M54 76Q80 84 106 76"/>
+        <path opacity=".32" d="M59 23Q80 29 101 23M46 43Q80 52 114 43M50 71Q80 80 110 71"/>
+        <path stroke-width="8" d="M20 52Q80 68 140 52"/>
+      </g>
+    </mask>
+  </defs>
+  <g transform="rotate(-23 80 52)">
+    <circle cx="80" cy="52" r="36" mask="url(#bands)"/>
+    <path d="M46 45C-58 62 218 66 114 45" fill="none" stroke="black" stroke-width="3.5"/>
+  </g>
+  <path d="M27 11q1 11 11 12-10 1-11 12-1-11-11-12 10-1 11-12M132 63q1 9 9 10-8 1-9 10-1-9-9-10 8-1 9-10M111 2q0 7 7 8-7 1-7 8-1-7-7-8 6-1 7-8"/>
+  <circle cx="46" cy="12" r="2"/><circle cx="42" cy="88" r="2.5"/>
+  <circle cx="146" cy="51" r="2"/><circle cx="12" cy="54" r="1.6"/>
+</svg>

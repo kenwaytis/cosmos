@@ -11,7 +11,10 @@ use theme::{Appearance, Ink, Mode, Palette as _};
 mod formatter;
 mod link;
 mod login;
+mod markdown_view;
+mod media;
 mod questions;
+mod targets;
 use cosmos_agent::i18n::{self, diagnostic, tr};
 mod settings;
 use settings::{Page, Picker, Setting, Settings, Sheet};
@@ -50,6 +53,7 @@ enum Do {
     Select(usize, String),
     HostNew(usize),
     NewHere,
+    Suggest(&'static str),
     Question(i64, questions::Action),
     Navigate(usize),
     Mark(usize, String),
@@ -69,6 +73,7 @@ enum Do {
     ProviderHost(usize),
     Confirm,
     Send(bool),
+    Recall(i64),
     Colors(ColorAction),
     ToggleBar,
     ToggleGroup(usize, String),
@@ -89,6 +94,7 @@ enum Do {
 }
 #[derive(Default)]
 struct Machine {
+    image_connection: media::Connection,
     data: Snapshot,
     error: String,
     stage: &'static str,
@@ -119,6 +125,7 @@ struct Prefs {
     hide_sidebar: bool,
     expand_tools: bool,
     manual_scroll: bool,
+    follow_on_enter: bool,
     language: String,
     #[serde(alias = "dark", deserialize_with = "theme::preferences")]
     theme: theme::Preferences,
@@ -128,6 +135,13 @@ struct Prefs {
     seen: HashMap<String, i64>,
 }
 impl Prefs {
+    fn steer_on_enter(&self, secondary: bool) -> bool {
+        if secondary {
+            self.follow_on_enter
+        } else {
+            !self.follow_on_enter
+        }
+    }
     fn follow_mode(&self) -> FollowMode {
         if self.manual_scroll {
             FollowMode::Normal
@@ -143,6 +157,9 @@ impl Prefs {
     }
 }
 struct Desk {
+    media: media::Media,
+    documents: targets::Documents,
+    copied: Option<Task<()>>,
     updates: updates::State,
     bar: Entity<view::Bar>,
     sidebar_view: Entity<view::Sidebar>,
@@ -161,6 +178,7 @@ struct Desk {
     settings: Settings,
     key: Entity<InputState>,
     images: HashMap<(usize, String), Vec<String>>,
+    recalling: HashSet<(usize, String)>,
     directory: Option<cosmos_agent::Directory>,
     marked: HashSet<(usize, String)>,
     tree: tree::Tree,
@@ -178,6 +196,7 @@ struct Desk {
     timeline: timeline::Timeline,
     sweep: view::Sweep,
     list: ListState,
+    markdown_rows: markdown_view::MarkdownRows,
     questions: HashMap<(usize, String), questions::Editor>,
     rail: UniformListScrollHandle,
     rail_active: std::cell::Cell<Option<usize>>,
@@ -233,7 +252,7 @@ impl Desk {
                 shift: false,
             } = event
             {
-                desk.act(Do::Send(*secondary), win, cx)
+                desk.act(Do::Send(desk.prefs.steer_on_enter(*secondary)), win, cx)
             } else if matches!(event, InputEvent::Change)
                 && let Some(d) = desk.blanks.get_mut(&desk.id)
             {
@@ -314,6 +333,9 @@ impl Desk {
         let updates = updates::State::start(&prefs, cx);
         Self {
             updates,
+            media: Default::default(),
+            documents: Default::default(),
+            copied: None,
             bar: cx.new(|_| view::Bar::default()),
             sidebar_view,
             hosts,
@@ -336,6 +358,7 @@ impl Desk {
                     .placeholder(tr("DeepSeek API Key"))
             }),
             images: HashMap::new(),
+            recalling: HashSet::new(),
             directory: None,
             marked: HashSet::new(),
             tree: Default::default(),
@@ -355,6 +378,7 @@ impl Desk {
             toggled: HashSet::new(),
             timeline: Default::default(),
             sweep: Default::default(),
+            markdown_rows: markdown_view::MarkdownRows::new(&list),
             list,
             questions: Default::default(),
             rail: Default::default(),
@@ -379,6 +403,40 @@ impl Desk {
         self.blank()
             .map(|d| &d.session)
             .or_else(|| self.data().sessions.iter().find(|s| s.id == self.id))
+    }
+    fn restore_input(
+        &mut self,
+        key: (usize, String),
+        text: String,
+        mut images: Vec<String>,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !images.is_empty() {
+            let saved = self.images.entry(key.clone()).or_default();
+            images.append(saved);
+            *saved = images;
+        }
+        if self.host == key.0 && self.id == key.1 {
+            let draft = self.editor.read(cx).value();
+            let merged = if draft.is_empty() {
+                text
+            } else {
+                format!("{text}\n\n{draft}")
+            };
+            self.editor.update(cx, |i, cx| {
+                i.set_value(merged, win, cx);
+                if self.menu == Menu::Closed {
+                    i.focus(win, cx);
+                }
+            });
+        } else {
+            let draft = self.drafts.entry(key).or_default();
+            if !draft.is_empty() {
+                draft.insert_str(0, "\n\n");
+            }
+            draft.insert_str(0, &text);
+        }
     }
     fn request(&self, req: Request) {
         let _ = self.links[self.host].try_send(Intent::Call(req));
@@ -421,6 +479,9 @@ impl Desk {
                     }
                 }
                 prev.error.clear();
+                if !prev.online {
+                    self.media.retry_failed();
+                }
                 prev.online = true;
 
                 let active = n == self.host && d.id == self.id && !self.id.is_empty();
@@ -519,6 +580,11 @@ impl Desk {
                     self.directory = Some(dir);
                 }
                 match req {
+                    Request::Recall { id, .. } => {
+                        let key = (n, id);
+                        self.recalling.remove(&key);
+                        self.restore_input(key, reply.text, reply.recalled_images, win, cx);
+                    }
                     Request::Provider { .. } => {
                         self.machines[n].pending = false;
                     }
@@ -602,10 +668,14 @@ impl Desk {
                 if n == self.host {
                     self.tree.busy = false;
                 }
+                self.machines[n].image_connection = Default::default();
                 self.machines[n].online = false;
                 self.machines[n].error = e;
             }
             Update::Error(e, req) => {
+                if let Some(Request::Recall { id, .. }) = &req {
+                    self.recalling.remove(&(n, id.clone()));
+                }
                 if let Some(Request::Answer { id, node, .. } | Request::CancelQuestion { id, node }) =
                     &req
                     && let Some(q) = self.questions.get_mut(&(n, id.clone()))
@@ -649,31 +719,12 @@ impl Desk {
                 }) = req
                     && mode != "compact"
                 {
-                    if !images.is_empty() {
-                        self.images
-                            .entry((n, id.clone()))
-                            .or_default()
-                            .extend(images);
-                    }
                     let text = if mode == "shell" {
                         format!("!{text}")
                     } else {
                         text
                     };
-                    if self.id == id && n == self.host {
-                        let draft = self.editor.read(cx).value().to_string();
-                        let text = if draft.is_empty() {
-                            text
-                        } else {
-                            format!("{text}\n\n{draft}")
-                        };
-                        self.editor.update(cx, |i, cx| i.set_value(text, win, cx));
-                    } else {
-                        self.drafts
-                            .entry((n, id))
-                            .and_modify(|s| s.insert_str(0, &format!("{text}\n\n")))
-                            .or_insert(text);
-                    }
+                    self.restore_input((n, id), text, images, win, cx);
                 }
             }
         }
@@ -868,6 +919,11 @@ impl Desk {
                         let _ = this.update(cx, |desk, cx| {
                             match urls {
                                 Ok(urls) => {
+                                    if desk.recalling.contains(&key) {
+                                        desk.error = tr("Recall in progress").into();
+                                        cx.notify();
+                                        return;
+                                    }
                                     let blank = desk.blanks.get_mut(&key.1);
                                     let project = blank.is_some();
                                     let saved = match blank {
@@ -967,6 +1023,16 @@ impl Desk {
                     self.list.scroll_to(ListOffset {
                         item_ix: ix,
                         offset_in_item: px(0.),
+                    });
+                }
+            }
+            Do::Suggest(prompt) => {
+                if self.blank().is_some() && !self.sending() && !self.editor.read(cx).is_composing()
+                {
+                    self.editor.update(cx, |editor, cx| {
+                        // Insert like typing: preserve undo and emit Change for draft saving.
+                        editor.insert(tr(prompt), win, cx);
+                        editor.focus(win, cx);
                     });
                 }
             }
@@ -1120,7 +1186,24 @@ impl Desk {
                 })
                 .detach();
             }
+            Do::Recall(key) => {
+                let k = (self.host, self.id.clone());
+                if self.recalling.contains(&k) || !self.machines[self.host].online {
+                    return;
+                }
+                let images = self.images.get(&k).map(Vec::as_slice).unwrap_or_default();
+                let req = Request::Recall {
+                    id: self.id.clone(),
+                    key,
+                    count: images.len(),
+                    bytes: images.iter().map(String::len).sum(),
+                };
+                if self.links[self.host].try_send(Intent::Call(req)).is_ok() {
+                    self.recalling.insert(k);
+                }
+            }
             Do::Send(steer) => {
+                let steer = steer && self.data().id == self.id && self.data().can_steer;
                 if self.id.is_empty() || self.menu != Menu::Closed {
                     return;
                 }
