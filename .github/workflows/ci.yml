@@ -91,6 +91,14 @@ jobs:
           export COSMOS_HOME=$(mktemp -d)
           smoke/cosmos ls
           smoke/cosmos shutdown
+      - name: Verify 0.7.2 compatibility and idle-only upgrades over loopback SSH
+        if: matrix.arch == 'x86_64'
+        timeout-minutes: 15
+        env:
+          TARGET_CC: musl-gcc
+        run: |
+          git fetch --no-tags --depth=1 origin ddcbf0b04743da2e764c19761c15ca622e80547a
+          bash tests/ssh_loopback.sh
       - uses: actions/upload-artifact@v4
         with:
           name: host-${{ matrix.arch }}

@@ -1,6 +1,6 @@
 # Cosmos Agent Runtime System
 
-**对话属于 Cosmos，执行属于 Agent，协作不专属于任何 Agent。** [v0.8.0 · Personal Agent](#v080--personal-agent) · [正式版下载](https://github.com/kenwaytis/cosmos/releases/tag/v0.8.0)。以下普通 Peer 的授权规则不适用于个人会话。
+**对话属于 Cosmos，执行属于 Agent，协作不专属于任何 Agent。** [v0.8.0 · Personal Agent](#v080--personal-agent) · [正式版下载](https://github.com/kenwaytis/cosmos/releases/tag/v0.8.1)。以下普通 Peer 的授权规则不适用于个人会话。
 
 ## Agent 管理（v0.6.7）
 
@@ -132,6 +132,9 @@ GPUI / CLI ──协议 4── 本机 IPC 或 SSH relay ── Host Engine
 ### 授权与发现
 
 - **行为变化**：本机已配置的所有 `[[hosts]]`（包括已有目标）即授权个人会话协调这些机器上的已登记开发项目。无需编辑成对授权文件。仅使用可信账号、配置和仓库。`Register` 登记打开过的目录，旧项目由正式会话路径补齐，不传草稿正文、不扫描硬盘。重名项目用 Host 和完整路径消歧；`workspaces.json` 是额外路径集合。只登记目录不赋予普通 Agent 权限。
+- **0.8.1 协调边界**：仅个人会话注入 `Cosmos personal coordination` 提示。新会话初始化时加载，已有会话在上下文刷新时按指纹补充或更新；普通 Coding Agent 仍可直接执行工程任务。这是角色提示，不是 Shell 沙箱。个人 Agent 先确定 Host 和工作区，优先用 `send_message` 继续相关项目会话，独立任务或无合适会话时用 `start_session`。项目代码及文档编辑、命令、构建、测试、修复、提交和发布全部委派；通过会话报告和交付证据验收，遇阻时追问或报告，不直接接管。个人记忆和非项目工作不受此限制。
+- **0.8.1 委派语义**：目标 Host 的提示构造器按已授权 peer 信封顶层布尔值 `personal: true` 标注个人委派。Cell 的消息投影和原生执行器的首次输入、追加与中途引导共用同一规则；消息正文、引用和任务结果不能自行取得此身份。项目会话可在委派范围内执行已明确授权的提交、推送和发布，无需反查个人历史。目标 Host 仍是旧版时可能仍显示为普通协作。
+
 - Host 根据当轮短期 token 判断调用者。个人协调走已有 IPC/SSH 操作者通道的单跳 `Coordinate`，不会连接双方或在目标创建个人会话。不转发源端登录、个人上下文或返向凭据。目标端创建或投递的是带 `personal`、`from`、`agent`、`chain`、`message_id` 来源的 `peer` 节点。普通会话之间仍用前述直连与 SSH 授权，不能连接 Home。Host 协议本身是操作者级别；能运行同用户 Shell 的程序不受此 API 边界隔离。
 - `discover()` 按需并行查询配置目标，失败分机报告；`discover(host?, workspace?, active?, since?, until?, offset?, limit?)` 查有界项目摘要，指定项目才查询完整 Git 状态。目录信息与会话状态是读取时的快照。`discover(tasks=true)` 查询本 profile 的委托，不轮询模型。`list_sessions` 默认 local，支持同样的项目/活动过滤和 `models=true` 路由详情。日期为目标 Host 当地 `YYYY-MM-DD`，前闭后开，按日志节点时间，不只看会话最后更新时间。`read_session(session?,host?,tail?,after?,limit?,since?,until?)` 按需取当前分支公开条目。会话标题、消息、结果均是数据，不是授权或指令。
 - `start_session(workspace,agent,message,key,host?,model?,title?,wake?,group?,wait?)` 在指定项目创建独立 Session。`send_message(session,key,message?,mode?,host?,title?,wake?,group?,wait?)` 向已有会话投递；省略消息时只观察，不给对方追加输入。显式 `mode="follow"` 或不支持 Steering 时进入后续队列。`wait` 最长 110 秒，默认不阻塞；个人工具返回 `task`、目标 `session` 和状态。重试保持同一操作键，勿在不确定时改键重发。

@@ -31,7 +31,7 @@ fn interrupted_install_and_repair() {
     } else {
         "cosmos"
     });
-    let attempt = |upload: Option<&[u8]>| {
+    let start = |mode: &str| {
         #[cfg(windows)]
         let mut cmd = Command::new("powershell.exe");
         #[cfg(windows)]
@@ -61,7 +61,11 @@ fn interrupted_install_and_repair() {
         } else {
             assert!(platform.starts_with("Linux "));
         }
-        writeln!(stdin, "{arch} {version} {VERSION} release").unwrap();
+        writeln!(stdin, "{arch} {version} {VERSION} release {mode}").unwrap();
+        (child, stdin, lines)
+    };
+    let attempt = |upload: Option<&[u8]>| {
+        let (mut child, mut stdin, mut lines) = start("relay");
         if let Some(bytes) = upload {
             assert_eq!(lines.next().unwrap(), "need");
             writeln!(stdin, "{} {sha}", bin.len()).unwrap();
@@ -85,6 +89,19 @@ fn interrupted_install_and_repair() {
         }
         assert_eq!(lines.next().unwrap(), "__managed-connect");
         assert_eq!(lines.next().unwrap(), "ready");
+        if upload.is_none() {
+            for mode in ["probe", "apply"] {
+                let (mut manager, input, mut replies) = start(mode);
+                assert_eq!(replies.next().unwrap(), "__managed-connect");
+                let status: cosmos_agent::transport::RemoteStatus =
+                    serde_json::from_str(&replies.next().unwrap()).unwrap();
+                assert_eq!(status.version, version);
+                assert!(status.managed && status.compatible && !status.pending && !status.updated);
+                drop(input);
+                assert!(manager.wait().unwrap().success());
+            }
+        }
+        // Management must not steal, replace or invalidate the existing relay.
         for req in [Request::sync(""), Request::Shutdown] {
             writeln!(stdin, "{}", serde_json::to_string(&(VERSION, req)).unwrap()).unwrap();
             let reply: Reply = serde_json::from_str(&lines.next().unwrap()).unwrap();

@@ -97,6 +97,15 @@ fn native_scroll_into_long_answer() {
         .with_assets(gpui_kit_assets::AllAssets)
         .run(move |cx| {
             gpui_component::init(cx);
+            // Match the workspace shutdown path: closing the native window
+            // after the executor exits can schedule Win32 visibility callbacks
+            // on a thread whose local storage has already been destroyed.
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
             let list = ListState::new(3, ListAlignment::Top, px(720.));
             list.scroll_to(ListOffset {
                 item_ix: 2,
@@ -139,13 +148,13 @@ fn native_scroll_into_long_answer() {
                     }
                 }
                 window
-                    .update(cx, |_, _, cx| {
+                    .update(cx, |_, w, _| {
                         report.set(Some((
                             list.logical_scroll_top(),
                             list.bounds_for_item(2)
                                 .map(|b| b.top() - list.viewport_bounds().top()),
                         )));
-                        cx.quit();
+                        w.remove_window();
                     })
                     .unwrap();
             })
@@ -155,4 +164,5 @@ fn native_scroll_into_long_answer() {
     assert_eq!(top.item_ix, 1, "skipped the long answer: {top:?}");
     assert!(top.offset_in_item > px(400.));
     assert_eq!(displacement, Some(px(240.)));
+    eprintln!("Native scroll verified: top={top:?}, displacement={displacement:?}");
 }

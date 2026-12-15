@@ -383,6 +383,10 @@ impl Desk {
                     "Edit host",
                     "Remove host",
                     "Reload host",
+                    "Remote Host updates",
+                    "Automatic updates",
+                    "Ask first",
+                    "Manual",
                     "Host",
                 ]) {
                     continue;
@@ -432,6 +436,9 @@ impl Desk {
                             .text_color(p.foreground.secondary),
                         ),
                 );
+                if let Some(n) = active {
+                    remote.push(self.remote_panel(n, cx));
+                }
                 if let Some(n) = active
                     && !self.machines[n].error.is_empty()
                 {

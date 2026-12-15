@@ -1,5 +1,17 @@
 # What has been exercised
 
+## 0.8.1 · Windows x64 integration and Linux CI
+
+These checks cover an isolated working tree run, not published artifacts or a production SSH Host.
+
+- `cargo test --locked`: 169 passed, 2 ignored (native Markdown scrolling and multi-window theme probes). `cargo test --locked --no-default-features`: 102 passed, none ignored. Both configurations passed `cargo clippy --locked --all-targets -- -D warnings` (add `--no-default-features` before `--` for headless). `cargo fmt --all -- --check` and `git diff --check` passed. Windows used SDK 10.0.26100.0 via `GPUI_FXC_PATH`.
+- The default run exercised the atomic switch with two candidate installations. The headless run set `COSMOS_TEST_HOST_072` to a locally compiled v0.7.2 executable. Each used a disposable profile, real processes and local IPC: running work and a paused queue prevented replacement, resume completed the queued command, invalid configuration left the old Host available, two concurrent managers produced one switch, and the session survived. PowerShell bootstrap exercised probe and apply alongside a data relay. These are not end-to-end OpenSSH tests.
+- Unit checks covered incomplete work snapshots, monotonic writer selection, checksum and marker rejection, per-Host preference JSON round trips, default Auto, confirmation handling, personal context refresh and delegation origin. The 0.7.2 exercise does not establish support for newer personal operations. Legacy shutdown lacks the atomic admission gate: avoid concurrent submissions. The managed marker cannot constrain old or independently launched binaries.
+- Isolated Windows GPUI captures: 14 distinct running icon masks in 14 samples, about 362.5°/s; reduced motion 0°/s; re-enabled about 358°/s. Idle was static; waiting showed one threshold-edge pixel variation, not rotation. A separate activation probe refreshed the Windows animation preference. This does not test other desktop platforms or continuous preference polling.
+- **Separate Windows native tests:** both probes ignored by the standard suite passed in isolated, non-input Win32 desktops. The Markdown scroll fixture previously reproduced an exit crash on 0.8.0 and the candidate. Closing its window before quitting, as the workspace does, gave five clean runs (item 1, offset 7388 px, displacement 240 px). This changes test teardown only. The multi-window theme probe passed separately. These use synthetic input, not physical wheel or IME testing.
+- **Linux SSH gate:** the Ubuntu x86-64 Host job runs `bash tests/ssh_loopback.sh` with the packaged candidate, a pinned 0.7.2 source tree and a disposable loopback OpenSSH server. The scenarios check idle and busy switches, legacy coordination rejection, data tunnel loss, paused work, resume and session continuity. On Windows, the pinned Git tree and Bash syntax were checked and `cargo zigbuild --locked --target x86_64-unknown-linux-musl --no-default-features --test ssh_loopback` succeeded. The Linux-only test is not exercised by the normal Windows suite. Loopback does not cover an external network, a Windows SSH server or downloading public artifacts.
+- **Scope:** see the [Rust workflow](https://github.com/kenwaytis/cosmos/actions/workflows/ci.yml) for per-commit results and packaging checks. Windows SSH cutover, external network recovery, other legacy binaries and non-Windows UI behavior are not established by these tests.
+
 ## Personal Agent · 0.8.0
 
 ### Real Windows and SSH exercises

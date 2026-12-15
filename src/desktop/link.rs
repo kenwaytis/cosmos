@@ -9,10 +9,12 @@ use tokio::time::sleep;
 
 pub enum Intent {
     Retry,
+    Reconnect,
     Focus(String),
     Call(Request),
 }
 pub enum Update {
+    Remote(anyhow::Result<transport::RemoteStatus>),
     Metrics(String, Option<Box<metrics::Metrics>>),
     Stage(&'static str),
     Sync(Box<Snapshot>),
@@ -34,6 +36,13 @@ impl Pool {
             .unwrap();
         (Self { runtime, updates }, rx)
     }
+    pub fn manage(&self, n: usize, host: Host, policy: transport::UpdatePolicy, now: bool) {
+        let out = self.updates.clone();
+        self.runtime.spawn(async move {
+            let result = transport::manage_remote(&host, policy, now).await;
+            let _ = out.send((n, Update::Remote(result))).await;
+        });
+    }
     pub fn connect(&self, n: usize, host: Host) -> Sender<Intent> {
         let (tx, rx) = async_channel::unbounded();
         self.runtime.spawn(pump(n, host, rx, self.updates.clone()));
@@ -52,7 +61,7 @@ fn offline(n: usize, mut req: Request, out: &Sender<(usize, Update)>) {
 async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize, Update)>) {
     let mut focus = String::new();
     let mut backoff = 1;
-    loop {
+    'connect: loop {
         if inbox.is_closed() {
             return;
         }
@@ -67,7 +76,7 @@ async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize,
                 biased;
                 intent = inbox.recv() => match intent {
                     Err(_) => return,
-                    Ok(Intent::Retry) => (),
+                    Ok(Intent::Retry | Intent::Reconnect) => (),
                     Ok(Intent::Focus(id)) => focus = id,
                     Ok(Intent::Call(req)) => offline(n, req, &out),
                 },
@@ -84,6 +93,7 @@ async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize,
                         biased;
                         event=inbox.recv()=>match event {
                             Ok(Intent::Retry)=>continue,
+                            Ok(Intent::Reconnect)=>continue 'connect,
                             Ok(Intent::Focus(id))=>{focus=id;revision=0;after=0;delay=0;continue;}
                             // Catalog I/O must not block Stop or live updates. Never
                             // retain a submitted credential in the UI reply queue.
@@ -225,7 +235,7 @@ async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize,
                 intent=inbox.recv()=>{
                     match intent {
                         Err(_)=>return,
-                        Ok(Intent::Retry)=>{backoff=1;break;},
+                        Ok(Intent::Retry | Intent::Reconnect)=>{backoff=1;break;},
                         Ok(Intent::Focus(id))=>focus=id,
                         Ok(Intent::Call(req))=>offline(n,req,&out),
                     }

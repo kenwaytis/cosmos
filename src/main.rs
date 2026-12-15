@@ -58,6 +58,16 @@ enum Cmd {
     HostInfo,
     #[command(name = "__managed-connect", hide = true)]
     ManagedConnect,
+    #[command(name = "__host-manager", hide = true)]
+    HostManager {
+        #[arg(long)]
+        update: bool,
+    },
+    /// Inspect a remote Host; --update attempts a safe idle-only switch.
+    Remote {
+        #[arg(long)]
+        update: bool,
+    },
     Init,
     Hosts,
     Models,
@@ -330,7 +340,7 @@ async fn main() -> Result<()> {
     let machine = args.json
         || matches!(
             args.command,
-            Some(Cmd::Connect | Cmd::Serve | Cmd::ManagedConnect)
+            Some(Cmd::Connect | Cmd::Serve | Cmd::ManagedConnect | Cmd::HostManager { .. })
         );
     if let Err(e) = execute(args).await {
         if machine {
@@ -354,6 +364,8 @@ async fn execute(args: Args) -> Result<()> {
         Cmd::Serve => return daemon().await,
         Cmd::Connect => return bridge(false).await,
         Cmd::ManagedConnect => return bridge(true).await,
+        #[cfg(any(target_os = "linux", windows))]
+        Cmd::HostManager { update } => return run_manager(update).await,
         Cmd::Updates => {
             let update = available_update().await?;
             if args.json {
@@ -404,6 +416,18 @@ async fn execute(args: Args) -> Result<()> {
         .iter()
         .find(|h| h.name == args.host)
         .context("unknown host")?;
+    if let Cmd::Remote { update } = cmd {
+        let status = manage_remote(h, UpdatePolicy::Manual, update).await?;
+        if args.json {
+            println!("{}", serde_json::to_string(&status)?);
+        } else {
+            println!(
+                "{}: {} → {} · {}",
+                h.name, status.version, status.target, status.detail
+            );
+        }
+        return Ok(());
+    }
     let remote = !h.ssh.is_empty();
     let mut client = Client::connect_with(h, |stage| {
         use std::io::IsTerminal;

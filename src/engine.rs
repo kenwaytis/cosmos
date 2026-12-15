@@ -120,6 +120,10 @@ pub struct Engine {
     providers: providers::Providers,
     quota: Arc<tokio::sync::Mutex<quota::Service>>,
     pub shutdown: CancellationToken,
+    // Retain sole writer ownership through the last background task.
+    _writer: Arc<std::fs::File>,
+    // Includes asynchronous mutations that temporarily release the state lock.
+    admission: Arc<tokio::sync::RwLock<()>>,
 }
 fn workspace_image(root: &str, path: &str) -> Result<String> {
     let root = std::fs::canonicalize(root)?;
@@ -244,7 +248,7 @@ impl Engine {
             engine.worker(name, cancel).await;
         });
     }
-    pub fn start() -> Result<Self> {
+    pub fn start(writer: std::fs::File) -> Result<Self> {
         let config = Config::load()?;
         let providers = providers::Providers::new(config.cell)?;
         let engine = Self {
@@ -268,6 +272,8 @@ impl Engine {
             providers,
             quota: Default::default(),
             shutdown: CancellationToken::new(),
+            _writer: Arc::new(writer),
+            admission: Default::default(),
         };
         engine.launch_links();
         engine.launch_tasks();
@@ -314,6 +320,27 @@ impl Engine {
         st.rev += 1;
     }
     pub async fn handle(&self, mut req: Request) -> Result<Reply> {
+        let (_switch, _request) = match req {
+            Request::UpgradeShutdown => (
+                Some(
+                    self.admission
+                        .try_write()
+                        .context("Host has active requests")?,
+                ),
+                None,
+            ),
+            // Long polling and passive synchronization are not work to drain.
+            Request::Sync { .. } | Request::Mailbox { .. } => (None, None),
+            _ => (
+                None,
+                Some(
+                    self.admission
+                        .try_read()
+                        .context("Host switching; request not sent")?,
+                ),
+            ),
+        };
+        ensure!(!self.shutdown.is_cancelled(), "host stopping");
         match req {
             Request::PersonalFolder => {
                 return Ok(Reply {
@@ -1119,6 +1146,18 @@ impl Engine {
                 );
                 st.config = config;
                 st.config_epoch += 1;
+            }
+            Request::UpgradeShutdown => {
+                ensure!(
+                    st.runs.is_empty()
+                        && st.jobs.is_empty()
+                        && st.proxy_jobs.is_empty()
+                        && st.transfers.is_empty()
+                        && st.store.all()?.iter().all(Session::upgrade_idle)
+                        && st.store.tasks().all(Task::finished),
+                    "Host has pending work"
+                );
+                self.shutdown.cancel();
             }
             Request::Shutdown => {
                 ensure!(st.runs.is_empty(), "host has active sessions");

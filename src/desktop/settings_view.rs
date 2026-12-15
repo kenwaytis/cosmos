@@ -9,6 +9,8 @@ mod agents;
 mod appearance;
 #[path = "model_center.rs"]
 mod model_center;
+#[path = "remote_view.rs"]
+mod remote_view;
 
 const MODEL_FILTERS: [&str; 5] = ["All models", "Favorites", "Enabled", "Hidden", "Disabled"];
 fn stack() -> Div {

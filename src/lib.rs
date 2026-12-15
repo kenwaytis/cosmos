@@ -54,6 +54,16 @@ pub struct AgentInfo {
     pub routes: Vec<String>,
     pub status: String,
 }
+impl Session {
+    pub(crate) fn upgrade_idle(&self) -> bool {
+        matches!(
+            self.state.as_str(),
+            "idle" | "failed" | "stopped" | "interrupted" | "cancelled"
+        ) && self.queued == 0
+            && self.worker.is_none()
+            && self.activity.is_empty()
+    }
+}
 impl Snapshot {
     pub fn agent(&self, model: &str) -> Option<&AgentInfo> {
         self.agents
@@ -678,6 +688,8 @@ pub enum Request {
     },
     Reload,
     Shutdown,
+    /// Management only: refuse to interrupt queues, jobs or delegated work.
+    UpgradeShutdown,
 }
 impl Request {
     pub fn sync(id: &str) -> Self {
@@ -693,6 +705,8 @@ impl Request {
 pub struct Reply {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub host_version: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metrics: Option<Box<metrics::Metrics>>,
     #[serde(skip_serializing_if = "Option::is_none")]

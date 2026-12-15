@@ -5,7 +5,12 @@ old_mask=$(umask)
 umask 077
 echo cosmos-ssh-1
 echo "$(uname -s) $(uname -m)"
-read -r arch version protocol source
+read -r arch version protocol source mode
+case "$arch" in x86_64|aarch64) ;; *) exit 1 ;; esac
+case "$version" in ''|*[!0-9A-Za-z.+-]*) exit 1 ;; esac
+case "$protocol" in ''|*[!0-9]*) exit 1 ;; esac
+case "$source" in release) ;; ''|*[!0-9a-f]*) exit 1 ;; *) [ "${#source}" = 64 ] || exit 1 ;; esac
+case "$mode" in ''|relay|probe|apply) ;; *) exit 1 ;; esac
 profile=${COSMOS_HOME:-"$HOME/.cosmos"}
 root=$profile/hosts/$arch
 info="cosmos $version $protocol"
@@ -15,12 +20,16 @@ probe() {
 start() {
     echo "$2"
     umask "$old_mask"
-    exec "$1" "$2"
+    case "$mode" in
+        probe) exec "$1" __host-manager ;;
+        apply) exec "$1" __host-manager --update ;;
+        *) exec "$1" "$2" ;;
+    esac
 }
 # Leave user installations alone. An explicit hosts.binary bypasses this script.
 if [ "$source" = release ]; then
     for bin in "$HOME/.local/bin/cosmos" "$HOME/.cargo/bin/cosmos" "$(command -v cosmos || :)"; do
-        if probe "$bin"; then start "$bin" connect; fi
+        if [ "${mode:-relay}" = relay ] && probe "$bin"; then start "$bin" connect; fi
     done
     prefix=v$version
 else
@@ -34,17 +43,39 @@ checksum() {
     line=$(sha256sum < "$1") || return 1
     [ "${line%% *}" = "$2" ]
 }
+for base in "$profile/hosts" "$root"; do
+    [ ! -L "$base" ] || { echo private; exit 1; }
+done
 for dir in "$root/$prefix-"*; do
+    [ ! -L "$dir" ] && [ ! -L "$dir/cosmos" ] || { echo private; exit 1; }
     bin=$dir/cosmos
     [ -f "$bin" ] || continue
     digest=${dir##*-}
+    [ "${#digest}" = 64 ] || continue
     [ "$dir" = "$root/$prefix-$digest" ] || continue
     [ "$source" = release ] || [ "$source" = "$digest" ] || continue
     if checksum "$bin" "$digest" && probe "$bin"; then start "$bin" __managed-connect; fi
 done
 
+# A legacy data relay never gets __managed-connect (that would request
+# Shutdown). Reuse it while the independent manager stages a new release.
+if [ "$mode" = relay ] && [ "$source" = release ] && [ ! -e "$root/active" ]; then
+    for old in 0.8.0 0.7.3 0.7.2; do
+        for dir in "$root/v$old-"*; do
+            bin=$dir/cosmos
+            digest=${dir##*-}
+            [ "${#digest}" = 64 ] && [ "$dir" = "$root/v$old-$digest" ] || continue
+            [ -f "$bin" ] && [ ! -L "$dir" ] && [ ! -L "$bin" ] || continue
+            if checksum "$bin" "$digest" && [ "$("$bin" __host-info </dev/null 2>/dev/null)" = "cosmos $old $protocol" ]; then start "$bin" connect; fi
+        done
+    done
+fi
 echo need
 read -r size digest
+case "$size" in ''|*[!0-9]*) exit 1 ;; esac
+case "$digest" in ''|*[!0-9a-f]*) exit 1 ;; esac
+[ "$size" -gt 0 ] && [ "$size" -le 134217728 ] && [ "${#digest}" = 64 ] || exit 1
+[ "$source" = release ] || [ "$source" = "$digest" ] || exit 1
 dir=$root/$prefix-$digest
 mkdir -p "$dir"
 tmp=$(mktemp "$dir/.upload.XXXXXXXX")

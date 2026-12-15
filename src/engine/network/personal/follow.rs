@@ -139,6 +139,9 @@ impl Engine {
                 tokio::select! {_=engine.shutdown.cancelled()=>break,_=sleep(Duration::from_millis(500))=>{}}
                 watchers.retain(|_, handle| !handle.is_finished());
                 let mut st = engine.lock();
+                if engine.shutdown.is_cancelled() {
+                    break;
+                }
                 let mut sources = BTreeSet::new();
                 let mut local = vec![];
                 for t in st.store.tasks() {

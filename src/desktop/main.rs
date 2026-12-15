@@ -7,8 +7,11 @@ mod attachments;
 mod drafts;
 mod home;
 use home::Startup;
+mod remote;
 mod theme;
 mod updates;
+#[cfg(windows)]
+mod windows_motion;
 use appearance::ColorAction;
 use theme::{Appearance, Ink, Mode, Palette as _};
 mod formatter;
@@ -56,6 +59,7 @@ enum Menu {
 enum Do {
     Project(view::ProjectAction),
     Upgrade(updates::Action),
+    Remote(usize, remote::Action),
     Select(usize, String),
     HostNew(usize),
     NewHere,
@@ -104,6 +108,7 @@ enum Do {
 }
 #[derive(Default)]
 struct Machine {
+    remote: remote::State,
     image_connection: media::Connection,
     data: Snapshot,
     error: String,
@@ -166,6 +171,7 @@ impl SendTiming {
 #[serde(default)]
 struct Prefs {
     disable_update_checks: bool,
+    remote_updates: HashMap<String, cosmos_agent::transport::UpdatePolicy>,
     last_update_check: Option<i64>,
     pending_version: Option<String>,
     start_overview: bool,
@@ -271,6 +277,8 @@ impl Desk {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        #[cfg(windows)]
+        windows_motion::observe(win, cx);
         cx.observe_global::<theme::Registry>(|d, cx| {
             if matches!(d.menu, Menu::Settings(_)) {
                 cx.notify();
@@ -398,6 +406,7 @@ impl Desk {
                 .detach();
             view::Sidebar(desk, Default::default())
         });
+        remote::watch(cx);
         let updates = updates::State::start(&prefs, cx);
         Self {
             updates,
@@ -526,7 +535,10 @@ impl Desk {
         let _ = self.links[self.host].try_send(Intent::Call(req));
     }
     fn apply(&mut self, n: usize, change: Update, win: &mut Window, cx: &mut Context<Self>) {
+        let initial_check = matches!(&change, Update::Sync(_) | Update::Offline(_))
+            && self.machines[n].remote.initial();
         match change {
+            Update::Remote(result) => self.remote_result(n, result),
             Update::Metrics(id, data) => {
                 if self.host == n && self.id == id {
                     self.bar.update(cx, |bar, cx| bar.set(n, id, data, cx));
@@ -852,11 +864,21 @@ impl Desk {
                 }
             }
         }
+        if initial_check {
+            self.check_remote(n, false);
+        }
         cx.notify();
     }
     fn act(&mut self, action: Do, win: &mut Window, cx: &mut Context<Self>) {
         if matches!(action, Do::Open(_) | Do::Select(..)) && theme::current_preview(cx).is_some() {
             theme::preview(None, cx);
+        }
+        if matches!(self.menu, Menu::Settings(Page::Hosts))
+            && matches!(action, Do::Open(_) | Do::Select(..))
+        {
+            for machine in &mut self.machines {
+                machine.remote.confirm = false;
+            }
         }
         self.settings.picker = None;
         match action {
@@ -1427,6 +1449,7 @@ impl Desk {
                 self.menu = Menu::Closed;
             }
             Do::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Do::Remote(n, a) => self.remote_action(n, a),
             Do::Upgrade(a) => self.upgrade(a, win, cx),
             Do::ToggleBar => self.setting(Setting::Sidebar, win, cx),
             Do::ToggleGroup(n, p) => {

@@ -340,13 +340,23 @@ impl Desk {
                 gpui_component::tooltip::Tooltip::new(tr(state.title())).build(w, cx)
             })
         })
-        .child(
-            row()
-                .w(px(14.))
-                .justify_center()
-                .text_color(tint)
-                .child(glyph(icon, 14.)),
-        )
+        .child(row().w(px(14.)).justify_center().text_color(tint).child(
+            if state == Status::Running {
+                // GPUI rotates the cached sprite and honors reduced motion.
+                gpui::svg()
+                    .path(icon.path())
+                    .size(px(14.))
+                    .flex_shrink_0()
+                    .text_color(tint)
+                    .with_timed_transformation(gpui::TimedTransformation::rotation(
+                        std::time::Duration::from_secs(1),
+                        gpui::Transformation::default(),
+                    ))
+                    .into_any_element()
+            } else {
+                glyph(icon, 14.).into_any_element()
+            },
+        ))
         .child(
             grow()
                 .truncate()
@@ -495,6 +505,26 @@ impl Desk {
                     })
                     .child(self.button(("plus", n), I::Plus, "", Do::HostNew(n), cx)),
             );
+            if let Some(message) = m.remote.notice(self.remote_policy(n))
+                && (self.remote_policy(n) != cosmos_agent::transport::UpdatePolicy::Manual
+                    || m.remote.updating
+                    || !m.online)
+            {
+                tree = tree.child(
+                    click(
+                        ("remote-update", n),
+                        Do::Open(Menu::Settings(Page::Hosts)),
+                        cx,
+                    )
+                    .px_2()
+                    .py_1()
+                    .gap_1()
+                    .rounded_md()
+                    .hover(|d| d.bg(p.interaction.hover))
+                    .child(glyph(I::RefreshCw, 13.))
+                    .child(label(tr(message), p.accent.text).truncate()),
+                );
+            }
             if !m.online {
                 tree = tree.child(
                     label(

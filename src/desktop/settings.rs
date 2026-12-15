@@ -647,6 +647,9 @@ impl Desk {
                         // The coordinator is the local Host, not this window. It
                         // must see removals and new SSH destinations as well.
                         let _ = self.links[0].try_send(Intent::Call(Request::Reload));
+                        for (h, m) in self.hosts.iter().zip(&mut self.machines) {
+                            m.remote.removed = !hosts.iter().any(|v| same_host(h, v));
+                        }
                         self.settings.configured = hosts;
                         self.settings.sheet = None;
                         self.settings.message.clear();

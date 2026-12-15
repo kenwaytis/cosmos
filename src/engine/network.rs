@@ -381,6 +381,7 @@ impl Engine {
         };
         {
             let mut st = self.lock();
+            ensure!(!self.shutdown.is_cancelled(), "Host stopping");
             origin.check(&st)?;
             if let Some((path, init)) = init {
                 let (_, _, agents) = st.registry.catalog(&self.providers, &st.config);

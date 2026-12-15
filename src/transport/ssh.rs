@@ -86,6 +86,32 @@ impl Client {
         if h.ssh.is_empty() {
             return Ok(Self::from_local(local().await?));
         }
+        let mut client = Self::open(h, &progress, "relay").await?;
+        progress(HANDSHAKE);
+        // The relay can be newer than the daemon. A valid v4 Sync round trip,
+        // not package equality or a relay banner, establishes compatibility.
+        let reply = timeout(Duration::from_secs(25), client.call(Request::sync("")))
+            .await.context("Remote Host handshake timed out")?
+            .with_context(|| format!("Remote Host handshake failed (protocol {VERSION}); check remote Host management"))?;
+        ensure!(
+            reply.snapshot.is_some(),
+            "Missing Host snapshot during handshake"
+        );
+        let version =
+            semver::Version::parse(&reply.host_version).context("Unknown remote Host version")?;
+        client.personal =
+            reply.capabilities.iter().any(|c| c == "personal-v1") || reply.host_version == "0.8.0";
+        ensure!(
+            version >= semver::Version::new(0, 7, 2),
+            "Unsupported remote Host v{version}"
+        );
+        Ok(client)
+    }
+    pub(super) async fn open(
+        h: &Host,
+        progress: impl Fn(&'static str),
+        mode: &str,
+    ) -> Result<Self> {
         progress(CONNECT);
         let automatic = h.binary.is_empty();
         let windows = automatic && windows_shell(h).await?;
@@ -115,6 +141,7 @@ impl Client {
 
         let diagnostic = tokio::spawn(read_prefix(child.stderr.take().unwrap()));
         let mut client = Self {
+            personal: false,
             input: BufReader::new(Box::new(child.stdout.take().unwrap())),
             output: Box::new(child.stdin.take().unwrap()),
             _ssh: Some(child),
@@ -123,27 +150,11 @@ impl Client {
         if automatic {
             timeout(
                 Duration::from_secs(360),
-                client.bootstrap(windows, &progress),
+                client.bootstrap(windows, &progress, mode),
             )
             .await
             .context("SSH setup timed out")??;
         }
-        progress(HANDSHAKE);
-        // A real, read-only round trip through the relay to the daemon, before
-        // the first potentially mutating request. Check the daemon, not just the relay.
-        let reply = timeout(Duration::from_secs(25), client.call(Request::sync("")))
-            .await
-            .context("Remote Host handshake timed out")?
-            .with_context(|| format!("Remote Host handshake failed; expected Cosmos v{PACKAGE} protocol {VERSION}. Wait for active tasks, then stop any older Host with its own `cosmos shutdown` and retry"))?;
-        ensure!(
-            reply.host_version == PACKAGE,
-            "Remote Host version mismatch: expected v{PACKAGE}, got '{}'. Wait for tasks to finish, stop the old Host and reconnect.",
-            reply.host_version
-        );
-        ensure!(
-            reply.snapshot.is_some(),
-            "Missing Host snapshot during handshake"
-        );
         Ok(client)
     }
     pub(super) async fn ssh_error(&mut self) -> String {
@@ -154,7 +165,7 @@ impl Client {
         }
         String::new()
     }
-    async fn status(&mut self) -> Result<String> {
+    pub(super) async fn status(&mut self) -> Result<String> {
         let mut line = String::new();
         timeout(
             Duration::from_secs(20),
@@ -182,7 +193,12 @@ impl Client {
             status => Ok(status.to_owned()),
         }
     }
-    async fn bootstrap(&mut self, windows: bool, progress: impl Fn(&'static str)) -> Result<()> {
+    async fn bootstrap(
+        &mut self,
+        windows: bool,
+        progress: impl Fn(&'static str),
+        mode: &str,
+    ) -> Result<()> {
         progress(CHECK);
         if windows {
             // -Command - consumes one complete script block and a blank line.
@@ -208,10 +224,10 @@ impl Client {
             .map(sha256)
             .unwrap_or_else(|| "release".into());
         self.output
-            .write_all(format!("{arch} {PACKAGE} {VERSION} {source}\n").as_bytes())
+            .write_all(format!("{arch} {PACKAGE} {VERSION} {source} {mode}\n").as_bytes())
             .await?;
         match self.status().await?.as_str() {
-            "connect" => return Ok(()),
+            "connect" if mode == "relay" => return Ok(()),
             "__managed-connect" => (),
             "need" => {
                 progress(FETCH);
@@ -226,6 +242,9 @@ impl Client {
                     .context("Cannot deploy remote Host; check disk space and permissions")?;
             }
             _ => anyhow::bail!("Unexpected SSH probe response"),
+        }
+        if mode != "relay" {
+            return Ok(());
         }
         progress(START);
         ensure!(
@@ -267,112 +286,6 @@ impl Client {
     }
 }
 
-// The relay and the daemon are distinct processes. Only replace an older
-// managed peer in this profile, and only via the engine's idle-only Shutdown.
-#[cfg(any(target_os = "linux", windows))]
-const BINARY: &str = if cfg!(windows) {
-    "cosmos.exe"
-} else {
-    "cosmos"
-};
-
-#[cfg(any(target_os = "linux", windows))]
-fn upgrade(old: &std::path::Path, new: &std::path::Path, root: &std::path::Path) -> bool {
-    fn build(path: &std::path::Path, root: &std::path::Path) -> Option<(semver::Version, bool)> {
-        let dir = path.parent()?;
-        if dir.parent()? != root.join(std::env::consts::ARCH) || path.file_name()? != BINARY {
-            return None;
-        }
-        let (tag, sha) = dir.file_name()?.to_str()?.rsplit_once('-')?;
-        if sha.len() != 64 || !sha.bytes().all(|c| c.is_ascii_hexdigit()) {
-            return None;
-        }
-        let v = tag.strip_prefix('v').or_else(|| tag.strip_prefix("dev-"))?;
-        Some((v.parse().ok()?, tag.starts_with("dev-")))
-    }
-    match (build(old, root), build(new, root)) {
-        (Some((a, dev)), Some((b, _))) => a < b || (a == b && dev && old != new),
-        _ => false,
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn peer(s: &Stream) -> Option<PathBuf> {
-    let pid = s.peer_creds().ok()?.pid()?;
-    fs::read_link(format!("/proc/{pid}/exe")).ok()
-}
-
-#[cfg(windows)]
-fn peer(s: &Stream) -> Option<PathBuf> {
-    use std::os::windows::{
-        ffi::OsStringExt,
-        io::{FromRawHandle, OwnedHandle},
-    };
-    use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-        QueryFullProcessImageNameW,
-    };
-    let pid = s.peer_creds().ok()?.pid()?;
-    let mut name = vec![0u16; 32768];
-    let mut len = name.len() as u32;
-    // SAFETY: query only the kernel-reported pipe server. The handle outlives
-    // the call and len is the writable capacity in UTF-16 code units.
-    unsafe {
-        let raw = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if raw.is_null() {
-            return None;
-        }
-        let _handle = OwnedHandle::from_raw_handle(raw);
-        if QueryFullProcessImageNameW(raw, PROCESS_NAME_WIN32, name.as_mut_ptr(), &mut len) == 0 {
-            return None;
-        }
-    }
-    PathBuf::from(std::ffi::OsString::from_wide(&name[..len as usize]))
-        .canonicalize()
-        .ok()
-}
-
-#[cfg(any(target_os = "linux", windows))]
-pub(super) async fn refresh(socket: Stream) -> Result<Stream> {
-    let exe = std::env::current_exe()?.canonicalize()?;
-    let root = home().canonicalize()?.join("hosts");
-    if !peer(&socket).is_some_and(|old| upgrade(&old, &exe, &root)) {
-        return Ok(socket);
-    }
-    let mut client = Client::from_local(socket);
-    let mut result = client.call(Request::Shutdown).await;
-    // v3 has the same idle-only Shutdown. Retry only a definite protocol
-    // rejection from an older managed peer, never a busy or lost reply.
-    if let Err(e) = &result
-        && e.downcast_ref::<Rejected>()
-            .is_some_and(|r| r.0.starts_with("Protocol mismatch."))
-    {
-        result = client.call_protocol(3, Request::Shutdown).await;
-    }
-    match result {
-        Ok(_) => {
-            drop(client);
-            // Shutdown acknowledges before dropping the socket and lock.
-            let lock = fs::File::open(home().join("daemon.lock"))?;
-            for _ in 0..80 {
-                sleep(Duration::from_millis(50)).await;
-                if lock.try_lock().is_ok() {
-                    break;
-                }
-                // A concurrent relay may already have started the next Host.
-                if let Ok(s) = Stream::connect(endpoint()?).await
-                    && peer(&s).as_ref() == Some(&exe)
-                {
-                    return Ok(s);
-                }
-            }
-        }
-        Err(e) if e.is::<Rejected>() => { /* Busy or incompatible: never force. */ }
-        Err(e) => return Err(e),
-    }
-    local().await
-}
-
 #[cfg(all(test, any(target_os = "linux", windows)))]
 mod tests {
     use super::*;
@@ -380,29 +293,5 @@ mod tests {
     fn ssh_diagnostics_preserve_utf8_and_decode_chinese_windows_errors() {
         assert_eq!(diagnostic("错误\r\n".as_bytes()), "错误");
         assert_eq!(diagnostic(b"\xb4\xed\xce\xf3\r\n"), "错误");
-    }
-    #[test]
-    fn only_upgrade_older_managed_peers() {
-        let root = PathBuf::from("profile/hosts");
-        let bin = |v: &str| {
-            root.join(std::env::consts::ARCH)
-                .join(format!("{v}-{}", "a".repeat(64)))
-                .join(BINARY)
-        };
-        let rc = bin("v0.6.0-rc.1");
-        assert!(upgrade(&bin("v0.5.0"), &rc, &root));
-        assert!(upgrade(&rc, &bin("v0.6.0-rc.2"), &root));
-        assert!(upgrade(&rc, &bin("v0.6.0"), &root));
-        assert!(!upgrade(&bin("v0.6.0"), &rc, &root));
-        let current = bin("v0.4.10");
-        assert!(upgrade(&bin("v0.4.9"), &current, &root));
-        assert!(upgrade(&bin("dev-0.4.10"), &current, &root));
-        assert!(!upgrade(&current, &bin("v0.4.9"), &root));
-        assert!(!upgrade(&current, &current, &root));
-        assert!(!upgrade(
-            &PathBuf::from(".local/bin/cosmos"),
-            &current,
-            &root
-        ));
     }
 }

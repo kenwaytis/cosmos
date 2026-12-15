@@ -35,11 +35,15 @@ function Valid($file, $hash) {
     if ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint) { return $false }
     return ((Digest $file) -eq $hash -and (Compatible $file))
 }
-function Relay($file) {
-    Send '__managed-connect'
+function Relay($file, $action = '__managed-connect') {
+    Send $action
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $file
-    $start.Arguments = '__managed-connect'
+    $start.Arguments = switch ($mode) {
+        'probe' { '__host-manager' }
+        'apply' { '__host-manager --update' }
+        default { $action }
+    }
     $start.UseShellExecute = $false
     $relay = [Diagnostics.Process]::Start($start)
     $relay.WaitForExit()
@@ -49,7 +53,8 @@ try {
     Send 'cosmos-ssh-1'
     Send "Windows $env:PROCESSOR_ARCHITECTURE"
     if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { exit 1 }
-    if ($Host.UI.ReadLine() -cnotmatch '^x86_64 ([0-9]+\.[0-9]+\.[0-9]+[-+.a-zA-Z0-9]*) ([0-9]+) (release|[a-f0-9]{64})$') { exit 1 }
+    if ($Host.UI.ReadLine() -cnotmatch '^x86_64 ([0-9]+\.[0-9]+\.[0-9]+[-+.a-zA-Z0-9]*) ([0-9]+) (release|[a-f0-9]{64})(?: (relay|probe|apply))?$') { exit 1 }
+    $mode = $Matches[4]
     $version, $protocol, $source = $Matches[1], $Matches[2], $Matches[3]
     $profileDir = if ($env:COSMOS_HOME) { $env:COSMOS_HOME } else { [IO.Path]::Combine($HOME, '.cosmos') }
     $env:COSMOS_HOME = PrivateDirectory $profileDir
@@ -61,6 +66,18 @@ try {
         if ($hash -cnotmatch '^[a-f0-9]{64}$' -or ($source -ne 'release' -and $source -ne $hash)) { continue }
         $file = [IO.Path]::Combine((PrivateDirectory $dir), 'cosmos.exe')
         if (Valid $file $hash) { Relay $file }
+    }
+    # Plain connect keeps a compatible old daemon available during staging.
+    if ($mode -eq 'relay' -and $source -eq 'release' -and ![IO.File]::Exists([IO.Path]::Combine($root,'active'))) {
+        foreach ($old in '0.8.0','0.7.3','0.7.2') {
+            foreach ($dir in [IO.Directory]::EnumerateDirectories($root, "v$old-*")) {
+                $hash = [IO.Path]::GetFileName($dir).Substring($old.Length + 2)
+                if ($hash -cnotmatch '^[a-f0-9]{64}$') { continue }
+                $file = [IO.Path]::Combine((PrivateDirectory $dir), 'cosmos.exe')
+                if (![IO.File]::Exists($file) -or ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint)) { continue }
+                if ((Digest $file) -eq $hash -and (& $file __host-info) -ceq "cosmos $old $protocol" -and $LASTEXITCODE -eq 0) { Relay $file 'connect' }
+            }
+        }
     }
     Send 'need'
     if ($Host.UI.ReadLine() -cnotmatch '^([1-9][0-9]{0,8}) ([a-f0-9]{64})$') { Fail 'corrupt' }

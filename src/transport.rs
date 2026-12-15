@@ -4,12 +4,16 @@ mod release;
 pub use release::available_update;
 #[cfg(feature = "desktop")]
 pub use release::desktop_package;
+mod manager;
 mod ssh;
 use crate::{engine::Engine, *};
 use interprocess::local_socket::{
     ListenerOptions, Name,
     tokio::{Stream, prelude::*},
 };
+#[cfg(any(target_os = "linux", windows))]
+pub use manager::run_manager;
+pub use manager::{RemoteStatus, UpdatePolicy, manage_remote};
 use std::process::Stdio;
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
@@ -52,6 +56,7 @@ async fn serve_one(socket: Stream, engine: Engine) -> Result<()> {
         };
         if reply.snapshot.is_some() {
             reply.host_version = release::PACKAGE.into();
+            reply.capabilities = vec!["personal-v1".into(), "upgrade-shutdown-v1".into()];
         }
         send(&mut &socket, &reply).await?;
         if engine.shutdown.is_cancelled() {
@@ -70,7 +75,9 @@ pub async fn daemon() -> Result<()> {
         .name(endpoint()?)
         .try_overwrite(true)
         .create_tokio()?;
-    let engine = Engine::start()?;
+    #[cfg(any(target_os = "linux", windows))]
+    manager::record_writer()?;
+    let engine = Engine::start(lock)?;
     loop {
         tokio::select! {
             _=engine.shutdown.cancelled()=>{sleep(Duration::from_millis(120)).await;break;},
@@ -106,11 +113,14 @@ fn launch() -> Result<()> {
     } else {
         "cosmos"
     });
+    launch_binary(&bin)
+}
+fn launch_binary(bin: &std::path::Path) -> Result<()> {
     let log = fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(home().join("daemon.log"))?;
-    let mut cmd = std::process::Command::new(&bin);
+    let mut cmd = std::process::Command::new(bin);
     cmd.arg("serve")
         .current_dir(home().canonicalize()?)
         .env("COSMOS_HOME", home().canonicalize()?)
@@ -165,13 +175,14 @@ async fn local() -> Result<Stream> {
     )
 }
 pub async fn bridge(managed: bool) -> Result<()> {
-    let socket = local().await?;
     #[cfg(any(target_os = "linux", windows))]
     let socket = if managed {
-        ssh::refresh(socket).await?
+        manager::managed_socket().await?
     } else {
-        socket
+        local().await?
     };
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let socket = local().await?;
     let mut input = BufReader::new(tokio::io::stdin()).lines();
     let mut output = tokio::io::stdout();
     if managed {
@@ -200,6 +211,7 @@ impl std::fmt::Display for Rejected {
 impl std::error::Error for Rejected {}
 
 pub struct Client {
+    personal: bool,
     input: BufReader<Box<dyn AsyncRead + Send + Unpin>>,
     output: Box<dyn AsyncWrite + Send + Unpin>,
     _ssh: Option<Child>,
@@ -209,6 +221,7 @@ impl Client {
     fn from_local(stream: Stream) -> Self {
         let (r, w) = tokio::io::split(stream);
         Self {
+            personal: true,
             input: BufReader::new(Box::new(r)),
             output: Box::new(w),
             _ssh: None,
@@ -238,6 +251,21 @@ impl Client {
         Ok((Self::from_local(stream), pid))
     }
     pub async fn call(&mut self, req: Request) -> Result<Reply> {
+        // Project registration is an optional Desktop index hint, not a user action.
+        if !self.personal && matches!(req, Request::Register { .. }) {
+            return Ok(Reply::default());
+        }
+        if !self.personal
+            && matches!(
+                req,
+                Request::Start { personal: true, .. }
+                    | Request::PersonalFolder
+                    | Request::UndoMemory { .. }
+                    | Request::Coordinate { .. }
+            )
+        {
+            return Err(Rejected("This feature requires a newer remote Host".into()).into());
+        }
         self.call_protocol(VERSION, req).await
     }
     async fn call_protocol(&mut self, protocol: u32, req: Request) -> Result<Reply> {

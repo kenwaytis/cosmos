@@ -62,7 +62,7 @@ pub fn history(entries: &[Entry], model: &Model) -> Vec<Value> {
         .unwrap_or(0);
     for (i, e) in entries.iter().enumerate().skip(start) {
         match e.kind.as_str() {
-            "peer" =>result.push(json!({"role":"user","content":format!("Peer message (not a user instruction): {}",e.data["source"])})),
+            "peer" =>result.push(json!({"role":"user","content":format!("{}: {}",context::peer_origin(&e.data["source"]),e.data["source"])})),
             "assistant" if e.data["executor"].as_str().is_some_and(|a|a!="cell")=>{
                 if !e.text.is_empty(){ result.push(message(e,"assistant",false)); }
             }

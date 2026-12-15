@@ -618,3 +618,40 @@ Wake notification|唤醒通知|喚醒通知|起動通知
 Personal Agent|个人 Agent|個人 Agent|パーソナルエージェント
 Open personal workspace|打开个人工作区|開啟個人工作區|個人ワークスペースを開く
 Memory change reverted|已撤销记忆变更|已復原記憶變更|メモリの変更を元に戻しました
+Remote Host updates|远程主机更新|遠端主機更新|リモートホストの更新
+Manual|手动|手動|手動
+Ask first|更新前询问|更新前詢問|更新前に確認
+Protocol|协议|通訊協定|プロトコル
+Updating remote Host…|正在更新远程主机…|正在更新遠端主機…|リモートホストを更新中…
+Remote Host check failed|远程主机检查失败|遠端主機檢查失敗|リモートホストの確認に失敗しました
+Incompatible Host protocol|主机协议不兼容|主機通訊協定不相容|ホストのプロトコルに互換性がありません
+Waiting for remote tasks|等待远程任务结束|等待遠端工作結束|リモートタスクの終了待ち
+Cannot verify that the Host is idle|无法确认主机是否空闲|無法確認主機是否閒置|ホストの待機状態を確認できません
+Host update needs approval|主机更新待确认|主機更新待確認|ホストの更新には承認が必要です
+Host update available|有可用的主机更新|有可用的主機更新|ホストの更新があります
+Externally managed Host|主机版本由外部管理|主機版本由外部管理|ホストは外部で管理されています
+Remote Host updated|主机已更新|主機已更新|ホストを更新しました
+View tasks|查看任务|檢視工作|タスクを表示
+Hide tasks|收起任务|收合工作|タスクを隠す
+Updating restarts the remote Host and may disconnect other clients. Check remote tasks before continuing.|更新将重启远程主机服务，其他客户端可能断开连接。请先检查远程任务。|更新會重新啟動遠端主機服務，其他用戶端可能中斷連線。請先檢查遠端工作。|更新するとリモートホストのサービスが再起動し、他のクライアントの接続が切れることがあります。先にリモートタスクを確認してください。
+Confirm update|确认更新|確認更新|更新を確定
+No live task details available. Check the remote Host.|暂无实时任务详情，请在远程主机上查看。|暫無即時工作詳細資料，請在遠端主機上查看。|現在のタスクの詳細を取得できません。リモートホストで確認してください。
+Cannot verify remote protocol or work state|无法验证远程协议或任务状态|無法驗證遠端通訊協定或工作狀態|リモートのプロトコルまたはタスク状態を確認できません
+Keeping current Host; no downgrade|保留当前主机版本，不降级|保留目前的主機版本，不降級|現在のホストを維持し、ダウングレードしません
+Host changed during update check; retry later|检查期间主机状态发生变化，请稍后重试|檢查期間主機狀態已變更，請稍後重試|確認中にホストの状態が変わりました。後で再試行してください
+Update failed; previous Host restored|更新失败，已恢复原主机版本|更新失敗，已還原原主機版本|更新に失敗し、以前のホストに戻しました
+Host has pending work|主机还有未完成的任务|主機還有未完成的工作|ホストに未完了のタスクがあります
+Another Host update is in progress|另一项主机更新正在进行|另一項主機更新正在進行|別のホスト更新が進行中です
+Invalid remote management response|远程管理响应无效|遠端管理回應無效|リモート管理の応答が無効です
+Unexpected remote manager version|远程管理程序版本不符|遠端管理程式版本不符|リモート管理プログラムのバージョンが一致しません
+Host unavailable; cannot verify work state|主机不可用，无法确认任务状态|主機無法使用，無法確認工作狀態|ホストを利用できず、タスク状態を確認できません
+Host management timed out|主机管理超时|主機管理逾時|ホスト管理がタイムアウトしました
+Shutdown unconfirmed; reconnect to check status|无法确认服务已停止，请重新连接检查状态|無法確認服務已停止，請重新連線檢查狀態|停止を確認できません。再接続して状態を確認してください
+New Host already admitted; rollback unsafe|新主机服务已接管，无法安全回滚|新主機服務已接管，無法安全回復|新しいホストが稼働済みのため安全に戻せません
+Remote Host handshake timed out|远程主机握手超时|遠端主機交握逾時|リモートホストの接続確認がタイムアウトしました
+Unknown remote Host version|未知的远程主机版本|未知的遠端主機版本|リモートホストのバージョンが不明です
+SSH setup timed out|建立 SSH 连接超时|建立 SSH 連線逾時|SSH 接続がタイムアウトしました
+Host transfer timed out|传输主机程序超时|傳輸主機程式逾時|ホストの転送がタイムアウトしました
+Update automatically when the Host is idle.|主机空闲时自动更新。|主機閒置時自動更新。|ホストが待機状態のときに自動で更新します。
+Notify me in the sidebar and wait for approval.|在侧栏提示，确认后再更新。|在側欄提示，確認後再更新。|サイドバーで通知し、承認を待ちます。
+Only show available updates here.|仅在这里显示可用更新。|僅在這裡顯示可用更新。|利用できる更新をここにだけ表示します。
