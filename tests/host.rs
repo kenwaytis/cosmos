@@ -1931,9 +1931,71 @@ done
     assert_eq!(t.actual_model, "served-version");
     assert_eq!(t.effort, "high");
     assert_eq!(t.tier, "complex");
+    let fixed = Policy {
+        mode: Mode::Fixed,
+        fixed: p.tiers[0].clone(),
+        ..p
+    };
+    fixed.save(dir, host).unwrap();
+    lab.run(&["send", &home, "follow up"]);
+    personal_step(
+        &listener,
+        |_| json!({"tool_calls":[tool_call(0,"send_message",json!({"session":t.session,"message":"continue","key":"same","wait":4}))]}),
+    );
+    personal_step(
+        &listener,
+        |_| json!({"tool_calls":[tool_call(0,"start_session",json!({"agent":"cell","workspace":"sample","tier":"complex","key":"fixed","message":"fixed","wait":4}))]}),
+    );
+    personal_step(
+        &listener,
+        |_| json!({"tool_calls":[tool_call(0,"start_session",json!({"agent":"pi","model":route,"user_override":true,"effort":"medium","workspace":"sample","tier":"complex","key":"requested","message":"explicit","wait":4}))]}),
+    );
+    personal_step(&listener, |_| json!({"content":"received"}));
+    lab.run(&["watch", &home]);
+    assert_eq!(lab.snapshot(&home).tasks.len(), 4);
     lab.run(&["run", "--model", route, "manual"]);
     let argv = fs::read_to_string(dir.join("argv")).unwrap();
     let lines: Vec<_> = argv.lines().collect();
     assert!(lines[0].contains("--model test/demo") && lines[0].contains("--thinking high"));
-    assert!(!lines[1].contains("--thinking"));
+    assert_eq!(lines.len(), 5);
+    assert!(lines[1].contains("--thinking high"));
+    assert!(lines[2].contains("--thinking low"));
+    assert!(lines[3].contains("--thinking medium"));
+    assert!(!lines[4].contains("--thinking"));
+}
+
+#[test]
+fn routed_operator_starts_validate_before_publication() {
+    let (lab, listener) = ask_lab();
+    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
+    let project = lab.dir.path().join("sample");
+    fs::create_dir(&project).unwrap();
+    assert!(
+        lab.relay(json!({"op":"register","path":project}))
+            .error
+            .is_empty()
+    );
+    let route = &lab.snapshot("").catalog.metadata["fixture"].route;
+    let id = "bb11aa11222233334444555566667777";
+    let mut args = json!({"workspace":"sample","agent":"cell","model":"fixture","message":"check","binding":"obsolete"});
+    let call = |name: &str, args: &Value| {
+        lab.relay(json!({"op":"coordinate","request":{"name":name,"source":"other-host","agent":"cell","message_id":id,"args":args}}))
+    };
+    assert!(!call("start_routed_v1", &args).error.is_empty());
+    args["binding"] = json!(route);
+    assert!(!call("start_session", &args).error.is_empty());
+    args["effort"] = json!("high");
+    assert!(!call("start_routed_v1", &args).error.is_empty());
+    args.as_object_mut().unwrap().remove("effort");
+    args["workspace"] = json!("not-registered");
+    assert!(!call("start_routed_v1", &args).error.is_empty());
+    assert!(lab.snapshot("").sessions.is_empty());
+    args["workspace"] = json!("sample");
+    assert!(call("start_routed_v1", &args).error.is_empty());
+    let body = personal_step(&listener, |_| json!({"content":"ok"}));
+    assert_eq!(body["model"], "fixture");
+    assert!(body.get("reasoning_effort").is_none());
+    lab.run(&["watch", id]);
+    assert!(call("start_routed_v1", &args).error.is_empty());
+    assert_eq!(lab.snapshot(id).sessions.len(), 1);
 }

@@ -1535,7 +1535,10 @@ impl Engine {
             }
             let calls = answer.calls_in_order();
             let mut entry = answer.draft(&m.name, compact, at);
-            let meta = json!({"executor":"cell","actual_model":answer.actual_model,"effort":s.effort,"fast":s.fast,"anchor":anchor,"tokens":answer.tokens,"model_id":m.id,"provider":m.api,"account":m.account,"usage":answer.usage});
+            if !answer.actual_model.is_empty() {
+                entry.data["reported_model"] = json!(answer.actual_model);
+            }
+            let meta = json!({"executor":"cell","effort":s.effort,"fast":s.fast,"anchor":anchor,"tokens":answer.tokens,"model_id":m.id,"provider":m.api,"account":m.account,"usage":answer.usage});
             if let Value::Object(meta) = meta {
                 entry.data.as_object_mut().unwrap().extend(meta);
             }

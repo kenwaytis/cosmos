@@ -44,6 +44,10 @@ impl Choice {
                 .any(|a| a.id == self.agent && a.routes.contains(&self.model)),
             "Delegation route unavailable"
         );
+        ensure!(
+            !catalog.routing_blocked.contains(&self.model),
+            "Delegation route unavailable; review credentials or model settings"
+        );
         let c = catalog
             .metadata
             .get(&self.model)
@@ -159,7 +163,12 @@ pub(crate) fn select(args: &Value, agents: &[AgentInfo], cat: &Catalog) -> Resul
             .map(|v| v.as_str().map(String::from).context("Invalid effort"))
             .transpose()?,
     };
-    choice.validate(agents, cat)?;
+    // Legacy starts continue to use the executor's own readiness checks.
+    if args.get("binding").is_some() || choice.effort.is_some() {
+        choice.validate(agents, cat)?;
+    } else {
+        ensure!(agent.routes.contains(&choice.model), "Route unavailable");
+    }
     Ok(choice)
 }
 

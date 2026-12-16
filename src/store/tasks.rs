@@ -97,7 +97,9 @@ impl Tracking {
                             t.model = e.data["model"].as_str().unwrap_or_default().into();
                         }
                         if e.kind == "assistant"
-                            && let Some(model) = e.data["actual_model"].as_str()
+                            && let Some(model) = e.data["actual_model"]
+                                .as_str()
+                                .or_else(|| e.data["reported_model"].as_str())
                         {
                             t.actual_model = clip(model, 256);
                         }

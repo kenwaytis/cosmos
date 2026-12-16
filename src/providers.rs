@@ -52,6 +52,10 @@ pub struct AccountInfo {
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Catalog {
+    /// Known unusable for new policy selections. Keep the ordinary catalog
+    /// intact: manual sessions can still select a route to configure it.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub routing_blocked: std::collections::BTreeSet<String>,
     pub metadata: BTreeMap<String, Capability>,
     pub channels: Vec<ChannelInfo>,
     pub directory: Vec<String>,
@@ -306,6 +310,27 @@ impl Providers {
             }
         }
         center::populate(&mut cat, &mut models, v);
+        for m in &models {
+            let missing = match m.api.as_str() {
+                "deepseek" => !cat.deepseek,
+                "chatgpt" => {
+                    state.paused.contains(&m.account)
+                        || !cat
+                            .accounts
+                            .iter()
+                            .any(|a| a.client == m.account && a.connected && !a.needs_consent)
+                }
+                _ => {
+                    m.channel_key.is_none()
+                        && m.key_env.as_ref().is_some_and(|k| {
+                            std::env::var(k).map_or(true, |key| key.trim().is_empty())
+                        })
+                }
+            };
+            if missing || m.extra.get("model").is_some_and(|v| v != &m.id) {
+                cat.routing_blocked.insert(m.name.clone());
+            }
+        }
         if let Some(i) = models
             .iter()
             .position(|m| m.name == cat.preferred && m.capabilities.visible())

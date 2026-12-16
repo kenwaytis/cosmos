@@ -197,7 +197,8 @@ impl Desk {
                         let Some(c) = data.catalog.metadata.get(model) else {
                             continue;
                         };
-                        if !c.visible()
+                        if data.catalog.routing_blocked.contains(model)
+                            || !c.visible()
                             || c.route.is_empty()
                             || !format!(
                                 "{} {} {} {} {}",
