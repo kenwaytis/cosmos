@@ -2,7 +2,7 @@
 //! including while a draft is being replaced by its journal record.
 use super::*;
 use crate::timeline::Row;
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Datelike, Local, NaiveDate};
 
 fn local(ms: i64) -> Option<DateTime<Local>> {
     DateTime::from_timestamp_millis(ms)
@@ -10,13 +10,23 @@ fn local(ms: i64) -> Option<DateTime<Local>> {
         .map(|v| v.with_timezone(&Local))
 }
 
-fn separator(prev: Option<i64>, at: i64) -> Option<String> {
-    let now = local(at)?;
-    let previous = prev.and_then(local);
-    if previous.is_none_or(|v| v.date_naive() != now.date_naive()) {
-        return Some(now.format("%Y-%m-%d   %H:%M").to_string());
+fn separator(prev: Option<i64>, at: i64, today: NaiveDate) -> Option<String> {
+    let time = local(at)?;
+    let day = time.date_naive();
+    if prev.is_some_and(|ms| {
+        at.abs_diff(ms) < 600_000 && local(ms).is_some_and(|p| p.date_naive() == day)
+    }) {
+        return None;
     }
-    (at.abs_diff(prev?) >= 15 * 60_000).then(|| clock(at))
+    Some(if day == today {
+        time.format("%H:%M").to_string()
+    } else if today.pred_opt() == Some(day) {
+        format!("{} {}", tr("Yesterday"), time.format("%H:%M"))
+    } else if day.year() == today.year() {
+        time.format(tr("%b %-d %H:%M")).to_string()
+    } else {
+        time.format(tr("%b %-d, %Y %H:%M")).to_string()
+    })
 }
 
 fn quote(text: &str) -> String {
@@ -159,15 +169,25 @@ impl Desk {
         };
         let p = cx.ink();
         let e = r.entry(s);
-        let prev = ix.checked_sub(1).and_then(|i| rows.get(i));
-        let stamp = e.and_then(|e| separator(prev.and_then(|r| r.entry(s)).map(|e| e.at), e.at));
+        let stamp = self
+            .timeline
+            .message_times(ix)
+            .and_then(|(prev, at)| separator(prev, at, Local::now().date_naive()));
         let mut item = col()
             .min_w_0()
             .w_full()
             .max_w(px(756.))
             .px(px(18.))
             .overflow_hidden()
-            .pt(px(if ix == 0 {
+            .pt(px(if stamp.is_some() {
+                // Clear the floating portrait once. A stamp replaces, rather
+                // than adds to, the normal inter-message gap.
+                if ix == 0 && !self.dock.inset {
+                    84. + 22.
+                } else {
+                    22.
+                }
+            } else if ix == 0 {
                 if self.dock.inset { 8. } else { 96. }
             } else {
                 spacing(&rows[ix - 1], r, s)
@@ -175,10 +195,11 @@ impl Desk {
             .when(ix + 1 == rows.len(), |d| d.pb(px(20.)))
             .when_some(stamp, |d, time| {
                 d.child(
-                    row()
-                        .justify_center()
-                        .mb(px(21.))
-                        .child(label(time, p.foreground.muted)),
+                    row().justify_center().mb(px(32.)).child(
+                        label(time, p.foreground.secondary)
+                            .line_height(px(16.))
+                            .font_weight(FontWeight::NORMAL),
+                    ),
                 )
             })
             .when(self.timeline.unread == Some(ix), |d| {
@@ -555,7 +576,22 @@ impl Desk {
             .w_full()
             .relative()
             .when(user, |d| d.justify_end())
-            .child(bubble)
+            .child(
+                bubble.id(("chat-time", ix)).when_some(
+                    self.timeline
+                        .message_times(ix)
+                        .filter(|_| self.media.zoom.is_none() && self.menu == Menu::Closed)
+                        .and_then(|(_, at)| local(at)),
+                    |d, at| {
+                        d.tooltip(move |w, cx| {
+                            gpui_component::tooltip::Tooltip::new(
+                                at.format(tr("%b %-d, %Y %H:%M:%S %:z")).to_string(),
+                            )
+                            .build(w, cx)
+                        })
+                    },
+                ),
+            )
             // Invisible elements still take part in flex layout. Anchor the
             // toolbar to the opposite edge, even for full-width media/code.
             .child(
@@ -680,14 +716,35 @@ mod tests {
             .with_ymd_and_hms(2026, 2, 1, 23, 30, 0)
             .unwrap()
             .timestamp_millis();
-        assert_eq!(separator(None, t).as_deref(), Some("2026-02-01   23:30"));
-        assert_eq!(separator(Some(t), t + 1000), None);
-        assert_eq!(separator(Some(t), t + 900_000).as_deref(), Some("23:45"));
+        let day = super::local(t).unwrap().date_naive();
+        assert_eq!(separator(None, t, day).as_deref(), Some("23:30"));
+        assert_eq!(separator(Some(t), t + 599_999, day), None);
         assert_eq!(
-            separator(Some(t + 1_799_999), t + 1_800_000).as_deref(),
-            Some("2026-02-02   00:00")
+            separator(Some(t), t + 600_000, day).as_deref(),
+            Some("23:40")
         );
-        assert_eq!(separator(None, 0), None);
+        assert_eq!(
+            separator(Some(t + 1_799_999), t + 1_800_000, day.succ_opt().unwrap()).as_deref(),
+            Some("00:00")
+        );
+        assert_eq!(separator(None, 0, day), None);
+        let dec = Local.with_ymd_and_hms(2025, 12, 31, 11, 26, 0).unwrap();
+        let jan = dec.date_naive().succ_opt().unwrap();
+        assert_eq!(
+            separator(None, dec.timestamp_millis(), jan).unwrap(),
+            format!("{} 11:26", super::tr("Yesterday"))
+        );
+        assert_eq!(
+            separator(None, dec.timestamp_millis(), day).unwrap(),
+            dec.format(super::tr("%b %-d, %Y %H:%M")).to_string()
+        );
+        assert_eq!(
+            separator(None, t, day.succ_opt().unwrap().succ_opt().unwrap()).unwrap(),
+            super::local(t)
+                .unwrap()
+                .format(super::tr("%b %-d %H:%M"))
+                .to_string()
+        );
     }
 
     #[test]

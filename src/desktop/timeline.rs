@@ -175,6 +175,8 @@ pub struct Timeline {
     pub users: Vec<usize>,
     pub read_head: Option<i64>,
     pub unread: Option<usize>,
+    // Ordered by projected row, not by timestamp or tool invocation ID.
+    messages: Vec<(usize, i64)>,
     chat: bool,
     committed: usize,
     tail: Option<usize>,
@@ -221,6 +223,39 @@ impl Timeline {
                 old.get(&node) != self.cards.get(&node)
             })
             .unwrap_or(first)
+    }
+
+    /// Return the previous real message time and this message's own time.
+    /// Offscreen rows and internal activity must not change the boundary.
+    pub fn message_times(&self, ix: usize) -> Option<(Option<i64>, i64)> {
+        let pos = self
+            .messages
+            .binary_search_by_key(&ix, |&(row, _)| row)
+            .ok()?;
+        Some((
+            pos.checked_sub(1).map(|p| self.messages[p].1),
+            self.messages[pos].1,
+        ))
+    }
+
+    fn index_messages(&mut self, s: &Snapshot, first: usize) {
+        self.messages
+            .truncate(self.messages.partition_point(|&(row, _)| row < first));
+        for (ix, row) in self.rows.iter().enumerate().skip(first) {
+            let entry = match &row.part {
+                Part::Chat { result, .. } => s.entries.get(*result),
+                Part::Body(range) => s
+                    .entries
+                    .get(row.source)
+                    .filter(|e| e.kind == "user" || (e.kind == "assistant" && !range.is_empty())),
+                _ => None,
+            };
+            if let Some(e) = entry
+                .filter(|e| e.at > 0 && chrono::DateTime::from_timestamp_millis(e.at).is_some())
+            {
+                self.messages.push((ix, e.at));
+            }
+        }
     }
 
     // Pair calls before folding. Keep the first source as the disclosure's
@@ -324,6 +359,7 @@ impl Timeline {
         let chat = local && s.sessions.iter().any(|v| v.id == s.id && v.personal);
         if self.chat != chat {
             self.chat = chat;
+            self.messages.clear();
             self.committed = 0;
             self.tail = None;
             self.unread = None;
@@ -501,6 +537,7 @@ impl Timeline {
         let mut first = first;
         if chat {
             first = dirty.min(self.project_chat(s, first));
+            self.index_messages(s, first);
             // The old tail loses its bottom inset on append.
             if self.rows.len() != old_len {
                 first = first.min(dirty.saturating_sub(1));
@@ -880,6 +917,69 @@ mod tests {
     }
 
     #[test]
+    fn long_chat_pages_keep_the_preceding_offscreen_message() {
+        let mut s = personal();
+        s.entries[0].at = 1_000;
+        let mut t = Timeline::default();
+        for page in 0..20 {
+            let start = s.entries.len();
+            for id in 0..500 {
+                let n = (start + id) as i64;
+                s.entries.push(Entry {
+                    id: n + 1,
+                    kind: "assistant".into(),
+                    text: "ok".into(),
+                    at: 1_000 + n * 600_000,
+                    ..Default::default()
+                });
+            }
+            t.update(&s);
+            let at = 1_000 + (page * 500 + 1) * 600_000;
+            assert_eq!(t.message_times(start), Some((Some(at - 600_000), at)));
+        }
+        let mut replay = Timeline::default();
+        replay.update(&s);
+        assert_eq!(t.messages, replay.messages);
+    }
+
+    #[test]
+    fn message_times_survive_incremental_folding_and_ignore_internal_and_live_rows() {
+        let mut s = personal();
+        s.entries[0].at = 1_000;
+        let mut t = Timeline::default();
+        t.update(&s);
+        assert_eq!(t.message_times(0), Some((None, 1_000)));
+        for id in 2..10_002 {
+            s.entries.push(Entry {
+                id,
+                kind: "wake".into(),
+                at: 590_000,
+                text: "internal".into(),
+                ..Default::default()
+            });
+        }
+        t.update(&s);
+        assert_eq!(t.message_times(1), None);
+        s.live.draft = Some(Entry {
+            id: 10_002,
+            kind: "assistant".into(),
+            text: "reply".into(),
+            at: 601_000,
+            ..Default::default()
+        });
+        t.update(&s);
+        assert_eq!(t.message_times(2), None);
+        s.entries.push(s.live.draft.take().unwrap());
+        t.update(&s);
+        assert_eq!(t.message_times(2), Some((Some(1_000), 601_000)));
+        let mut replay = Timeline::default();
+        replay.update(&s);
+        assert_eq!(replay.messages, t.messages);
+        t.update_for_host(&s, false);
+        assert!(t.messages.is_empty());
+    }
+
+    #[test]
     fn emitted_messages_require_a_local_committed_receipt_and_replay_in_order() {
         let mut s = personal();
         let mut t = Timeline::default();
@@ -900,6 +1000,7 @@ mod tests {
         assert!(matches!(t.rows[1].part, Part::Work(_)));
         let result = Entry {
             id: 4,
+            at: 42_000,
             parent: 3,
             kind: "tool".into(),
             data: json!({
@@ -911,12 +1012,13 @@ mod tests {
                 "digest":"M2iK9KyMcxapBWBCKpLVzWb/8N5wH1apYuYbEHNO15w=", "result":4
             })
             .to_string(),
-            ..Default::default()
         };
         assert!(cosmos_agent::chat_messages(&result).is_some());
         s.entries.push(result.clone());
         t.update(&s);
         assert_eq!(t.rows.len(), 3);
+        assert_eq!(t.message_times(1), Some((None, 42_000)));
+        assert_eq!(t.message_times(2), Some((Some(42_000), 42_000)));
         for (ordinal, expected) in ["one", "two"].into_iter().enumerate() {
             let row = &t.rows[1 + ordinal];
             assert_eq!(

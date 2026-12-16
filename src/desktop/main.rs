@@ -339,6 +339,30 @@ impl Desk {
         .detach();
         cx.observe_window_activation(win, |_, _, cx| cx.notify())
             .detach();
+        // Use the local calendar rather than a fixed 24-hour interval (DST,
+        // suspend, clock changes). Only repaint when the displayed day changes.
+        cx.spawn(async move |this, cx| {
+            let mut day = chrono::Local::now().date_naive();
+            loop {
+                let second = chrono::Timelike::second(&chrono::Local::now());
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs((60 - second) as u64))
+                    .await;
+                if this.upgrade().is_none() {
+                    break;
+                }
+                let today = chrono::Local::now().date_naive();
+                if day != today {
+                    day = today;
+                    let _ = this.update(cx, |desk, cx| {
+                        if desk.personal() {
+                            cx.notify()
+                        }
+                    });
+                }
+            }
+        })
+        .detach();
         let (pool, rx) = link::Pool::new();
         let links = hosts
             .iter()

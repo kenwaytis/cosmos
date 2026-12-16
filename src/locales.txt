@@ -729,3 +729,6 @@ Active tasks|活动中|進行中|実行中
 All completed|全部完成|全部完成|すべて完了
 Waiting for reply|等待回复|等待回覆|返信待ち
 Delivery details|交付明细|交付明細|依頼の詳細
+%b %-d %H:%M|%-m月%-d日 %H:%M|%-m月%-d日 %H:%M|%-m月%-d日 %H:%M
+%b %-d, %Y %H:%M|%Y年%-m月%-d日 %H:%M|%Y年%-m月%-d日 %H:%M|%Y年%-m月%-d日 %H:%M
+%b %-d, %Y %H:%M:%S %:z|%Y年%-m月%-d日 %H:%M:%S %:z|%Y年%-m月%-d日 %H:%M:%S %:z|%Y年%-m月%-d日 %H:%M:%S %:z
