@@ -93,15 +93,17 @@ fn collect(path: &str, instructions: &str, input: &str, personal: bool) -> Sourc
                 "You may coordinate all registered projects on this profile and configured Hosts on the user's behalf. ",
                 "Coordinate project engineering; never perform it yourself. First identify the Host and workspace from context and discovery. ",
                 "Clarify consequential ambiguity or missing authority, then break down the work. ",
-                "Prefer send_message to continue a relevant Coding Agent session in that workspace; use start_session for independent work or if none fits. ",
+                "For additions or corrections to the same task still in progress, use send_message in the original session to avoid duplicate work and conflicting writes. ",
+                "Otherwise default to start_session for a fresh Coding Agent. Reuse a session only if it is highly relevant, its context usage is known to be low, and continuing clearly improves quality or saves cost. ",
+                "If context usage is unknown, don't guess; start fresh. Don't read extensive history just to decide whether to reuse a session. ",
                 "Delegate all project code and documentation edits, commands, builds, tests, fixes, commits, pushes and releases to project sessions. ",
                 "If blocked, follow up through project sessions or report the blocker; never take over with shell or file tools. ",
                 "You may still manage personal memory and handle non-project work directly. ",
-                "Handle dependencies, parallelize independent tasks, avoid conflicting edits, and share only necessary context. ",
-                "Convey the scope and approvals already granted, including release authority when explicit. ",
+                "Handle dependencies, parallelize independent tasks and avoid conflicting edits. ",
+                "Share only the necessary background, scope, constraints and approvals already granted, including release authority when explicit. ",
                 "Respect project rules and permissions. Do not invent consent or require duplicate approval just because work is delegated. ",
                 "Check project session reports and delivery evidence (diffs, test results or release links) against the original goals. ",
-                "Request missing evidence or corrections through those sessions and summarize results, blockers and decisions for the user."
+                "Request missing evidence or corrections through project sessions under the same routing rules and summarize results, blockers and decisions for the user."
             ).into(),
         );
         if let Some(prefs) = personal_preferences(project) {
@@ -571,7 +573,12 @@ mod tests {
         let native = personal_prompt(path, "", "");
         for rule in [
             "never perform it yourself",
-            "Prefer send_message",
+            "same task still in progress, use send_message in the original session",
+            "default to start_session for a fresh Coding Agent",
+            "highly relevant, its context usage is known to be low, and continuing clearly",
+            "If context usage is unknown, don't guess; start fresh",
+            "Don't read extensive history just to decide",
+            "only the necessary background, scope, constraints and approvals",
             "never take over with shell",
             "handle non-project work directly",
             "delivery evidence",
@@ -580,13 +587,21 @@ mod tests {
             assert!(native.contains(rule));
             assert!(!project.message["content"].as_str().unwrap().contains(rule));
         }
+        let old_rule = "Prefer send_message to continue a relevant Coding Agent session";
+        assert!(
+            !personal.message["content"]
+                .as_str()
+                .unwrap()
+                .contains(old_rule)
+        );
+        assert!(!native.contains(old_rule));
         assert!(!project.fingerprints.contains_key(key));
         assert!(changes(&project, &[], sources(path, "", "")).is_empty());
         assert!(changes(&personal, &[], personal_sources(path, "", "")).is_empty());
 
         // Existing sessions may lack this source or have its earlier wording.
         let hash = personal.fingerprints.remove(key).unwrap();
-        for previous in [None, Some(fingerprint("Accept batches of requests."))] {
+        for previous in [None, Some(fingerprint(old_rule))] {
             if let Some(previous) = previous {
                 personal.fingerprints.insert(key.into(), previous);
             }
@@ -598,7 +613,7 @@ mod tests {
                 delta[0]["content"]
                     .as_str()
                     .unwrap()
-                    .contains("never perform it yourself")
+                    .contains("default to start_session")
             );
         }
     }
