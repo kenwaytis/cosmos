@@ -8,10 +8,20 @@ use std::time::Duration;
 struct Scope {
     id: String,
     branch: i64,
-    head: i64,
+    revision: (i64, Vec<i64>),
     query: String,
     before: i64,
-    tasks: usize,
+}
+impl Scope {
+    fn new(s: &cosmos_agent::Session, data: &Snapshot, query: &str, before: i64) -> Self {
+        Self {
+            id: s.id.clone(),
+            branch: s.branch,
+            revision: cosmos_agent::history::revision(data, query, before),
+            query: query.to_owned(),
+            before,
+        }
+    }
 }
 #[derive(Default)]
 pub(super) struct History {
@@ -38,6 +48,14 @@ use Operation as Op;
 impl History {
     fn action(&self, op: Op) -> Do {
         PA(Action::History(self.generation, op))
+    }
+    fn change_scope(&mut self, scope: Option<Scope>) -> bool {
+        if self.scope == scope {
+            return false;
+        }
+        self.invalidate();
+        self.scope = scope;
+        true
     }
     pub(super) fn invalidate(&mut self) {
         self.scope = None;
@@ -110,25 +128,21 @@ impl Desk {
             return None;
         }
         let panel = &self.pa_panel;
-        Some(Scope {
-            id: s.id.clone(),
-            branch: s.branch,
-            head: s.head,
-            query: panel.query.read(cx).value().trim().to_owned(),
-            before: panel.history.pages.last().copied().unwrap_or_default(),
-            tasks: self.data().tasks.len(),
-        })
+        Some(Scope::new(
+            s,
+            self.data(),
+            panel.query.read(cx).value().trim(),
+            panel.history.pages.last().copied().unwrap_or_default(),
+        ))
     }
     fn fetch_history(&mut self, cx: &mut Context<Self>) {
         let scope = self.history_scope(cx);
         let history = &mut self.pa_panel.history;
-        if scope == history.scope {
+        if !history.change_scope(scope.clone()) {
             return;
         }
-        history.invalidate();
         cx.notify();
         let Some(scope) = scope else { return };
-        history.scope = Some(scope.clone());
         let generation = history.generation;
         let runtime = self.pool.runtime.handle().clone();
         let host = self.hosts[0].clone();
@@ -857,9 +871,109 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::{
-        Entry, Local, Snapshot, anchor, group,
+        Entry, History, Local, Scope, Snapshot, anchor, group,
         timeline::{Part, Row},
     };
+    use cosmos_agent::{Session, Task, history::search};
+
+    fn entry(id: i64, kind: &str, text: &str) -> Entry {
+        Entry {
+            id,
+            at: 1000 + id,
+            kind: kind.into(),
+            text: text.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn tools_and_receipts_keep_the_topic_list_mounted() {
+        let mut session = Session {
+            id: "main".into(),
+            head: 1,
+            ..Default::default()
+        };
+        let mut data = Snapshot {
+            id: session.id.clone(),
+            entries: vec![entry(1, "user", "first topic")],
+            ..Default::default()
+        };
+        let mut history = History {
+            scope: Some(Scope::new(&session, &data, "", 0)),
+            hits: search(&data.entries, "", 0),
+            ..Default::default()
+        };
+        for name in ["read", "shell", "web_search", "write"] {
+            data.live.draft = Some(entry(0, "assistant", "streaming"));
+            assert!(history.scope == Some(Scope::new(&session, &data, "", 0)));
+            data.live.draft = None;
+            for kind in ["assistant", "call", "tool", "wake"] {
+                session.head += 1;
+                let mut e = entry(
+                    session.head,
+                    kind,
+                    if kind == "assistant" { "progress" } else { "" },
+                );
+                e.data = serde_json::json!({"name":name});
+                data.entries.push(e);
+                if kind == "wake" {
+                    data.tasks.push(Task {
+                        source: session.id.clone(),
+                        source_node: 1,
+                        ..Default::default()
+                    });
+                }
+                let scope = Some(Scope::new(&session, &data, "", 0));
+                let hits = search(&data.entries, "", 0);
+                assert_eq!(hits.len(), 1);
+                assert_eq!(hits[0].text, "first topic");
+                if history.change_scope(scope) {
+                    history.hits = hits;
+                }
+            }
+        }
+        assert_eq!(history.generation, 0, "unnecessary loading transitions");
+        session.head += 1;
+        data.entries.push(entry(session.head, "user", "new topic"));
+        assert!(history.change_scope(Some(Scope::new(&session, &data, "", 0))));
+        assert!(history.hits.is_empty());
+        assert_eq!(search(&data.entries, "", 0)[0].text, "new topic");
+    }
+
+    #[test]
+    fn returning_to_a_scope_never_revives_its_pending_generation() {
+        let data = Snapshot::default();
+        let original = Scope::new(&Session::default(), &data, "", 0);
+        let mut history = History::default();
+        history.change_scope(Some(original.clone()));
+        for other in [
+            Some(Scope {
+                id: "other".into(),
+                ..original.clone()
+            }),
+            Some(Scope {
+                branch: 2,
+                ..original.clone()
+            }),
+            Some(Scope {
+                query: "text".into(),
+                ..original.clone()
+            }),
+            Some(Scope {
+                before: 5,
+                ..original.clone()
+            }),
+            None,
+        ] {
+            let pending = history.generation;
+            history.hits.push(entry(1, "user", "old"));
+            assert!(history.change_scope(other));
+            assert!(history.hits.is_empty());
+            assert!(history.change_scope(Some(original.clone())));
+            assert_ne!(history.generation, pending);
+        }
+    }
+
     #[test]
     fn locate_uses_the_original_message_and_committed_bubble_ordinal() {
         let mut hit = Entry {

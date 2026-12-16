@@ -77,27 +77,23 @@ impl<'a> Query<'a> {
         }
         q
     }
-    fn accepts(&self, e: &Entry, topic: i64, tasks: &[&Task]) -> bool {
-        // A project and a task must match the SAME delegation, not two
-        // unrelated projects that happened to start in one turn.
-        if self
-            .filters
+    fn needs_tasks(&self) -> bool {
+        self.filters
             .iter()
             .any(|(key, _)| matches!(*key, "task" | "project"))
-            && !tasks.iter().any(|t| {
-                self.filters.iter().all(|&(field, value)| match field {
-                    "project" => {
-                        t.path.to_lowercase().contains(value)
-                            || t.session.to_lowercase().contains(value)
-                    }
-                    "task" => {
-                        t.id.to_lowercase().contains(value)
-                            || t.title.to_lowercase().contains(value)
-                    }
-                    _ => true,
-                })
-            })
-        {
+    }
+    fn matches_task(&self, t: &Task) -> bool {
+        self.filters.iter().all(|&(field, value)| match field {
+            "project" => {
+                t.path.to_lowercase().contains(value) || t.session.to_lowercase().contains(value)
+            }
+            "task" => t.id.to_lowercase().contains(value) || t.title.to_lowercase().contains(value),
+            _ => true,
+        })
+    }
+    fn accepts(&self, e: &Entry, topic: i64, tasks: &[&Task]) -> bool {
+        // A project and a task must match the SAME delegation.
+        if self.needs_tasks() && !tasks.iter().any(|t| self.matches_task(t)) {
             return false;
         }
         self.filters.iter().all(|&(field, value)| match field {
@@ -137,6 +133,60 @@ impl<'a> Query<'a> {
     }
 }
 
+fn starts_span(e: &Entry, first: bool) -> bool {
+    e.kind == "user" || (first && e.kind == "assistant" && !e.text.trim().is_empty())
+}
+
+/// Cache key within one immutable branch, query and page. Only committed
+/// messages can advance it; task receipts are not searchable content.
+pub fn revision(data: &crate::Snapshot, query: &str, before: i64) -> (i64, Vec<i64>) {
+    let mut entries = data.entries.as_slice();
+    if before > 0 {
+        entries = &entries[..entries.partition_point(|e| e.id < before)];
+    }
+    if query.is_empty() {
+        // Legacy histories can begin with an assistant-only anchor.
+        let Some(first) = entries.iter().find(|e| starts_span(e, true)) else {
+            return (0, vec![]);
+        };
+        let mut seeds = entries
+            .iter()
+            .rev()
+            .filter(|e| starts_span(e, e.id == first.id));
+        let mut anchor = seeds.next().unwrap_or(first);
+        for previous in seeds {
+            if !continuation(previous, anchor) {
+                break;
+            }
+            anchor = previous;
+        }
+        return (anchor.id, vec![]);
+    }
+    let last = entries
+        .iter()
+        .rev()
+        .find(|e| starts_span(e, true) || chat_messages(e).is_some());
+    let query = query.to_lowercase();
+    let q = Query::parse(&query);
+    let mut nodes = Vec::new();
+    if q.needs_tasks() {
+        nodes.extend(
+            data.tasks
+                .iter()
+                .filter(|t| {
+                    t.source == data.id
+                        && t.source_node > 0
+                        && (before == 0 || t.source_node < before)
+                        && q.matches_task(t)
+                })
+                .map(|t| t.source_node),
+        );
+        nodes.sort_unstable();
+        nodes.dedup();
+    }
+    (last.map_or(0, |e| e.id), nodes)
+}
+
 pub fn search(entries: &[Entry], query: &str, before: i64) -> Vec<Entry> {
     search_with_tasks(entries, query, before, "", &[])
 }
@@ -171,9 +221,7 @@ pub fn search_with_tasks(
     let mut topic = 0;
     let mut previous = None;
     for (i, e) in entries.iter().enumerate() {
-        if e.kind == "user"
-            || (spans.is_empty() && e.kind == "assistant" && !e.text.trim().is_empty())
-        {
+        if starts_span(e, spans.is_empty()) {
             if !previous.is_some_and(|p| continuation(p, e)) {
                 topic = e.id;
             }
@@ -284,6 +332,28 @@ mod tests {
         assert!(ids("date:2023").is_empty());
     }
     #[test]
+    fn topic_revision_tracks_the_newest_anchor_on_this_page() {
+        let mut data = crate::Snapshot::default();
+        for e in [
+            message(1, "assistant", "legacy"),
+            message(2, "assistant", "progress"),
+            message(3, "user", "继续"),
+            message(4, "user", "new"),
+            message(5, "user", "ok"),
+            message(6, "tool", "result"),
+        ] {
+            data.entries.push(e);
+            for before in [0, 1, 4] {
+                let hits = search(&data.entries, "", before);
+                assert_eq!(
+                    revision(&data, "", before).0,
+                    hits.first().map_or(0, |e| e.id)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn searches_complete_visible_text_but_not_reasoning_tools_or_wakes() {
         let body = format!("İ {}中文关键词 GPUI", "旧".repeat(8192));
         let entries = [
@@ -322,6 +392,18 @@ mod tests {
         assert_eq!(result.len(), 1);
         assert!(!result[0].data.to_string().contains("private"));
         assert!(search_with_tasks(&entries, query, 0, "other", &tasks).is_empty());
+        let mut data = crate::Snapshot {
+            id: "main".into(),
+            entries: entries.to_vec(),
+            tasks: tasks.to_vec(),
+            ..Default::default()
+        };
+        let key = revision(&data, query, 0);
+        data.tasks[0].state = "idle".into();
+        data.entries.push(message(4, "wake", "receipt"));
+        assert_eq!(revision(&data, query, 0), key);
+        data.tasks[0].title.clear();
+        assert_ne!(revision(&data, query, 0), key);
         let two = [
             tasks[0].clone(),
             Task {
@@ -341,6 +423,12 @@ mod tests {
             "args":json!({"key":"k","messages":[{"text":"one"},{"text":"two"}]}).to_string()});
         batch.text = json!({"version":1,"branch":0,"owner":1,"call":3,"key":"k","digest":"M2iK9KyMcxapBWBCKpLVzWb/8N5wH1apYuYbEHNO15w=","result":4}).to_string();
         let mut entries = vec![message(1, "user", "question"), batch];
+        let data = crate::Snapshot {
+            entries: entries.clone(),
+            ..Default::default()
+        };
+        assert_eq!(revision(&data, "topic:1", 0).0, 4);
+        assert_eq!(revision(&data, "", 0).0, 1);
         entries.extend((5..5 + PAGE as i64 - 1).map(|id| message(id, "assistant", "answer")));
         let page = search(&entries, "topic:1", 0);
         assert_eq!(page.len(), PAGE + 1);
