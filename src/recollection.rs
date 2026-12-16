@@ -92,12 +92,17 @@ pub struct Note {
     pub fact: bool,
     pub at: i64,
     pub supersedes: Option<String>,
+    #[serde(default)]
+    pub previous_source: Option<i64>,
+    #[serde(default)]
+    pub edited: bool,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Book {
     #[serde(flatten)]
     pub policy: Settings,
+    binding: String,
     pub version: String,
     pub cursor: i64,
     pub day: i64,
@@ -110,10 +115,22 @@ pub struct Book {
     pub branch: i64,
 }
 impl Book {
-    pub fn load(id: &str) -> Result<Self> {
-        continuity::read(&continuity::file(id))
+    pub(crate) fn load(id: &str) -> Result<Self> {
+        let mut book: Self = continuity::read(&continuity::file(id))?;
+        let binding = continuity::binding()?;
+        if book.binding != binding {
+            book.policy.enabled = false;
+            book.policy.recall = false;
+            book.version = context::fingerprint(&format!("{}:{binding}", book.version));
+            book.binding = binding;
+        }
+        Ok(book)
     }
-    pub fn commit(&mut self, id: &str) -> Result<()> {
+    pub(crate) fn commit(&mut self, id: &str) -> Result<()> {
+        ensure!(
+            self.binding == continuity::binding()? && continuity::main(id),
+            "Consent changed"
+        );
         self.version = uuid::Uuid::new_v4().simple().to_string();
         continuity::save(&continuity::file(id), self)
     }
@@ -151,6 +168,7 @@ impl Book {
             );
             self.notes[i].text = text;
             self.notes[i].fact = true;
+            self.notes[i].edited = true;
             self.notes[i].at = now();
         } else {
             self.notes.remove(i);
@@ -204,15 +222,17 @@ impl Book {
             // A verbatim user quotation is a recorded statement, not verified truth.
             let fact = *user && text.contains(p.text.trim());
             let mut supersedes = None;
+            let mut previous_source = None;
             if fact
                 && p.update
                 && !p.topic.is_empty()
-                && let Some(i) = self
-                    .notes
-                    .iter()
-                    .position(|n| n.topic == p.topic && n.project == p.project && n.fact)
+                && let Some(i) = self.notes.iter().position(|n| {
+                    n.topic == p.topic && n.project == p.project && n.fact && !n.edited
+                })
             {
-                supersedes = Some(self.notes.remove(i).key);
+                let old = self.notes.remove(i);
+                previous_source = old.sources.first().copied();
+                supersedes = Some(old.key);
             }
             if self.notes.len() >= 512 {
                 break;
@@ -226,6 +246,8 @@ impl Book {
                 fact,
                 at: now(),
                 supersedes,
+                previous_source,
+                edited: false,
             });
         }
         self.cursor = batch.through;

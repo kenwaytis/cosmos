@@ -558,6 +558,20 @@ impl Journal {
             interrupted,
         })
     }
+    fn check_resume(&self, id: i64) -> Result<()> {
+        self.check(id)?;
+        // A privacy reset revokes all earlier working paths, not read-only
+        // history. All later nodes must descend from this fence.
+        if self.session.personal
+            && let Some(index) = self.nodes.iter().rposition(|n| n.reset)
+        {
+            ensure!(
+                id > index as i64,
+                "Before the last context reset; view or quote history instead"
+            );
+        }
+        Ok(())
+    }
     fn check(&self, id: i64) -> Result<()> {
         ensure!(
             (0..=self.nodes.len() as i64).contains(&id),
@@ -612,7 +626,31 @@ impl Journal {
         }
     }
     fn context(&self) -> Result<ReadPlan> {
-        let mut ids = self.path_to(self.session.head, 0);
+        // A long personal timeline should not require walking to the virtual
+        // root on each model step. Stop at the retained ancestor, if present.
+        let mut ids = if self.session.personal {
+            let mut ids = vec![];
+            let mut head = self.session.head;
+            let mut boundary = None;
+            while head > 0 {
+                let n = self.node(head);
+                ids.push(head);
+                if boundary.is_none() && n.kind == "summary" {
+                    boundary = self.preview(head)?.data["firstKept"].as_i64();
+                    if boundary.is_none() {
+                        break;
+                    }
+                }
+                if boundary == Some(head) {
+                    break;
+                }
+                head = n.parent;
+            }
+            ids.reverse();
+            ids
+        } else {
+            self.path_to(self.session.head, 0)
+        };
         ids.retain(|&id| {
             matches!(
                 self.node(id).kind.as_str(),
@@ -1058,7 +1096,7 @@ impl Store {
     }
     pub fn jump(&mut self, id: &str, node: i64) -> Result<()> {
         let l = self.writer(id)?;
-        l.check(node)?;
+        l.check_resume(node)?;
         ensure!(
             l.session.state != "running" && l.queue.is_empty(),
             "stop worker and resolve queue first"
@@ -1165,7 +1203,7 @@ impl Store {
         );
         if let Some(node) = edit_parent {
             ensure!(start, "stop worker first");
-            l.check(node)?;
+            l.check_resume(node)?;
         }
         let item = Pending {
             id: l.queue_high.checked_add(1).context("queue key overflow")?,

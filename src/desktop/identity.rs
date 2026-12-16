@@ -209,7 +209,11 @@ impl Desk {
             let dir = home();
             let _guard = lock(&dir)?;
             let mut i = Identity::load(&dir)?.ok_or_else(|| anyhow::anyhow!("missing identity"))?;
+            let previous = i.main_id.clone();
             edit(&mut i);
+            if previous != i.main_id {
+                cosmos_agent::continuity::revoke_binding()?;
+            }
             i.save(&dir)?;
             Ok(i)
         })();

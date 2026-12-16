@@ -167,7 +167,10 @@ impl Desk {
         if !self.personal() && !global {
             return;
         }
-        if global && !matches!(action, Action::Pose(_) | Action::Style(_) | Action::Motion) {
+        if global
+            && !matches!(&action,Action::Memory(op) if op.keep_scroll())
+            && !matches!(action, Action::Pose(_) | Action::Style(_) | Action::Motion)
+        {
             self.settings.top();
         }
         match action {

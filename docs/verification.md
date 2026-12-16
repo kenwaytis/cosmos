@@ -1,5 +1,15 @@
 # What has been exercised
 
+## Main personal timeline · local 0.8.4 integration
+
+Linux GNU x86-64, disposable profiles and loopback providers only. Local commits build on `71046a1`; not a published update. [Usage and opt-in](recollection.md) · [Epochs](epochs.md) · [History](history.md) · [Prefix experiment](prefix.md).
+
+- `cargo test --locked`: 259 passed, two opt-in probes excluded. `cargo test --locked --no-default-features`: 144 passed, SSH probe excluded. The dedicated Desktop suite passed 114 tests. Ran `native_scroll_into_long_answer` separately under Xvfb/Mesa. Both all-target Clippy configurations with warnings denied, formatting, whitespace and locked optimized build passed.
+- `cargo test --locked --no-default-features --test host primary_` uses real Host processes and synthetic HTTP/SSE. Verified consecutive turns including a core Markdown change and a two-bubble delivery, topic search, manual checkpoint idempotence, reset, HTTP 413 pressure with automatic work disabled, idle organization, project wake ownership after restart, consent refusal, keyword recall, re-binding without backfill, and forget/delete while an extraction response was outstanding. Temporary input left session cursor and diagnostic history unchanged. These tests exercise storage, routing and stale-result rejection, not the quality of a provider's extraction.
+- Five protocol builders retained 100% of previous logical input on all five append steps despite zero simulated cache reads. Reload retained 100%, model switch 0%, simulated compaction handoff 35–50% depending on protocol. See the offline command in the prefix experiment. No cache economics inferred.
+- Native GPUI X11: English/light and Simplified Chinese/dark, isolated local Host, inspector and settings, topic navigation, quoting into a draft, temporary chat selection/send/discard and manual control confirmations. The optimized Chinese build displayed the fixture's 420 input / 256 cache read / unknown writes / 164 uncached / 16 output independently of a 100% local prefix. The test profile issued one extraction only after confirmation and a new turn. No captures checked in.
+- Not exercised here: external accounts, live provider behavior or price, remote SSH/musl CI cutover, Win32/macOS, physical IME, GPU hardware, all locale/theme combinations, or forced power failure. No migration or extraction of a production profile was part of acceptance.
+
 ## Development · Personal workbench
 
 - Linux x86-64, isolated profiles, native GPUI under Xvfb/Mesa software Vulkan. Used a scripted loopback SSE model with the real local Host, IPC, delegation and `ask_user`. Checked cold launch, no-project settings and Agent center, connecting/offline UI, live and recent targets, keyboard selection, long lists, project paging, independent chat and engineering drafts, a legacy last-page preference and a forced 390 px window. Checked Chinese/light and English/dark, not the full theme and locale matrix.

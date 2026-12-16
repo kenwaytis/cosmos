@@ -434,6 +434,13 @@ impl Timeline {
             .enumerate()
         {
             let source = start + offset;
+            if chat
+                && e.kind == "summary"
+                && e.data["epoch"] == 1
+                && matches!(e.data["reason"].as_str(), Some("idle" | "window"))
+            {
+                continue;
+            }
             if matches!(e.kind.as_str(), "output" | "partial" | "error")
                 && source > 0
                 && s.entries[source - 1].kind == "command"

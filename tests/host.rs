@@ -2137,3 +2137,335 @@ fn same_model_profiles_survive_restart_switch_and_personal_delegation() {
         received(&lab, &mid, limit);
     }
 }
+
+const PRIMARY: &str = "a8a99999333344445555666677778888";
+fn primary_lab() -> (Lab, TcpListener) {
+    let (lab, listener) = ask_lab();
+    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
+    fs::write(
+        lab.dir.path().join("personal-identity.json"),
+        json!({"schema":1,"phase":"published","main_id":PRIMARY}).to_string(),
+    )
+    .unwrap();
+    let r=lab.relay(json!({"op":"start","personal":true,"path":"","id":PRIMARY,"model":"fixture","text":"old-archived-marker","mode":"follow"}));
+    assert!(r.error.is_empty(), "{}", r.error);
+    personal_step(&listener, |b| {
+        assert!(b["tools"].to_string().contains("read_evidence"));
+        json!({"content":"original"})
+    });
+    lab.run(&["watch", PRIMARY]);
+    (lab, listener)
+}
+fn work(lab: &Lab, action: Value) -> Value {
+    let r = lab.relay(json!({"op":"continuity","id":PRIMARY,"action":action}));
+    assert!(r.error.is_empty(), "{}", r.error);
+    serde_json::from_str(&r.text).unwrap()
+}
+fn primary_input(lab: &Lab, text: &str) {
+    let r = lab.relay(json!({"op":"submit","id":PRIMARY,"mode":"follow","text":text}));
+    assert!(r.error.is_empty(), "{}", r.error);
+}
+fn consent(lab: &Lab) -> String {
+    let state = work(lab, json!("inspect"));
+    assert_eq!(state["book"]["enabled"], false);
+    let key = state["routes"][0]["key"].as_str().unwrap().to_owned();
+    let mut action = json!({"configure":{"version":state["book"]["version"],"consent":false,"settings":{"enabled":true,"recall":true,"route":key,"interval_minutes":1,"daily_requests":1}}});
+    assert!(
+        !lab.relay(json!({"op":"continuity","id":PRIMARY,"action":action}))
+            .error
+            .is_empty()
+    );
+    action["configure"]["consent"] = json!(true);
+    assert_eq!(work(lab, action)["book"]["enabled"], true);
+    key
+}
+#[test]
+fn primary_append_epoch_reset_restart_topic_and_temporary_isolation() {
+    let (mut lab, listener) = primary_lab();
+    fs::write(
+        lab.dir.path().join("personal/MEMORY.md"),
+        "updated-config-marker",
+    )
+    .unwrap();
+    primary_input(&lab, "星河决定");
+    let first = personal_step(&listener, |b| {
+        assert!(b["messages"].to_string().contains("updated-config-marker"));
+        assert!(
+            !lab.relay(json!({"op":"continuity","id":PRIMARY,"action":"reset"}))
+                .error
+                .is_empty()
+        );
+        json!({"tool_calls":[emit(0,"batch",&["星河一","星河二"])]})
+    });
+    lab.run(&["watch", PRIMARY]);
+    primary_input(&lab, "continue");
+    let second = personal_step(&listener, |_| json!({"content":"done"}));
+    lab.run(&["watch", PRIMARY]);
+    assert!(
+        second["messages"]
+            .as_array()
+            .unwrap()
+            .starts_with(first["messages"].as_array().unwrap())
+    );
+    let state = work(&lab, json!("inspect"));
+    assert_eq!(state["reports"][2]["stable_percent"], 100.0);
+    assert!(state["reports"][2]["cached"].is_null());
+    let index = lab.relay(json!({"op":"timeline","id":PRIMARY,"query":"星河","before":0}));
+    assert_eq!(index.entries.len(), 3);
+    let previous = lab.snapshot(PRIMARY).sessions[0].head;
+    work(&lab, json!("organize"));
+    work(&lab, json!("organize"));
+    assert_eq!(lab.snapshot(PRIMARY).sessions[0].head, previous + 1);
+    lab.run(&["shutdown"]);
+    lab.server.wait().unwrap();
+    lab.server = Lab::serve(&lab.dir);
+    primary_input(&lab, "after restart");
+    personal_step(&listener, |b| {
+        assert!(b.to_string().contains("Work checkpoint"));
+        assert!(b.to_string().contains("星河决定"));
+        json!({"content":"carried"})
+    });
+    lab.run(&["watch", PRIMARY]);
+    work(&lab, json!("reset"));
+    assert!(
+        !lab.relay(json!({"op":"jump","id":PRIMARY,"node":1}))
+            .error
+            .is_empty()
+    );
+    primary_input(&lab, "fresh");
+    personal_step(&listener, |b| {
+        assert!(!b.to_string().contains("星河") && !b.to_string().contains("old-archived-marker"));
+        assert!(b.to_string().contains("updated-config-marker"));
+        json!({"content":"new reply"})
+    });
+    lab.run(&["watch", PRIMARY]);
+    let state = work(&lab, json!("inspect"));
+    let route = &state["routes"][0]["key"];
+    let before = lab.snapshot(PRIMARY).sessions[0].last;
+    thread::scope(|s| {
+        let temp=s.spawn(||lab.relay(json!({"op":"temporary","route":route,"nonce":PRIMARY,"messages":["TEMPORARY-UNIQUE"]})));
+        personal_step(&listener, |b| {
+            assert_eq!(b["messages"].as_array().unwrap().len(), 1);
+            assert!(b.get("tools").is_none());
+            assert!(!b.to_string().contains("updated-config-marker"));
+            json!({"content":"temp-only"})
+        });
+        assert_eq!(temp.join().unwrap().text, "temp-only");
+    });
+    assert_eq!(lab.snapshot(PRIMARY).sessions[0].last, before);
+    assert_eq!(work(&lab, json!("inspect"))["reports"], state["reports"]);
+    assert_eq!(
+        lab.relay(json!({"op":"timeline","id":PRIMARY,"query":"星河","before":0}))
+            .entries
+            .len(),
+        3
+    );
+    assert!(
+        lab.relay(json!({"op":"timeline","id":PRIMARY,"query":"TEMPORARY-UNIQUE","before":0}))
+            .entries
+            .is_empty()
+    );
+}
+#[test]
+fn primary_extraction_cursor_keyword_recall_and_forget() {
+    let (lab, listener) = primary_lab();
+    consent(&lab);
+    primary_input(&lab, "星河项目用中文");
+    personal_step(&listener, |_| json!({"content":"yes"}));
+    personal_step(&listener, |b| {
+        assert!(b.get("tools").is_none());
+        assert!(!b.to_string().contains("old-archived-marker"));
+        assert!(b.to_string().contains("星河项目用中文"));
+        json!({"content":json!([{"node":3,"text":"星河项目用中文","topic":"星河"}]).to_string()})
+    });
+    let mut state = work(&lab, json!("inspect"));
+    for _ in 0..40 {
+        if state["book"]["status"] == "ok" {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+        state = work(&lab, json!("inspect"));
+    }
+    assert_eq!(state["book"]["notes"][0]["fact"], true, "{}", state["book"]);
+    assert_eq!(state["book"]["spent"], 1);
+    work(&lab, json!("reset"));
+    primary_input(&lab, "请查星河");
+    personal_step(&listener, |b| {
+        assert!(
+            b.to_string()
+                .contains("Locally recalled historical data only")
+        );
+        json!({"content":"present"})
+    });
+    lab.run(&["watch", PRIMARY]);
+    let state = work(&lab, json!("inspect"));
+    work(&lab, json!({"forget":{"version":state["book"]["version"]}}));
+    primary_input(&lab, "请查星河");
+    personal_step(&listener, |b| {
+        assert!(!b.to_string().contains("星河项目用中文"));
+        json!({"content":"absent"})
+    });
+    lab.run(&["watch", PRIMARY]);
+}
+#[test]
+fn primary_late_extraction_cannot_resurrect_forgotten_or_deleted_data() {
+    for delete in [false, true] {
+        let (lab, listener) = primary_lab();
+        consent(&lab);
+        primary_input(&lab, "late-memory-marker");
+        personal_step(&listener, |_| json!({"content":"ok"}));
+        personal_step(&listener, |_| {
+            let state = work(&lab, json!("inspect"));
+            assert_eq!(state["book"]["status"], "pending");
+            if delete {
+                let expected = lab.snapshot(PRIMARY).sessions[0].last;
+                let r = lab.relay(json!({"op":"delete_session","id":PRIMARY,"expected":expected}));
+                assert!(r.error.is_empty(), "{}", r.error);
+            } else {
+                work(&lab, json!({"forget":{"version":state["book"]["version"]}}));
+            }
+            json!({"content":json!([{"node":3,"text":"late-memory-marker","topic":"late"}]).to_string()})
+        });
+        thread::sleep(Duration::from_millis(120));
+        let state = work(&lab, json!("inspect"));
+        assert_eq!(state["book"]["notes"], json!([]));
+        assert_eq!(state["book"]["enabled"], false);
+        assert_eq!(state["reports"], json!([]));
+        if delete {
+            assert!(
+                !fs::read_dir(lab.dir.path())
+                    .unwrap()
+                    .flatten()
+                    .any(|f| f.file_name().to_string_lossy().starts_with("continuity-"))
+            );
+        }
+    }
+}
+
+#[test]
+fn primary_idle_handoff_and_hard_limit_still_protect_disabled_auto() {
+    let (lab, listener) = primary_lab();
+    let snapshot = lab.snapshot(PRIMARY);
+    let r=lab.relay(json!({"op":"provider","action":"preferences","value":json!([snapshot.catalog.metadata["fixture"].route,{"context":20000}]).to_string()}));
+    assert!(r.error.is_empty(), "{}", r.error);
+    let state = work(&lab, json!("inspect"));
+    work(
+        &lab,
+        json!({"configure":{"version":state["book"]["version"],"consent":true,"settings":{"auto":true,"soft_percent":45,"recent_turns":1}}}),
+    );
+    primary_input(&lab, "please analyze");
+    personal_step(&listener, |_| json!({"content":"evidence".repeat(2600)}));
+    lab.run(&["watch", PRIMARY]);
+    let started = Instant::now();
+    loop {
+        if lab
+            .snapshot(PRIMARY)
+            .entries
+            .iter()
+            .any(|e| e.data["reason"] == "idle")
+        {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(4));
+        thread::sleep(Duration::from_millis(50));
+    }
+    let state = work(&lab, json!("inspect"));
+    work(
+        &lab,
+        json!({"configure":{"version":state["book"]["version"],"consent":true,"settings":{"auto":false}}}),
+    );
+    primary_input(&lab, "latest-original");
+    listener.set_nonblocking(false).unwrap();
+    let (mut stream, _) = listener.accept().unwrap();
+    let request = provider_request(&stream);
+    assert!(request.to_string().contains("Work checkpoint"));
+    write!(
+        stream,
+        "HTTP/1.1 413 Payload Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    drop(stream);
+    personal_step(&listener, |b| {
+        assert!(b.to_string().contains("latest-original"));
+        json!({"content":"safe"})
+    });
+    lab.run(&["watch", PRIMARY]);
+    assert!(
+        lab.snapshot(PRIMARY)
+            .entries
+            .iter()
+            .any(|e| e.data["reason"] == "window")
+    );
+    let state = work(&lab, json!("inspect"));
+    assert!(
+        state["reports"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["reason"] == "epoch")
+    );
+}
+
+#[test]
+fn primary_task_wakes_same_journal_after_checkpoint_and_restart() {
+    let (mut lab, listener) = primary_lab();
+    let target = lab.run(&["new"]);
+    primary_input(&lab, "report on project");
+    personal_step(
+        &listener,
+        |_| json!({"tool_calls":[tool_call(0,"send_message",json!({"session":target,"key":"observe","wake":"done"}))]}),
+    );
+    personal_step(&listener, |_| json!({"content":"I will follow up"}));
+    lab.run(&["watch", PRIMARY]);
+    work(&lab, json!("organize"));
+    lab.run(&["shutdown"]);
+    lab.server.wait().unwrap();
+    lab.server = Lab::serve(&lab.dir);
+    personal_step(&listener, |b| {
+        assert!(
+            b.to_string().contains("Work checkpoint")
+                && b.to_string().contains("Cosmos task outcomes")
+        );
+        json!({"content":"final update"})
+    });
+    lab.run(&["watch", PRIMARY]);
+    let snapshot = lab.snapshot(PRIMARY);
+    assert!(
+        snapshot
+            .tasks
+            .iter()
+            .any(|t| t.source == PRIMARY && t.session == target && t.notified)
+    );
+    assert_eq!(
+        snapshot.entries.iter().filter(|e| e.kind == "wake").count(),
+        1
+    );
+    assert_eq!(snapshot.sessions.iter().filter(|s| s.personal).count(), 1);
+}
+
+#[test]
+fn primary_rebinding_requires_fresh_consent_and_does_not_backfill() {
+    let (lab, listener) = primary_lab();
+    consent(&lab);
+    let old = work(&lab, json!("inspect"));
+    fs::write(
+        lab.dir.path().join("primary-consent.json"),
+        "\"second-tenure\"",
+    )
+    .unwrap();
+    let changed = work(&lab, json!("inspect"));
+    assert_ne!(old["book"]["version"], changed["book"]["version"]);
+    assert_eq!(changed["book"]["enabled"], false);
+    assert_eq!(changed["book"]["recall"], false);
+    primary_input(&lab, "not-for-extraction");
+    personal_step(&listener, |_| json!({"content":"ok"}));
+    lab.run(&["watch", PRIMARY]);
+    consent(&lab);
+    primary_input(&lab, "start-here");
+    personal_step(&listener, |_| json!({"content":"ok"}));
+    personal_step(&listener, |b| {
+        assert!(!b.to_string().contains("not-for-extraction"));
+        assert!(b.to_string().contains("start-here"));
+        json!({"content":"[]"})
+    });
+}

@@ -352,6 +352,15 @@ impl Desk {
         } else {
             body = body.child(hint("No compatible model", p));
         }
+        if route.is_none() && !s.enabled {
+            body = body.child(
+                row()
+                    .justify_between()
+                    .px(px(6.))
+                    .child(label(tr("Background extraction"), p.foreground.secondary))
+                    .child(label(tr("Off"), p.foreground.muted)),
+            );
+        }
         if route.is_some() || s.enabled {
             body = body.child(change(
                 "work-enable",
@@ -417,7 +426,7 @@ impl Desk {
             cx,
         ));
         if w.diagnostics {
-            body=body.child(hint("Local prefix % ≠ provider cache. Input / read / write / uncached / output. — means unknown.",p)).child(label(format!("{} · {} · #{} · {} / {}",tr("Active memory"),v.book.status,v.book.cursor,count(v.book.input),count(v.book.output)),p.foreground.secondary));
+            body=body.child(hint("Local prefix % ≠ provider cache. Input / read / write / uncached / output. — means unknown.",p)).child(label(format!("{} · {} · #{} · {} / {}",tr("Active memory"),tr(match v.book.status.as_str(){"pending"=>"Pending","failed"=>"Failed","ok"=>"Completed",_=>"—"}),v.book.cursor,count(v.book.input),count(v.book.output)),p.foreground.secondary));
             for r in v.reports.iter().rev() {
                 body = body.child(
                     label(
@@ -460,11 +469,13 @@ impl Desk {
                     .gap_1()
                     .child(label(
                         format!(
-                            "{} · {} · {} · #{}",
+                            "{} · {} · {} · #{}{}",
                             tr(if n.fact { "Statement" } else { "Candidate" }),
                             n.topic,
                             n.project,
-                            n.sources.first().copied().unwrap_or_default()
+                            n.sources.first().copied().unwrap_or_default(),
+                            n.previous_source
+                                .map_or_else(String::new, |id| format!(" ← #{id}"))
                         ),
                         p.foreground.muted,
                     ))

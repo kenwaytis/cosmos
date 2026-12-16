@@ -34,8 +34,9 @@ impl Desk {
             .min_h_0()
             .flex_1()
             .overflow_y_scroll()
+            .track_scroll(&t.scroll)
             .gap_3();
-        for (i, text) in t.messages.iter().enumerate().rev() {
+        for (i, text) in t.messages.iter().enumerate() {
             messages = messages.child(
                 col()
                     .gap_1()

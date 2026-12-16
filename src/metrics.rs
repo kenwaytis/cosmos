@@ -1,8 +1,8 @@
 //! Host-owned cumulative counters. Only snapshots cross the wire / journal boundary;
 //! in particular an Instant is never reconstructed from a wall clock.
 mod prefix;
-pub(crate) use prefix::Probe;
 pub use prefix::{PrefixReport, clear_prefix, recent_prefix};
+pub(crate) use prefix::{Probe, checkpoint};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{

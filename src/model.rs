@@ -366,7 +366,7 @@ pub(crate) async fn complete(
                 {
                     text = text.replace(k, "***")
                 }
-                if m.api == "chatgpt" {
+                if m.api == "chatgpt" && !m.single_attempt {
                     if text.contains("subscription_sharing_usage_limit_exceeded") {
                         p.pause_plan(&m.account);
                     }

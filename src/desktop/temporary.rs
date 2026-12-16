@@ -13,6 +13,7 @@ pub(super) struct Chat {
     pub messages: Vec<String>,
     pub busy: bool,
     pub failed: bool,
+    pub scroll: ScrollHandle,
     nonce: String,
 }
 impl Desk {
@@ -28,6 +29,7 @@ impl Desk {
             messages: vec![],
             busy: false,
             failed: false,
+            scroll: Default::default(),
             nonce: uuid::Uuid::new_v4().to_string(),
         });
         self.temporary_request(None, cx);
@@ -61,6 +63,7 @@ impl Desk {
         let t = self.temporary.as_mut().unwrap();
         if let Some(text) = text {
             t.messages.push(text);
+            t.scroll.scroll_to_bottom();
         }
         t.busy = true;
         t.failed = false;
@@ -88,6 +91,7 @@ impl Desk {
                             t.routes = serde_json::from_str(&r.text).unwrap_or_default();
                         } else {
                             t.messages.push(r.text);
+                            t.scroll.scroll_to_bottom();
                         }
                     }
                     _ => {

@@ -18,6 +18,14 @@ pub(crate) enum Operation {
     Undo,
 }
 use Operation as Op;
+impl Operation {
+    pub(super) fn keep_scroll(&self) -> bool {
+        matches!(
+            self,
+            Self::Context(work_context::Edit::Change(_) | work_context::Edit::Reports)
+        )
+    }
+}
 fn action(op: Op) -> Do {
     PA(Action::Memory(op))
 }

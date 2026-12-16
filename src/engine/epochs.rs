@@ -33,7 +33,7 @@ impl Engine {
                 let original = personal_files::read_memory(&path)?;
                 ensure!(original.fingerprint == fingerprint, "Memory changed");
                 if let Some(s) = s {
-                    let fresh = context::Initialization::personal(&s.path, &st.config.instructions);
+                    let fresh = context::Initialization::primary(&s.path, &st.config.instructions);
                     let mut epoch =
                         continuity::checkpoint(&[], fresh, &[], Boundary::Reset, &book.policy, 0)?;
                     epoch.data["floor"] = json!(s.head);
@@ -79,7 +79,9 @@ impl Engine {
                 );
                 if changed && let Ok(session) = st.store.get(&id) {
                     ensure!(
-                        session.personal && !st.runs.contains_key(&id) && session.queued == 0,
+                        session.personal
+                            && (!settings.enabled
+                                || (!st.runs.contains_key(&id) && session.queued == 0)),
                         "Wait for this turn to finish"
                     );
                     book.advance(&session);
@@ -113,7 +115,7 @@ impl Engine {
                     _ => unreachable!(),
                 }
                 let fresh =
-                    context::Initialization::personal(&session.path, &st.config.instructions);
+                    context::Initialization::primary(&session.path, &st.config.instructions);
                 let epoch =
                     continuity::checkpoint(&[], fresh, &[], Boundary::Reset, &book.policy, 0)?;
                 let mut epoch = epoch;
@@ -159,15 +161,18 @@ impl Engine {
                 !st.runs.contains_key(id) && s.queued == 0,
                 "Wait for this turn to finish"
             );
+            if mode == Boundary::Idle && !continuity::settings(id).auto {
+                return Ok(());
+            }
             let model = self.main_model(&st, &s).context("Cell only")?;
             (
-                s,
+                s.clone(),
                 model,
                 st.store.model_path(id)?,
                 st.store.initialization(id)?,
                 st.store
                     .tasks()
-                    .filter(|t| t.source == id)
+                    .filter(|t| t.source == id && t.branch == s.branch)
                     .cloned()
                     .collect::<Vec<_>>(),
                 st.config.clone(),
@@ -196,7 +201,7 @@ impl Engine {
             if mode == Boundary::Idle && usage.used < limit * settings.soft_percent as u64 / 100 {
                 return Ok(None);
             }
-            let fresh = context::Initialization::personal(&s.path, &cfg.instructions);
+            let fresh = context::Initialization::primary(&s.path, &cfg.instructions);
             let epoch = continuity::checkpoint(
                 &entries,
                 fresh,
@@ -224,6 +229,7 @@ impl Engine {
                 book.commit(id)?;
             }
             st.store.append(id, epoch)?;
+            metrics::checkpoint(id);
             st.projections.remove(id);
             st.rev += 1;
         }

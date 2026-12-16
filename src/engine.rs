@@ -379,8 +379,11 @@ impl Engine {
                 let owner = id.clone();
                 let entries = tokio::task::spawn_blocking(move || -> Result<_> {
                     let rows = plan.load(|e| {
-                        if e.kind != "tool" {
+                        if e.kind != "tool" || e.data["name"] != chat::NAME {
                             e.data = Value::Null;
+                            if !matches!(e.kind.as_str(), "user" | "assistant") {
+                                e.text = String::new();
+                            }
                         }
                     })?;
                     Ok(history::search_with_tasks(
@@ -831,11 +834,15 @@ impl Engine {
                     }
                 }
                 let personal = matches!(req, Request::Start { personal: true, .. });
+                let primary =
+                    matches!(&req,Request::Start{personal:true,id,..} if continuity::main(id));
                 let project = project_path(path)?.display().to_string();
                 let instructions = self.lock().config.instructions.clone();
                 Some(
                     tokio::task::spawn_blocking(move || {
-                        if personal {
+                        if primary {
+                            context::Initialization::primary(&project, &instructions)
+                        } else if personal {
                             context::Initialization::personal(&project, &instructions)
                         } else {
                             context::Initialization::new(&project, &instructions)
@@ -1616,7 +1623,9 @@ impl Engine {
                     let mut sources = tokio::task::spawn_blocking({
                         let input = input.clone();
                         move || {
-                            if personal {
+                            if primary {
+                                context::primary_sources(&project, &instructions, &input)
+                            } else if personal {
                                 context::personal_sources(&project, &instructions, &input)
                             } else {
                                 context::sources(&project, &instructions, &input)
@@ -1682,7 +1691,7 @@ impl Engine {
                         summaries < 3,
                         "Context too large. Shorten the message or switch models."
                     );
-                    let fresh = context::Initialization::personal(&s.path, &cfg.instructions);
+                    let fresh = context::Initialization::primary(&s.path, &cfg.instructions);
                     let mode = if manual {
                         continuity::Boundary::Manual
                     } else {
@@ -1692,7 +1701,7 @@ impl Engine {
                     let tasks = st
                         .store
                         .tasks()
-                        .filter(|t| t.source == *id)
+                        .filter(|t| t.source == *id && t.branch == s.branch)
                         .cloned()
                         .collect::<Vec<_>>();
                     let next = continuity::checkpoint(
@@ -1705,6 +1714,7 @@ impl Engine {
                     )?;
                     ensure!(!cancel.is_cancelled(), "cancelled");
                     st.store.append(id, next)?;
+                    metrics::checkpoint(id);
                     st.rev += 1;
                     if manual {
                         break;

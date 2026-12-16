@@ -180,6 +180,18 @@ pub fn clear_prefix(id: &str) -> std::io::Result<()> {
     }
 }
 
+// Local checkpoints cost zero model calls. Do not manufacture a usage row;
+// annotate the next real attempt without touching the successful baseline.
+pub(crate) fn checkpoint(id: &str) {
+    let _guard = GENERATION.lock().unwrap_or_else(|e| e.into_inner());
+    let file = path(id);
+    let mut log = load(&file);
+    if log.baseline.is_some() {
+        log.after_compaction = true;
+        let _ = crate::continuity::save(&file, &log);
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Probe {
     generation: u64,
