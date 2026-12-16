@@ -25,6 +25,26 @@ impl Lab {
         let server = Self::serve(&dir);
         Self { dir, server }
     }
+    // On restart the journal directory already exists. A CLI readiness probe
+    // would auto-launch a second Host before our own child has bound its socket.
+    // Connect directly instead, without a mutation or a process-wide env change.
+    fn listening(dir: &tempfile::TempDir) -> bool {
+        use interprocess::local_socket::{Stream, prelude::*};
+        #[cfg(unix)]
+        let endpoint = dir
+            .path()
+            .join("cosmos.sock")
+            .to_fs_name::<interprocess::local_socket::GenericFilePath>();
+        #[cfg(windows)]
+        let endpoint = {
+            let Ok(key) = fs::read_to_string(dir.path().join("pipe")) else {
+                return false;
+            };
+            format!("cosmos-{}", key.trim())
+                .to_ns_name::<interprocess::local_socket::GenericNamespaced>()
+        };
+        endpoint.and_then(Stream::connect).is_ok()
+    }
     fn serve(dir: &tempfile::TempDir) -> Child {
         let mut child = Command::new(env!("CARGO_BIN_EXE_cosmos"))
             .arg("serve")
@@ -33,7 +53,7 @@ impl Lab {
             .spawn()
             .unwrap();
         let start = Instant::now();
-        while !dir.path().join("sessions/v2").exists() {
+        while !dir.path().join("sessions/v2").exists() || !Self::listening(dir) {
             assert!(child.try_wait().unwrap().is_none());
             assert!(start.elapsed() < Duration::from_secs(10));
             thread::sleep(Duration::from_millis(25));
@@ -799,7 +819,14 @@ fn wait_question(lab: &Lab, id: &str, node: i64) {
     let start = Instant::now();
     loop {
         let s = lab.snapshot(id);
-        assert_eq!(s.sessions[0].state, "running");
+        assert_eq!(
+            s.sessions
+                .iter()
+                .find(|session| session.id == id)
+                .unwrap()
+                .state,
+            "running"
+        );
         if s.live.question == Some(node) {
             return;
         }
@@ -2635,14 +2662,30 @@ fn primary_task_wakes_same_journal_after_checkpoint_and_restart() {
     let (mut lab, listener) = primary_lab();
     let target = lab.run(&["new"]);
     primary_input(&lab, "report on project");
-    personal_step(
-        &listener,
-        |_| json!({"tool_calls":[tool_call(0,"send_message",json!({"session":target,"key":"observe","wake":"done"}))]}),
-    );
-    personal_step(&listener, |_| json!({"content":"I will follow up"}));
+    // Keep the target genuinely pending until the restart. Observing an
+    // already idle target races the 500 ms wake tick against organization
+    // and can leave `watch` waiting for an unserved provider request.
+    personal_step(&listener, |_| {
+        json!({"tool_calls":[tool_call(0,"send_message",json!({
+            "session":target,"key":"observe","wake":"done","message":"wait for input"
+        }))]})
+    });
+    for _ in 0..2 {
+        personal_step(&listener, |b| {
+            if is_personal(b) {
+                json!({"content":"I will follow up"})
+            } else {
+                json!({"tool_calls":[question_call(0,json!([{"question":"continue?"}]))]})
+            }
+        });
+    }
     lab.run(&["watch", PRIMARY]);
+    wait_question(&lab, &target, 3);
     work(&lab, json!("organize"));
-    lab.run(&["shutdown"]);
+    assert!(!lab.snapshot(PRIMARY).tasks[0].notified);
+    // A crashed worker is recovered as interrupted. That terminal receipt
+    // must still wake the original main conversation, through the handoff.
+    lab.server.kill().unwrap();
     lab.server.wait().unwrap();
     lab.server = Lab::serve(&lab.dir);
     personal_step(&listener, |b| {
