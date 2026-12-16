@@ -77,6 +77,7 @@ enum Do {
     NewPersonal,
     TogglePersonal,
     FoldTasks,
+    TaskActivity,
     ChatTiming,
     PersonalChats,
     Personal(personal_panel::Action),
@@ -1307,6 +1308,13 @@ impl Desk {
             }
             Do::Home => self.open_home(false, win, cx),
             Do::NewPersonal => self.open_home(true, win, cx),
+            Do::TaskActivity => {
+                if self.personal() {
+                    self.prefs.right_open = true;
+                    self.focus.focus(win, cx);
+                    self.personal_action(personal_panel::Action::Tab(1), win, cx);
+                }
+            }
             Do::FoldTasks => {
                 if self.personal() {
                     self.dock.toggle();

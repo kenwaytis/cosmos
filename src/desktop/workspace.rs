@@ -1156,12 +1156,7 @@ impl Render for Desk {
                 layout.right.unwrap_or_default()
             };
         let dock = self.dock.geometry(chat_width, win.viewport_size().height);
-        if self.dock.inset != (chat && dock.inset) {
-            self.dock.inset = chat && dock.inset;
-            if chat && self.list.item_count() > 0 {
-                self.list.remeasure_items(0..1);
-            }
-        }
+        let tasks_expanded = dock.list > px(0.);
         let face = (chat && layout.right.is_none() && !dock.hide_face)
             .then(|| self.cosmos_avatar(54., cx));
         let panel = layout
@@ -1302,7 +1297,11 @@ impl Render for Desk {
                 );
                 remaining = 1.;
             } else {
-                // The metrics row appears below the composer as the suggestions leave.
+                // The toolbar is independent of task count, wrapping and folding.
+                // Scrolled rows stop below it even when only a summary fits.
+                if chat {
+                    body = body.pt(px(conversation::chat::HEADER_HEIGHT));
+                }
                 let mut messages = col()
                     .relative()
                     .flex_1()
@@ -1400,15 +1399,10 @@ impl Render for Desk {
                     .child(div().h(px(offset * remaining)).min_h_0());
             }
             main = if chat {
-                main.relative()
-                    .when(dock.inset && !full_inspector, |d| {
-                        d.child(self.task_dock(&dock, cx))
-                    })
-                    .child(body)
-                    .when(!full_inspector, |d| {
-                        d.child(self.chat_header(s, face, width, cx))
-                            .when(!dock.inset, |d| d.child(self.task_dock(&dock, cx)))
-                    })
+                main.relative().child(body).when(!full_inspector, |d| {
+                    d.child(self.chat_header(s, face, width, cx))
+                        .child(self.task_dock(&dock, cx))
+                })
             } else {
                 main.child(header).child(body)
             };
@@ -1482,7 +1476,7 @@ impl Render for Desk {
             .text_size(px(14.))
             .line_height(px(22.))
             .font_family(cx.global::<Theme>().font_family.clone())
-            .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+            .capture_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| {
                 if s.question()
                     .is_some_and(|e| e.drafts[e.index].text.read(cx).is_composing())
                     || (s.personal() && s.prefs.right_open && s.pa_panel.is_composing(cx))
@@ -1568,7 +1562,7 @@ impl Render for Desk {
                     Some(Do::Tree(tree::Action::Compose(tree::Mode::Read)))
                 } else if k.key == "escape" && s.menu != Menu::Closed {
                     Some(Do::Open(Menu::Closed))
-                } else if k.key == "escape" && s.personal() && s.dock.expanded() {
+                } else if k.key == "escape" && s.personal() && tasks_expanded {
                     Some(Do::FoldTasks)
                 } else if k.key == "escape" && s.personal() && s.prefs.right_open {
                     Some(Do::TogglePersonal)

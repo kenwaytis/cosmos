@@ -5,6 +5,15 @@ use crate::timeline::Row;
 use chrono::{DateTime, Datelike, Local, NaiveDate};
 use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
 
+// The transcript owns its width. Overlays can use only the space outside it.
+const CONTENT_WIDTH: f32 = 720.;
+const PADDING: f32 = 18.;
+pub(in crate::view) const HEADER_HEIGHT: f32 = 84.;
+
+pub(in crate::view) fn gutter(width: Pixels) -> Pixels {
+    ((width - px(CONTENT_WIDTH)) / 2.).max(px(PADDING))
+}
+
 // Frame-local: the virtual list prepaints visible rows in order before the
 // overlay. Track the content start, not the spacer or timestamp above it.
 #[derive(Clone, Default)]
@@ -256,19 +265,13 @@ impl Desk {
         let mut item = col()
             .min_w_0()
             .w_full()
-            .max_w(px(756.))
-            .px(px(18.))
+            .max_w(px(CONTENT_WIDTH + 2. * PADDING))
+            .px(px(PADDING))
             .overflow_hidden()
             .pt(px(if stamp.is_some() {
-                // Clear the floating portrait once. A stamp replaces, rather
-                // than adds to, the normal inter-message gap.
-                if ix == 0 && !self.dock.inset {
-                    84. + 22.
-                } else {
-                    22.
-                }
+                22.
             } else if ix == 0 {
-                if self.dock.inset { 8. } else { 96. }
+                96. - HEADER_HEIGHT
             } else {
                 spacing(&rows[ix - 1], r, s)
             }))

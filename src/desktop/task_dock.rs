@@ -39,7 +39,8 @@ pub(super) fn execution_tip(task: &Receipt) -> String {
     )
 }
 
-const WIDTH: f32 = 304.;
+// Enough for a count, a short label, a chevron and the inspector switch.
+const MIN_TASK_WIDTH: f32 = 154.;
 
 // Leave room for the chat switcher even when its title fills the pill.
 pub(super) fn switcher_width(width: Pixels) -> Pixels {
@@ -80,7 +81,6 @@ pub(crate) struct Dock {
     folded: bool,
     expiry: Option<gpui::Task<()>>,
     scroll: ScrollHandle,
-    pub(super) inset: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -205,19 +205,24 @@ impl Dock {
 
     // Relative to the chat viewport, not the window or the inspector.
     pub(super) fn geometry(&self, width: Pixels, height: Pixels) -> Geometry {
-        // A centered 756px transcript needs a clear gutter on both sides.
-        // Otherwise let flex layout reserve the actual wrapped list height.
+        // Keep the outer edge clear of the scrollbar and the shadow off bubbles.
         let right = px(if width < px(590.) { 10. } else { 24. });
-        let available = width - right - px(28.) - switcher_width(width);
+        let room = conversation::chat::gutter(width) - right - px(12.);
+        let summary = room < px(MIN_TASK_WIDTH);
+        let toolbar = width - right - px(28.) - switcher_width(width);
         Geometry {
             right,
-            width: available.min(px(WIDTH)),
-            list: if self.expanded() {
+            width: if summary {
+                toolbar.clamp(px(0.), px(264.))
+            } else {
+                room
+            },
+            summary,
+            list: if !summary && self.expanded() {
                 (height * 0.38).min(px(370.))
             } else {
                 px(0.)
             },
-            inset: !self.rows.is_empty() && width < px(756. + 2. * (WIDTH + 40.)),
             hide_face: !self.rows.is_empty() && width < px(810.),
         }
     }
@@ -226,8 +231,8 @@ impl Dock {
 pub(super) struct Geometry {
     right: Pixels,
     width: Pixels,
-    list: Pixels,
-    pub inset: bool,
+    pub list: Pixels,
+    summary: bool,
     pub hide_face: bool,
 }
 
@@ -272,9 +277,18 @@ impl Desk {
         let dock = &self.dock;
         let tasks = &self.machines[0].data.tasks;
         let side = self.prefs.right_open;
-        let expanded = dock.expanded();
-        let compact = !expanded && dock.active > 0;
+        let expanded = g.list > px(0.);
+        let compact = (!expanded || g.width < px(196.)) && dock.active > 0;
         let status_only = compact && (g.width < px(244.) || tr("Active tasks").chars().count() > 6);
+        let action = if g.summary {
+            if side && self.prefs.personal_tab == 1 {
+                Do::TogglePersonal
+            } else {
+                Do::TaskActivity
+            }
+        } else {
+            Do::FoldTasks
+        };
         let mut head = row().h(px(52.)).flex_shrink_0().px(px(6.)).gap(px(5.));
         if !dock.rows.is_empty() {
             let title = if dock.active > 0 {
@@ -286,7 +300,7 @@ impl Desk {
             };
             head = head
                 .child(
-                    click("pa-fold-tasks", Do::FoldTasks, cx)
+                    click("pa-fold-tasks", action, cx)
                         .h(px(38.))
                         .rounded_full()
                         .px(px(9.))
@@ -320,7 +334,7 @@ impl Desk {
                         })
                         .child(div().flex_grow_1())
                         .child(glyph(
-                            if expanded {
+                            if expanded || (g.summary && side && self.prefs.personal_tab == 1) {
                                 I::ChevronUp
                             } else {
                                 I::ChevronDown
@@ -374,7 +388,9 @@ impl Desk {
             .pt(px(14.))
             .pr(g.right)
             .pb(px(10.))
-            .when(!g.inset, |d| d.absolute().top_0().right_0())
+            .absolute()
+            .top_0()
+            .right_0()
             .child(sheet)
     }
 
@@ -615,42 +631,47 @@ mod tests {
     }
 
     #[test]
-    fn split_view_keeps_the_whole_dock_left_of_the_inspector() {
+    fn activity_uses_the_transcript_gutter_after_both_sidebars() {
         let mut dock = Dock::default();
-        let tasks = [task(1, "work", "running")];
-        dock.update("main", 2, &tasks);
-        let viewport = px(1660.);
-        let divider = viewport - px(341.);
-        for left in [px(0.), px(254.)] {
-            let g = dock.geometry(divider - left, px(720.));
-            assert_eq!(divider - g.right, px(1295.));
-            assert_eq!(divider - g.right - g.width, px(991.));
+        dock.update("main", 2, &[task(1, "work", "running")]);
+        for (window, left, right, expected) in [
+            (1508., 254., 0., 231.), // 1254px chat, 267px margin
+            (1508., 0., 0., 358.),
+            (1508., 0., 344., 186.),
+            (1840., 280., 344., 212.),
+        ] {
+            let width = px(window - left - right);
+            let g = dock.geometry(width, px(720.));
+            assert_eq!(g.width, px(expected));
+            assert_eq!(width - g.right - g.width, width / 2. + px(360. + 12.));
             assert!(g.list > px(0.));
         }
-        dock.fold();
-        dock.update("main", 2, &tasks);
-        assert_eq!(dock.geometry(divider, px(720.)).list, px(0.));
     }
 
     #[test]
-    fn dock_is_bounded_and_sidebar_button_stays_put() {
+    fn narrow_summary_does_not_change_manual_fold_or_cover_scrolled_messages() {
         let mut dock = Dock::default();
         let tasks: Vec<_> = (0..20)
             .map(|n| task(n, &n.to_string(), "running"))
             .collect();
         dock.update("main", 2, &tasks);
-        for w in [320., 390., 850., 1280., 1339., 1444., 1800.] {
-            let g = dock.geometry(px(w), px(796.));
-            assert_eq!(g.inset, w < 1444.);
-            assert!(g.width + g.right + super::switcher_width(px(w)) + px(28.) <= px(w));
-            assert_eq!(g.list, px(796. * 0.38));
-            assert_eq!(g.right, px(if w < 590. { 10. } else { 24. }));
-            dock.fold();
-            let folded = dock.geometry(px(w), px(796.));
-            assert_eq!(g.right, folded.right);
-            assert_eq!(folded.list, px(0.));
-            dock.toggle();
+        for w in 320..2200 {
+            let width = px(w as f32);
+            let g = dock.geometry(width, px(796.));
+            assert!(g.width + g.right + super::switcher_width(width) + px(28.) <= width);
+            if g.summary {
+                assert_eq!(g.list, px(0.));
+                assert!(width < px(1100.));
+            } else {
+                assert!(width - g.width - g.right >= width / 2. + px(372.));
+                assert_eq!(g.list, px(796. * 0.38));
+            }
         }
-        assert_eq!(dock.geometry(px(700.), px(500.)).list, px(190.));
+        dock.fold();
+        for w in [1254., 390., 1700.] {
+            assert_eq!(dock.geometry(px(w), px(720.)).list, px(0.));
+        }
+        dock.toggle();
+        assert_eq!(dock.geometry(px(1254.), px(500.)).list, px(190.));
     }
 }

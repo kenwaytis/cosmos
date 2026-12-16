@@ -166,13 +166,7 @@ impl Desk {
                     .top_0()
                     .left_0()
                     .right_0()
-                    .h(px(if self.dock.inset {
-                        0.
-                    } else if face.is_some() {
-                        96.
-                    } else {
-                        64.
-                    }))
+                    .h(px(if face.is_some() { 96. } else { 64. }))
                     .bg(linear_gradient(
                         180.,
                         linear_color_stop(p.surface.canvas, 0.12),
@@ -242,7 +236,7 @@ impl Desk {
             )
         };
         let welcome = self.welcome();
-        row().flex_1().min_h_0().items_start().justify_center().pt(px(if self.dock.inset {8.} else {112.})).overflow_hidden().child(
+        row().flex_1().min_h_0().items_start().justify_center().pt(px(112.)).overflow_hidden().child(
             conversation::column().gap(px(5.)).when(welcome,|d|d
                 .child(bubble(tr("Hi, I'm {name}.").replace("{name}",&self.identity.name)))
                 .child(bubble(tr("Tell me what's on your mind. I can also bring in the agents in your projects to help make things happen.").to_owned()))))
