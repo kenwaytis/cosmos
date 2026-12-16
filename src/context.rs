@@ -96,6 +96,7 @@ fn collect(path: &str, instructions: &str, input: &str, personal: bool) -> Sourc
                 "For additions or corrections to the same task still in progress, use send_message in the original session to avoid duplicate work and conflicting writes. ",
                 "Otherwise default to start_session for a fresh Coding Agent. Reuse a session only if it is highly relevant, its context usage is known to be low, and continuing clearly improves quality or saves cost. ",
                 "If context usage is unknown, don't guess; start fresh. Don't read extensive history just to decide whether to reuse a session. ",
+                "On start_session set tier: light for copy, config or simple edits; regular for features, fixes or tests; complex for architecture, cross-module or difficult investigations. Host policy maps this to a route. Agent/model are fallbacks. Only for an explicit user model request set user_override=true with its exact advertised agent/model; only send effort when the user explicitly requests it. Query models only as needed. Report unavailable choices; never upgrade on failure. ",
                 "Delegate all project code and documentation edits, commands, builds, tests, fixes, commits, pushes and releases to project sessions. ",
                 "If blocked, follow up through project sessions or report the blocker; never take over with shell or file tools. ",
                 "You may still manage personal memory and handle non-project work directly. ",

@@ -5,9 +5,7 @@ use base64::Engine as _;
 use tokio::time::timeout;
 mod follow;
 
-fn endpoint(host: &Host) -> String {
-    context::fingerprint(&serde_json::to_string(host).unwrap())
-}
+use crate::delegation::endpoint;
 fn task_id(source: &str, key: &str) -> String {
     let digest = context::fingerprint(&json!(["personal", source, key]).to_string());
     let bytes = base64::engine::general_purpose::STANDARD
@@ -64,12 +62,6 @@ impl State {
         let mut t = self.store.receipt(id, key).context("No such delivery")?;
         t.path = s.path;
         t.session = s.id;
-        if t.model.is_empty() {
-            t.model = s.model;
-        }
-        if t.agent.is_empty() {
-            t.agent = self.registry.resolve(&t.model).kind.id().into();
-        }
         if !t.finished() && self.runs.get(id).is_some_and(|r| r.waiting.is_some()) {
             t.state = "waiting".into();
         }
@@ -160,10 +152,16 @@ impl Engine {
                     .collect();
                 return Ok(reply(json!(rows)));
             }
-            "start_session" | "send_message" => {}
+            "start_session" | "start_routed_v1" | "send_message" => {}
             _ => anyhow::bail!("Unknown operation"),
         }
-        let start = name == "start_session";
+        let start = name != "send_message";
+        ensure!(
+            name == "start_routed_v1"
+                || !start
+                || (args.get("effort").is_none() && args.get("binding").is_none()),
+            "Routed start required"
+        );
         let id = if start {
             mid.clone()
         } else {
@@ -213,19 +211,19 @@ impl Engine {
         ensure!(!self.shutdown.is_cancelled(), "Host stopping");
         let envelope=json!({"personal":true,"from":source,"agent":agent,"message_id":mid,"chain":[source],"message":message,"base":base}).to_string();
         if let Some(init) = init {
-            let (_, _, agents) = st.registry.catalog(&self.providers, &st.config);
-            let route = agents
-                .iter()
-                .find(|a| a.id == args["agent"])
-                .context("Unknown agent")?
-                .routes
-                .iter()
-                .find(|r| args["model"].as_str().is_none_or(|m| m == *r))
-                .context("Route unavailable")?
-                .clone();
-            let hash = context::fingerprint(
-                &json!(["personal", source, path, message, route]).to_string(),
-            );
+            let (catalog, _, agents) = st.registry.catalog(&self.providers, &st.config);
+            let choice = delegation::select(&args, &agents, &catalog)?;
+            let binding = (name == "start_routed_v1").then(|| Box::new(choice.clone()));
+            let route = choice.model;
+            let mut signature = json!(["personal", source, path, message, route]);
+            if name == "start_routed_v1" {
+                signature = json!([signature, choice.route, choice.effort]);
+            }
+            let hash = context::fingerprint(&signature.to_string());
+            let mut params = std::collections::BTreeMap::new();
+            if choice.effort.is_some() {
+                params.insert(choice.route, (choice.effort, None));
+            }
             if !st.store.published(&id, &hash)? {
                 st.network.admit_creation(&source)?;
                 let s = Session {
@@ -240,9 +238,10 @@ impl Engine {
                 st.store.start(
                     s,
                     init,
-                    Default::default(),
+                    params,
                     hash,
                     Pending {
+                        delegation: binding,
                         id: 1,
                         text: envelope,
                         mode: "peer".into(),
@@ -415,6 +414,9 @@ impl Engine {
             "Unknown coordination tool"
         );
         let start = name == "start_session";
+        if start && delegation::Policy::load(&home(), &host)?.apply(&mut args)? {
+            packet.name = "start_routed_v1".into();
+        }
         let key = str_arg(&args, "key")?;
         ensure!(key.len() <= 128, "Key too long");
         let id = task_id(source, key);
@@ -439,19 +441,20 @@ impl Engine {
             str_arg(&args, "workspace")?;
             str_arg(&args, "agent")?;
         }
-        let signature = context::fingerprint(
-            &json!([
-                name,
-                host.name,
-                target,
-                message,
-                args["workspace"],
-                args["agent"],
-                args["model"],
-                args["mode"]
-            ])
-            .to_string(),
-        );
+        let mut intent = json!([
+            name,
+            host.name,
+            target,
+            message,
+            args["workspace"],
+            args["agent"],
+            args["model"],
+            args["mode"]
+        ]);
+        if start && (packet.name != "start_session" || args.get("tier").is_some()) {
+            intent = json!([intent, args["binding"], args["effort"], args["tier"]]);
+        }
+        let signature = context::fingerprint(&intent.to_string());
         let wait = args["wait"].as_u64().unwrap_or_default().min(110);
         let mut send = true;
         {
@@ -481,8 +484,11 @@ impl Engine {
                             message
                         },
                     ),
-                    agent: args["agent"].as_str().unwrap_or_default().into(),
-                    model: args["model"].as_str().unwrap_or_default().into(),
+                    tier: if start {
+                        args["tier"].as_str().unwrap_or_default().into()
+                    } else {
+                        String::new()
+                    },
                     state: "unknown".into(),
                     branch: s.branch,
                     started: now(),

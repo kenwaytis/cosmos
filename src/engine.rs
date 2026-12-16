@@ -573,6 +573,7 @@ impl Engine {
                         }
                     }
                     let mut snap = Snapshot {
+                        routed_starts: true,
                         catalog,
                         id: id.clone(),
                         revision: st.rev,
@@ -1419,6 +1420,13 @@ impl Engine {
             (st.config.clone(), s, model, st.store.initialization(id)?)
         };
         let model = model.context("model missing; change model or reload configuration")?;
+        if let Some(choice) = &item.delegation {
+            ensure!(
+                model.capabilities.route == choice.route
+                    && model.extra.get("model").is_none_or(|v| v == &model.id),
+                "Delegation provider changed"
+            );
+        }
         let m = &model;
         let manual = item.mode == "compact";
         let mut pending_input = (!manual && !item.peer()).then_some(item.text);
@@ -1527,7 +1535,7 @@ impl Engine {
             }
             let calls = answer.calls_in_order();
             let mut entry = answer.draft(&m.name, compact, at);
-            let meta = json!({"executor":"cell","effort":s.effort,"fast":s.fast,"anchor":anchor,"tokens":answer.tokens,"model_id":m.id,"provider":m.api,"account":m.account,"usage":answer.usage});
+            let meta = json!({"executor":"cell","actual_model":answer.actual_model,"effort":s.effort,"fast":s.fast,"anchor":anchor,"tokens":answer.tokens,"model_id":m.id,"provider":m.api,"account":m.account,"usage":answer.usage});
             if let Value::Object(meta) = meta {
                 entry.data.as_object_mut().unwrap().extend(meta);
             }

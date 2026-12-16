@@ -1,6 +1,7 @@
 use super::*;
 #[derive(Default, Debug)]
 pub struct Answer {
+    pub actual_model: String,
     pub text: String,
     pub reasoning: String,
     pub calls: BTreeMap<u64, Call>,
@@ -149,6 +150,13 @@ impl Answer {
         self.usage = json!({"input":input,"output":output,"total":total,"cached":cached,"raw":u,"limits":self.limits});
     }
     pub(super) fn accept(&mut self, v: Value) -> Result<()> {
+        if let Some(id) = [&v["model"], &v["message"]["model"]]
+            .into_iter()
+            .find_map(Value::as_str)
+            && !id.is_empty()
+        {
+            self.actual_model = clip(id, 256);
+        }
         self.update_usage(&v["usage"]);
         ensure!(
             v["error"].is_null(),
@@ -255,6 +263,9 @@ impl Answer {
         }
     }
     pub(super) fn response(&mut self, v: &Value) -> Result<()> {
+        if let Some(id) = v["response"]["model"].as_str().filter(|s| !s.is_empty()) {
+            self.actual_model = clip(id, 256);
+        }
         let i = v["output_index"].as_u64().unwrap_or_default();
         let r = &v["response"];
         self.update_usage(&v["usage"]);

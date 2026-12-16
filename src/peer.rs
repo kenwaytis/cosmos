@@ -80,7 +80,7 @@ pub fn scoped(personal: bool) -> Vec<Value> {
         tool(
             "start_session",
             "Delegate independently in a registered workspace. Stable key per operation. Optional wake: success, failure, done (any end), all (same group finished), default none. Decide follow-up yourself.",
-            json!({"workspace":string,"agent":string,"model":string,"message":string,"key":string,"wait":number,"title":string,"wake":wake,"group":string}),
+            json!({"workspace":string,"agent":string,"model":string,"tier":{"type":"string","enum":crate::delegation::TIERS},"user_override":{"type":"boolean","description":"Only for a user-specified agent/model pair; otherwise Host policy takes precedence"},"effort":{"type":"string","description":"Explicit user request only"},"message":string,"key":string,"wait":number,"title":string,"wake":wake,"group":string}),
             &["workspace", "agent", "message", "key"],
         ),
         tool(

@@ -1860,3 +1860,80 @@ fn home_role_is_explicit_and_group_observation_does_not_message_projects() {
         .is_empty()
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn personal_policy_reaches_native_request_and_receipt() {
+    use cosmos_agent::delegation::{Choice, Mode, Policy};
+    use std::os::unix::fs::PermissionsExt;
+    let (lab, listener) = ask_lab();
+    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
+    let dir = lab.dir.path();
+    let project = dir.join("sample");
+    fs::create_dir(&project).unwrap();
+    assert!(
+        lab.relay(json!({"op":"register","path":project}))
+            .error
+            .is_empty()
+    );
+    let path = dir.join("pi");
+    fs::write(&path,r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 1.10.0; exit; fi
+while read -r msg; do
+case "$msg" in
+*'get_available_models'*) echo '{"id":"models","data":{"models":[{"provider":"test","id":"demo","reasoning":true}]}}';;
+*'get_state'*) echo '{"id":"state","data":{}}';;
+*'"type":"prompt"'*)
+ echo "$*" >> "$COSMOS_HOME/argv"
+ echo '{"type":"message_end","message":{"role":"assistant","model":"served-version","content":[{"type":"text","text":"done"}]}}'
+ echo '{"type":"agent_end"}';;
+esac
+done
+"#).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    lab.run(&["agent", "pi", "select", path.to_str().unwrap()]);
+    let route = "agent:pi/test/demo";
+    let host = &Config::parse(TEMPLATE).unwrap().hosts[0];
+    let p = Policy {
+        mode: Mode::Auto,
+        tiers: ["low", "medium", "high"].map(|v| Choice {
+            agent: "pi".into(),
+            model: route.into(),
+            route: route.into(),
+            effort: Some(v.into()),
+        }),
+        ..Default::default()
+    };
+    p.save(dir, host).unwrap();
+    let home = lab.run(&[
+        "run",
+        "--personal",
+        "--model",
+        "fixture",
+        "--detach",
+        "delegate",
+    ]);
+    personal_step(&listener, |b| {
+        assert_eq!(b["model"], "fixture");
+        let args = json!({"agent":"cell","model":"fixture","workspace":"sample","tier":"complex","key":"job","message":"develop","wait":4});
+        json!({"tool_calls":[tool_call(0,"start_session",args)]})
+    });
+    personal_step(&listener, |b| {
+        assert!(is_personal(b), "{b}");
+        json!({"content":"received"})
+    });
+    lab.run(&["watch", &home]);
+    let snap = lab.snapshot(&home);
+    let t = &snap.tasks[0];
+    assert_eq!(t.state, "idle", "{t:?}");
+    assert_eq!(t.agent, "pi");
+    assert_eq!(t.model, route);
+    assert_eq!(t.actual_model, "served-version");
+    assert_eq!(t.effort, "high");
+    assert_eq!(t.tier, "complex");
+    lab.run(&["run", "--model", route, "manual"]);
+    let argv = fs::read_to_string(dir.join("argv")).unwrap();
+    let lines: Vec<_> = argv.lines().collect();
+    assert!(lines[0].contains("--model test/demo") && lines[0].contains("--thinking high"));
+    assert!(!lines[1].contains("--thinking"));
+}

@@ -220,7 +220,11 @@ impl Engine {
         ensure!(
             args.get("workspace").is_none()
                 && args.get("wake").is_none()
-                && args.get("task").is_none(),
+                && args.get("task").is_none()
+                && args.get("tier").is_none()
+                && args.get("effort").is_none()
+                && args.get("user_override").is_none()
+                && args.get("binding").is_none(),
             "Personal coordination is unavailable to a project session"
         );
         if let Some(host) = args["host"].as_str().map(str::to_owned) {

@@ -77,6 +77,8 @@ impl State {
             }
             if !r.model.is_empty() {
                 t.model = r.model;
+                t.effort = r.effort;
+                t.actual_model = r.actual_model;
             }
             t.state = r.state;
             t.node = r.node;

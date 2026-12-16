@@ -713,7 +713,18 @@ impl State {
     pub(super) fn selection(&self, providers: &providers::Providers, id: &str) -> Result<Turn> {
         let mut session = self.store.get(id)?;
         let driver = self.registry.resolve(&session.model);
-        let (catalog, _, _) = self.registry.catalog(providers, &self.config);
+        let (catalog, _, agents) = self.registry.catalog(providers, &self.config);
+        if let Some(choice) = self
+            .store
+            .next_pending(id)?
+            .and_then(|p| p.delegation.as_ref())
+        {
+            choice.validate(&agents, &catalog)?;
+            ensure!(
+                choice.model == session.model,
+                "Delegation model changed before execution"
+            );
+        }
         let mut capability = catalog
             .metadata
             .get(&session.model)

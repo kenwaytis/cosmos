@@ -10,6 +10,7 @@ pub use auth::quota;
 mod chat;
 pub use chat::chat_messages;
 mod context;
+pub mod delegation;
 pub mod i18n;
 pub mod peer;
 pub mod personal_files;
@@ -390,6 +391,8 @@ pub struct Live {
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Pending {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegation: Option<Box<delegation::Choice>>,
     pub id: i64,
     pub text: String,
     pub mode: String,
@@ -439,6 +442,9 @@ pub struct GitVersion {
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(default)]
 pub struct Task {
+    pub actual_model: String,
+    pub tier: String,
+    pub effort: String,
     pub id: String,
     pub source: String,
     pub source_node: i64,
@@ -493,6 +499,8 @@ pub struct ContactMessage {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Snapshot {
+    #[serde(default)]
+    pub routed_starts: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contact: Vec<ContactMessage>,
     #[serde(default)]

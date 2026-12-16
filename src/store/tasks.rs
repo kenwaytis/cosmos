@@ -91,8 +91,15 @@ impl Tracking {
                     for key in &self.active {
                         let t = self.incoming.get_mut(key).unwrap();
                         if matches!(e.kind.as_str(), "user" | "peer") {
+                            t.actual_model.clear();
+                            t.effort = e.data["effort"].as_str().unwrap_or_default().into();
                             t.agent = e.data["executor"].as_str().unwrap_or_default().into();
                             t.model = e.data["model"].as_str().unwrap_or_default().into();
+                        }
+                        if e.kind == "assistant"
+                            && let Some(model) = e.data["actual_model"].as_str()
+                        {
+                            t.actual_model = clip(model, 256);
                         }
                         if matches!(e.kind.as_str(), "assistant" | "error" | "output")
                             && !e.text.is_empty()
