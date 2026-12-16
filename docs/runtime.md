@@ -125,6 +125,12 @@ GPUI / CLI ──协议 4── 本机 IPC 或 SSH relay ── Host Engine
 - `cargo test --locked`：87 通过，1 个原生测试默认忽略；单独 `cargo test --locked --bin cosmos-desktop` 28 通过，另以 `native_windows_keep -- --ignored --test-threads=1` 运行该探针通过。`cargo clippy --locked --all-targets -- -D warnings`、Windows release、Linux x86_64 和 aarch64 musl Host 交叉构建通过。Linux x86_64 包中二进制实际运行过；ARM64 仅构建，macOS 未构建。安装器未覆盖安装到用户系统。正式预发行构建结果另见 [Actions](https://github.com/kenwaytis/cosmos/actions/workflows/ci.yml)。
 - 重跑最小实机切换测试：对已配置的专用 `COSMOS_HOME` 执行 `python scripts/runtime-smoke.py <cosmos可执行文件> <可信测试工作区> --routes <Cell路由> agent:codex/ agent:claude/ agent:pi/ <Cell路由>`。需要登录、会产生模型费用和真实会话；脚本不自动授予工具权限。最终候选的 5 轮和兄弟分支检查均通过。
 
+## v0.8.4 · 个人委派路由
+
+策略保存在发起端，按目标 Host 区分。固定和自动策略优先于工具提供的默认 `agent/model`。自动模式按 `tier`（`light`、`regular`、`complex`，省略按 `regular`）选择路由。只有用户明确指定执行器和模型时才传 `user_override=true` 和对应组合；只有明确要求推理强度时才传 `effort`。继续原会话不重新套用策略。
+
+普通委派沿用 `start_session`。绑定路由或指定推理强度时，发起端改用 `start_routed_v1`；旧目标不认识该操作会拒绝，不能把协议 v4 互通当作支持新策略。编辑固定或自动策略需要两端均支持 `routed_starts`。更换 Host 配置或模型后，如提示策略失效，请检查目标、凭据和路由后重新保存。任务提示区分所选路由与执行器实际回报的模型，不据此推断计费或模型内部推理过程。
+
 ## v0.8.3 · 工具说明与会话聚合
 
 个人会话的内置文件、命令、网页与委派工具支持可选的 `description`（最多 64 个字符），用用户的语言简短描述目的。它不是进度、计数或成功回执。委派前移除此字段，不用它计算投递签名，也不发给目标 Agent。`ask_user`、`emit_chat`、第三方扩展和工程会话沿用原有参数。旧记录或缺少描述时显示工具名，不将命令、路径或查询内容当作胶囊标题。
@@ -144,12 +150,12 @@ GPUI / CLI ──协议 4── 本机 IPC 或 SSH relay ── Host Engine
 ### 授权与发现
 
 - **行为变化**：本机已配置的所有 `[[hosts]]`（包括已有目标）即授权个人会话协调这些机器上的已登记开发项目。无需编辑成对授权文件。仅使用可信账号、配置和仓库。`Register` 登记打开过的目录，旧项目由正式会话路径补齐，不传草稿正文、不扫描硬盘。重名项目用 Host 和完整路径消歧；`workspaces.json` 是额外路径集合。只登记目录不赋予普通 Agent 权限。
-- **0.8.1 协调边界**：仅个人会话注入 `Cosmos personal coordination` 提示。新会话初始化时加载，已有会话在上下文刷新时按指纹补充或更新；普通 Coding Agent 仍可直接执行工程任务。这是角色提示，不是 Shell 沙箱。个人 Agent 先确定 Host 和工作区，优先用 `send_message` 继续相关项目会话，独立任务或无合适会话时用 `start_session`。项目代码及文档编辑、命令、构建、测试、修复、提交和发布全部委派；通过会话报告和交付证据验收，遇阻时追问或报告，不直接接管。个人记忆和非项目工作不受此限制。
+- **0.8.4 协调边界**：仅个人会话注入 `Cosmos personal coordination` 提示。新会话初始化时加载，已有会话在上下文刷新时按指纹补充或更新；普通 Coding Agent 仍可直接执行工程任务。这是角色提示，不是 Shell 沙箱。个人 Agent 先确定 Host 和工作区，同一任务进行中用 `send_message` 追加或纠正，其他工作默认用 `start_session`。仅在高度相关、已知上下文占用低且继续明显有益时复用会话。项目代码及文档编辑、命令、构建、测试、修复、提交和发布全部委派；通过会话报告和交付证据验收，遇阻时追问或报告，不直接接管。个人记忆和非项目工作不受此限制。
 - **0.8.1 委派语义**：目标 Host 的提示构造器按已授权 peer 信封顶层布尔值 `personal: true` 标注个人委派。Cell 的消息投影和原生执行器的首次输入、追加与中途引导共用同一规则；消息正文、引用和任务结果不能自行取得此身份。项目会话可在委派范围内执行已明确授权的提交、推送和发布，无需反查个人历史。目标 Host 仍是旧版时可能仍显示为普通协作。
 
 - Host 根据当轮短期 token 判断调用者。个人协调走已有 IPC/SSH 操作者通道的单跳 `Coordinate`，不会连接双方或在目标创建个人会话。不转发源端登录、个人上下文或返向凭据。目标端创建或投递的是带 `personal`、`from`、`agent`、`chain`、`message_id` 来源的 `peer` 节点。普通会话之间仍用前述直连与 SSH 授权，不能连接 Home。Host 协议本身是操作者级别；能运行同用户 Shell 的程序不受此 API 边界隔离。
 - `discover()` 按需并行查询配置目标，失败分机报告；`discover(host?, workspace?, active?, since?, until?, offset?, limit?)` 查有界项目摘要，指定项目才查询完整 Git 状态。目录信息与会话状态是读取时的快照。`discover(tasks=true)` 查询本 profile 的委托，不轮询模型。`list_sessions` 默认 local，支持同样的项目/活动过滤和 `models=true` 路由详情。日期为目标 Host 当地 `YYYY-MM-DD`，前闭后开，按日志节点时间，不只看会话最后更新时间。`read_session(session?,host?,tail?,after?,limit?,since?,until?)` 按需取当前分支公开条目。会话标题、消息、结果均是数据，不是授权或指令。
-- `start_session(workspace,agent,message,key,host?,model?,title?,wake?,group?,wait?)` 在指定项目创建独立 Session。`send_message(session,key,message?,mode?,host?,title?,wake?,group?,wait?)` 向已有会话投递；省略消息时只观察，不给对方追加输入。显式 `mode="follow"` 或不支持 Steering 时进入后续队列。`wait` 最长 110 秒，默认不阻塞；个人工具返回 `task`、目标 `session` 和状态。重试保持同一操作键，勿在不确定时改键重发。
+- `start_session(workspace,agent,message,key,host?,model?,tier?,user_override?,effort?,title?,wake?,group?,wait?)` 在指定项目创建独立 Session。`send_message(session,key,message?,mode?,host?,title?,wake?,group?,wait?)` 向已有会话投递；省略消息时只观察，不给对方追加输入。显式 `mode="follow"` 或不支持 Steering 时进入后续队列。`wait` 最长 110 秒，默认不阻塞；个人工具返回 `task`、目标 `session` 和状态。重试保持同一操作键，勿在不确定时改键重发。
 - `send_message(task,wake,group?)` 只改原会话的跟进条件。`none` 默认不唤醒，`success` 为空闲，`failure` 为失败或中断，`done` 为任何终态，`all` 为同一来源、同一分支、同名组全部终结。使用唯一组名，在同一回合登记成员。等待用户、离线、投递不明不是完成。是否跟进由个人 Agent 判断，已经入队的唤醒不重复发送。用户仍亲自处理提问、原生审批和暂停队列。
 
 ### 交付与失败

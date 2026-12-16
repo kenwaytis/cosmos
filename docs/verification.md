@@ -1,5 +1,11 @@
 # What has been exercised
 
+## 0.8.4 · Delegation policy, chat and navigation
+
+- Linux x86-64, isolated build and profile: 121 headless tests and 109 Desktop/update tests passed. Format, locked release build, CLI version, all-target Clippy with warnings denied and whitespace checks passed. Local runs excluded the opt-in SSH loopback and native scroll probes. No new manual GUI or live provider evaluation is implied.
+- A local HTTP fixture and scripted Pi executor checked tier selection, fixed routes, explicit overrides, continuation after a policy change, manual starts, reasoning arguments and reported model receipts. Operator tests rejected stale bindings, unsupported effort and unregistered projects before session publication. Desktop tests covered message counts and time separators across pages, mixed task reports, read-only history, unread contact navigation, shared layout, session paging and Linux scratch-image restrictions.
+- Mixed versions on local IPC: built the Host from `v0.8.3` and sent protocol v4 requests via the 0.8.4 `connect` relay in a disposable profile. Sync lacked the routed-start capability. Bound-route and explicit-effort starts returned an unknown-operation error without creating a session or contacting the model fixture. An ordinary start with a tier created one session and one fixture request. This checks the relay boundary, not a live SSH deployment.
+
 ## 0.8.3 · Personal work labels and task panel
 
 - Real GPUI on Linux x86-64, Xvfb/Mesa software Vulkan, isolated profiles and local scripted SSE responses. Ran actual Host tools, three delegated Cell sessions and an additional instruction to one running target. Four receipts produced three panel rows and two unfinished targets. Entered the waiting project, answered its question and returned to the same conversation. Observed one remaining, all completed, then only the inspector switch. Expanded the individual deliveries in Activity.

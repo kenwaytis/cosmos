@@ -1,21 +1,24 @@
-# Follow delegated work from your chat
+# Choose how Cosmos delegates work on each Host
 
-**Cosmos 0.8.3** makes it easier to follow a personal agent’s tools and respond to the coding sessions it coordinates.
+**Cosmos 0.8.4** lets you choose which agent and model handle new tasks on each local or SSH Host. For example, send small edits to one model and reserve another for deep debugging.
 
-## One label for consecutive actions
+## Delegation policy
 
-- Cosmos can briefly describe the purpose of a tool call in your language. The highlight moves through the letters while work is active. There is no call counter.
-- Expand the label to inspect the individual steps, arguments and outputs. Messages, questions and approvals separate groups. When work ends, the highlight stops and the recorded outcome remains.
+- Open **Settings → Delegation policy** in the personal chat inspector. Choose **Default** to keep the executor’s defaults, **Fixed** for one agent and model, or **Auto** to set a route for each task tier: Lightweight, Regular and Complex. Inherit reasoning effort or select a supported level.
+- Cosmos is instructed to start fresh for new work and send corrections to the original session while the task is in progress. Changing a policy does not reroute follow-ups or manual coding sessions. An explicit user choice of agent and model takes precedence.
+- Hover over a task to compare its tier and route with the reported model and reasoning parameter. Missing evidence is shown as unknown. A completed task still needs review.
 
-## A floating panel for delegated sessions
+## Chat and navigation
 
-- The panel stays in place while chat scrolls. Its number counts unfinished project sessions. Sending more instructions to one session does not create another row.
-- Sessions awaiting a reply come first. Select one to respond directly. A dot remains when the panel is collapsed. Opening the inspector folds the panel; narrow windows give the inspector the full chat area.
-- Finished work stays visible briefly, then only the sidebar switch remains. **Activity → Delivery details** retains the individual receipts. Check project results before treating completion as verification.
-- Use **+** for session actions and attachments, `Ctrl/⌘ + K` for search and `Ctrl/⌘ + T` for the conversation tree in coding sessions only. The coding workspace keeps its existing controls.
+- The pinned Cosmos contact previews the latest message and takes you to unread replies. Time separators and a message count on **Jump to latest** help you catch up. Right-click a bubble to copy or quote it. Search older paths in read-only **Chat history**.
+- Expand grouped task reports to check individual outcomes. The task list fits beside the conversation; when space is tight, select the compact summary to open **Activity**.
+- Personal and coding workspaces share a sidebar width. **Overview** sits beside search. Each project on each Host shows five sessions at a time; **Show more** expands that list, and selecting a deeper session reveals it automatically.
+- On Linux, local personal replies can preview images from private Cosmos scratch directories. These previews do not grant remote file access or attach the image to model requests.
 
-## Upgrade
+## Upgrade and SSH compatibility
 
-Back up `COSMOS_HOME`, finish running work and update Desktop, CLI and Hosts together. No journal rewrite is needed (protocol v4, journal v2). Older calls without a description fall back to tool names. Local updates do not replace SSH daemons. Check `SHA256SUMS` before installing. Packages are unsigned; macOS is not notarized.
+Finish active work and back up `COSMOS_HOME` before upgrading. Protocol v4 and journal v2 remain unchanged. Update Desktop, CLI and both the originating and destination Hosts for routing. A local update does not replace remote daemons. Older Hosts that already support personal delegation can still accept ordinary starts. A pinned route or explicit reasoning level requires routed-start support; unsupported requests fail instead of silently falling back. Recheck the Host, model and credentials if a saved route stops working. Restore a backup rather than running an older writer on updated data.
 
-[中文使用指南](https://github.com/kenwaytis/cosmos/blob/v0.8.3/docs/guide.zh.md) · [Native screenshots and verification](https://github.com/kenwaytis/cosmos/blob/v0.8.3/docs/verification.md) · [Runtime](https://github.com/kenwaytis/cosmos/blob/v0.8.3/docs/runtime.md)
+Check `SHA256SUMS` before installing. Packages are unsigned; macOS is not notarized.
+
+[中文使用指南](https://github.com/kenwaytis/cosmos/blob/v0.8.4/docs/guide.zh.md) · [Verification and limits](https://github.com/kenwaytis/cosmos/blob/v0.8.4/docs/verification.md) · [Runtime](https://github.com/kenwaytis/cosmos/blob/v0.8.4/docs/runtime.md)

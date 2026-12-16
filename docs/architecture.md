@@ -132,6 +132,12 @@ The client owns the [v1 color contract](themes.md). `desktop/theme/registry.rs` 
 
 `publish` installs a complete immutable snapshot and projects it to `gpui_component::Theme` in the same App update. Component `Theme::update` synchronizes background tokens, Base controls and rich text defaults and invalidates all windows, including cached views. Do not change element IDs or remeasure the conversation list for a color change. Ordinary render code uses `cx.ink()`; the only literals belong in palettes, the resolver and intentional assets. See `src/desktop/AGENTS.md` for maintenance rules.
 
+## Personal delegation routing (0.8.4)
+
+The origin stores a policy per destination Host and checks its endpoint fingerprint. For new personal starts, a fixed route or a tier choice binds the executor and model route unless the user explicitly overrides the pair. Continuations bypass policy selection. Ordinary starts retain the legacy operation. A binding or explicit reasoning effort selects `start_routed_v1`, so an older destination cannot silently ignore it. The optional `routed_starts` snapshot flag defaults to false.
+
+The destination validates the route and effort before publishing the session and rechecks the queued choice at turn selection. Receipts distinguish the selected route from the model reported by the executor. The optional contact projection for Desktop sync is separate from delivery receipts and does not change journal format.
+
 ## Personal activity projections (0.8.3)
 
 The desktop pairs tool calls with results before folding contiguous work. A disclosure retains each member’s original source and tool node. Replacing a live draft or receiving a late result retracts the affected suffix, not the whole timeline. Text, committed chat receipts and `ask_user` (including native approvals) break a group. The moving ink uses shaped text and clipped color bands; neither the animation nor its phase changes list geometry.
