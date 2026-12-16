@@ -13,12 +13,20 @@ pub type Connection = Arc<tokio::sync::Mutex<Option<Client>>>;
 pub enum Source {
     Host(usize, String, ImageRef),
     Web(reqwest::Url),
+    #[cfg(target_os = "linux")]
+    Preview(String, String),
     Draft(usize, String, u64, usize),
 }
 impl Source {
-    pub fn markdown(host: usize, id: &str, url: &str) -> Option<Self> {
+    pub fn markdown(host: usize, id: &str, url: &str, personal_reply: bool) -> Option<Self> {
+        #[cfg(not(target_os = "linux"))]
+        let _ = personal_reply;
         match parse(url)? {
             Target::Web(url) => Some(Self::Web(url)),
+            #[cfg(target_os = "linux")]
+            Target::Path(path) if host == 0 && personal_reply && artifact(&path).is_some() => {
+                Some(Self::Preview(id.into(), path))
+            }
             Target::Path(path) => Some(Self::Host(host, id.into(), ImageRef::Workspace(path))),
         }
     }
@@ -31,6 +39,10 @@ impl Source {
         let data = match self {
             Self::Draft(..) => local.context("Missing image")?,
             Self::Web(url) => return download(url).await,
+            #[cfg(target_os = "linux")]
+            Self::Preview(_, path) => {
+                return tokio::task::spawn_blocking(move || preview(&path)).await?;
+            }
             Self::Host(_, id, source) => {
                 let mut slot = connection.lock().await;
                 // Only return the client after reading a complete reply. Cancellation
@@ -54,6 +66,62 @@ impl Source {
         let (_, s) = data.split_once(";base64,").context("Missing image")?;
         Ok(base64::engine::general_purpose::STANDARD.decode(s)?)
     }
+}
+
+// Display only: no Host request, journal attachment or model input. Limit
+// automatic previews to a single file in a private Cosmos scratch directory.
+#[cfg(target_os = "linux")]
+fn artifact(path: &str) -> Option<(&str, &str)> {
+    let (dir, name) = path.strip_prefix("/tmp/")?.split_once('/')?;
+    if !(dir.starts_with("csm-") || dir.starts_with("cosmos-"))
+        || name.contains('/')
+        || name.starts_with('.')
+    {
+        return None;
+    }
+    let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif").then_some((dir, name))
+}
+
+#[cfg(target_os = "linux")]
+fn preview(path: &str) -> Result<Vec<u8>> {
+    use std::{
+        fs::OpenOptions,
+        io::Read,
+        os::{
+            fd::AsRawFd,
+            unix::fs::{MetadataExt, OpenOptionsExt},
+        },
+    };
+    let (dir, name) = artifact(path).context("Not a scratch image")?;
+    let dir = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(format!("/tmp/{dir}"))?;
+    // SAFETY: geteuid takes no arguments and has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    let meta = dir.metadata()?;
+    ensure!(
+        meta.uid() == uid && meta.mode() & 0o077 == 0,
+        "Not a private directory"
+    );
+    // Resolve relative to the checked directory descriptor even if renamed.
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(format!("/proc/self/fd/{}/{name}", dir.as_raw_fd()))?;
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file() && meta.uid() == uid && meta.nlink() == 1 && meta.mode() & 0o022 == 0,
+        "Not a private artifact"
+    );
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    ensure!(meta.len() <= LIMIT, "Oversized image");
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= LIMIT, "Oversized image");
+    // Same magic, dimensions and decode checks as all other thumbnails.
+    Ok(bytes)
 }
 
 // Automatic requests must not reach loopback, LAN or link-local services. Pin
@@ -200,6 +268,8 @@ impl Desk {
             Source::Host(n, ..) if !self.machines[*n].online => return None,
             Source::Host(n, ..) => *n,
             Source::Web(_) => self.host,
+            #[cfg(target_os = "linux")]
+            Source::Preview(..) => 0,
         };
         let connection = self.machines[n].image_connection.clone();
         let host = self.hosts[n].clone();
@@ -282,6 +352,49 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::{decode, public};
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn private_artifacts_are_local_personal_reply_only() -> anyhow::Result<()> {
+        use super::{Source, preview};
+        use std::{
+            fs,
+            os::unix::fs::{PermissionsExt, symlink},
+        };
+        let dir = tempfile::Builder::new().prefix("csm-").tempdir_in("/tmp")?;
+        let file = dir.path().join("example.png");
+        let path = file.to_str().unwrap();
+        fs::write(&file, include_bytes!("../../docs/themes/appearance.png"))?;
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700))?;
+        assert!(decode(&preview(path)?, false).is_ok());
+        for (host, reply, allowed) in [(0, true, true), (0, false, false), (1, true, false)] {
+            assert_eq!(
+                matches!(
+                    Source::markdown(host, "pa", path, reply),
+                    Some(Source::Preview(..))
+                ),
+                allowed
+            );
+        }
+        for bad in [
+            "/etc/image.png",
+            "/tmp/csm-x/../x.png",
+            "/tmp/csm-x/key.txt",
+            "/tmp/x.png",
+        ] {
+            assert!(preview(bad).is_err());
+        }
+        let link = dir.path().join("other.png");
+        symlink(&file, &link)?;
+        assert!(preview(link.to_str().unwrap()).is_err());
+        fs::remove_file(&link)?;
+        fs::hard_link(&file, &link)?;
+        assert!(preview(path).is_err());
+        fs::remove_file(&link)?;
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755))?;
+        assert!(preview(path).is_err());
+        Ok(())
+    }
+
     #[test]
     fn preview_is_bounded_and_preserves_ratio() {
         let bytes = include_bytes!("../../docs/themes/appearance.png");

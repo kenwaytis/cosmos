@@ -354,17 +354,33 @@ impl Desk {
         let id = self.id.clone();
         let view = cx.weak_entity();
         let desk = view.clone();
+        let personal_reply = self.personal()
+            && self.hosts[host].ssh.is_empty()
+            && self
+                .timeline
+                .rows
+                .get(ix)
+                .is_some_and(|row| match row.part {
+                    Part::Chat { .. } => true,
+                    Part::Body(_) => row
+                        .entry(self.data())
+                        .is_some_and(|e| e.kind == "assistant"),
+                    _ => false,
+                });
         let doc = self.documents.get(text);
         let images = doc
             .images
             .into_iter()
-            .map(|url| Source::markdown(host, &id, &url))
+            .map(|url| Source::markdown(host, &id, &url, personal_reply))
             .collect::<Vec<_>>();
         let session = id.clone();
         let row_id = format!("{key}-{host}-{id}-{ix}");
         let configure = move |body: gpui_component::text::TextView| {
             body.image_source(move |uri| {
-                Self::picture(Source::markdown(host, &id, uri.as_ref()), view.clone())
+                Self::picture(
+                    Source::markdown(host, &id, uri.as_ref(), personal_reply),
+                    view.clone(),
+                )
             })
             .link(|link, _| {
                 (link.url.starts_with("cosmos-zoom:") || targets::parse(&link.url).is_some())
