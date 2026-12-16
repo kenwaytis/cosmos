@@ -1196,7 +1196,7 @@ dependencies = [
 
 [[package]]
 name = "cosmos-agent"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "arboard",

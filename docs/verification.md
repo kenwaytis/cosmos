@@ -1,5 +1,9 @@
 # What has been exercised
 
+## 0.9.1 · NixOS
+
+On an x86-64 NixOS device, checks covered SSH, Nix builds of the CLI and Desktop, and Desktop under Xvfb. This was not a Wayland session or a test on ARM64 hardware. See [NixOS requirements and automated coverage](https://github.com/kenwaytis/cosmos/blob/v0.9.1/docs/nixos.md).
+
 ## 0.9.0 · Native settings, document memory and usage
 
 Linux x86-64 with separate private profiles, loopback HTTP/SSE fixtures, native GPUI on Xvfb/Mesa. The screenshots are application captures, not HTML. Names, conversations, model usage and destinations are test fixtures. No installed profile or paid endpoint was used.
