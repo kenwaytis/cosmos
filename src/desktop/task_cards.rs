@@ -34,19 +34,9 @@ pub(super) fn memory_changes(e: &Entry) -> Option<&[Value]> {
 }
 
 impl Desk {
-    pub(super) fn task_card(&self, task: &Task, cx: &Context<Self>) -> Stateful<Div> {
+    pub(in crate::view) fn task_card(&self, task: &Task, cx: &Context<Self>) -> Stateful<Div> {
         let p = cx.ink();
-        let target = self
-            .hosts
-            .iter()
-            .position(|h| h.name == task.host)
-            .filter(|&n| {
-                self.machines[n]
-                    .data
-                    .sessions
-                    .iter()
-                    .any(|s| s.id == task.session)
-            });
+        let target = self.task_target(task);
         let (state, color) = match task.state.as_str() {
             "waiting" => ("Waiting for your answer", p.status.waiting),
             "running" => ("running", p.status.running),

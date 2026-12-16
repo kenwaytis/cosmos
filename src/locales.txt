@@ -723,3 +723,7 @@ Check workspaces|查看工作区|檢視工作區|ワークスペースを確認
 Read session|查看会话|檢視工作階段|セッションを確認
 Delegate work|委派任务|委派工作|作業を依頼
 Coordinate work|协调任务|協調工作|作業を調整
+Active tasks|活动中|進行中|実行中
+All completed|全部完成|全部完成|すべて完了
+Waiting for reply|等待回复|等待回覆|返信待ち
+Delivery details|交付明细|交付明細|依頼の詳細

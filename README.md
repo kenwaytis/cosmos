@@ -2,33 +2,33 @@
 
 # Cosmos
 
-**v0.8.2 · A lasting conversation with Cosmos** — Click the Cosmos avatar to pick up a personal conversation, or go straight to a project in the sidebar. [Stable downloads](https://github.com/kenwaytis/cosmos/releases/latest) · [Upgrade and limitations](RELEASE.md) · [Agent runtime](docs/runtime.md)
+**v0.8.3 · Follow delegated work from your chat** — See what Cosmos is doing and jump to a coding session that needs your answer. [Stable downloads](https://github.com/kenwaytis/cosmos/releases/latest) · [Upgrade and limitations](RELEASE.md) · [Agent runtime](docs/runtime.md)
 
 **Run coding agents from a native desktop app or the command line, locally or over SSH.** Start a task in the desktop app, close the window, and follow the same session from a terminal. The host runs alongside your checkout and keeps the conversation, tool results and queued work in one append-only JSONL file per session. No cloud coordinator is required.
 
-[Download v0.8.2](https://github.com/kenwaytis/cosmos/releases/tag/v0.8.2) · [中文使用指南](docs/guide.zh.md) · [Architecture](docs/architecture.md) · [Extensions](docs/extensions.md) · [Verification & limits](docs/verification.md)
+[Download v0.8.3](https://github.com/kenwaytis/cosmos/releases/tag/v0.8.3) · [中文使用指南](docs/guide.zh.md) · [Architecture](docs/architecture.md) · [Extensions](docs/extensions.md) · [Verification & limits](docs/verification.md)
 
 | Platform | Download | Contents |
 | --- | --- | --- |
-| Windows x64 | [Setup](https://github.com/kenwaytis/cosmos/releases/download/v0.8.2/cosmos-windows-x64-setup.exe) · [ZIP](https://github.com/kenwaytis/cosmos/releases/download/v0.8.2/cosmos-windows-x64.zip) | Desktop, CLI and host |
-| Linux x86-64 Desktop | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.8.2/cosmos-linux-x86_64-gnu.tar.gz) | Desktop, CLI and host (GNU) |
-| Linux x86-64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.8.2/cosmos-linux-x86_64-musl.tar.gz) | CLI and headless host (musl) |
-| Linux ARM64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.8.2/cosmos-linux-aarch64-musl.tar.gz) | CLI and headless host (musl) |
-| macOS Apple silicon | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.8.2/cosmos-macos-arm64.tar.gz) | Desktop, CLI and host (not notarized) |
+| Windows x64 | [Setup](https://github.com/kenwaytis/cosmos/releases/download/v0.8.3/cosmos-windows-x64-setup.exe) · [ZIP](https://github.com/kenwaytis/cosmos/releases/download/v0.8.3/cosmos-windows-x64.zip) | Desktop, CLI and host |
+| Linux x86-64 Desktop | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.8.3/cosmos-linux-x86_64-gnu.tar.gz) | Desktop, CLI and host (GNU) |
+| Linux x86-64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.8.3/cosmos-linux-x86_64-musl.tar.gz) | CLI and headless host (musl) |
+| Linux ARM64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.8.3/cosmos-linux-aarch64-musl.tar.gz) | CLI and headless host (musl) |
+| macOS Apple silicon | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.8.3/cosmos-macos-arm64.tar.gz) | Desktop, CLI and host (not notarized) |
 
-Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/download/v0.8.2/SHA256SUMS) using PowerShell `Get-FileHash` or Linux `sha256sum`. The packages are unsigned. Desktop checks GitHub Releases at startup and every 24 hours by default. Turn this off or check manually under **Settings → General → Version & updates**. A green dot beside Settings links directly there. **Update now** downloads and verifies the package against `SHA256SUMS`; **Restart and update** upgrades the local Desktop and CLI/Host. Save drafts before restarting. Running local tasks require confirmation before cancellation. A local update does not replace remote daemons. See [SSH](#ssh) for per-Host update policies. Use the manual download link if the install directory is not writable.
+Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/download/v0.8.3/SHA256SUMS) using PowerShell `Get-FileHash` or Linux `sha256sum`. The packages are unsigned. Desktop checks GitHub Releases at startup and every 24 hours by default. Turn this off or check manually under **Settings → General → Version & updates**. A green dot beside Settings links directly there. **Update now** downloads and verifies the package against `SHA256SUMS`; **Restart and update** upgrades the local Desktop and CLI/Host. Save drafts before restarting. Running local tasks require confirmation before cancellation. A local update does not replace remote daemons. See [SSH](#ssh) for per-Host update policies. Use the manual download link if the install directory is not writable.
 
-## What changes in v0.8.2
+## What changes in v0.8.3
 
-- The project sidebar stays focused on coding. The **Cosmos** brand opens the personal chat you last visited, even with the sidebar hidden. Background work never selects a different chat for you.
-- A persistent **Main conversation** and separate chats keep their own histories. Open the floating avatar for **Chats**, **Activity**, **Memory** and **Settings**. Pin a different main chat before deleting the old one.
-- A Cell personal turn can deliver several messages, report meaningful progress and return later with project results. A code block or a table stays together. Open an activity row for details.
+- Consecutive tools in personal chat update **one expandable label**, not a counter. Short descriptions explain the current action. The highlight stops when the work settles; messages and requests for input start new groups.
+- The floating **Active tasks** panel counts unfinished project sessions, not tool calls. Sessions needing a reply come first. Open one to respond, or collapse the panel and look for the waiting dot. Follow-up instructions don't create duplicate rows.
+- The sidebar switch stays in place. Find delivery history under **Activity** and session actions under **+**. `Ctrl/⌘ + K` opens search and `Ctrl/⌘ + T` toggles the conversation tree.
 
 See [release notes and recovery instructions](RELEASE.md) and [verification scope](docs/verification.md).
 
 ## Cosmos and project work
 
-![Cosmos personal conversation in the native Linux desktop](docs/cosmos-chat.png)
+![Delegated work in the native Linux desktop](docs/pa-083/tasks.png)
 
 Ask *“Which sessions need my answer?”* or *“Continue the dashboard redesign and ask a different agent to review it when the current work finishes.”* For a separate topic, use **Chats → New chat**. The regular project **+** or `Ctrl/⌘ + N` opens a coding session directly. Use the grid button for Overview.
 
@@ -78,7 +78,7 @@ If tasks are running, retry when ready or cancel. **Force upgrade** / **Force un
 - The right-edge marks in chat jump to user messages on the current branch. Hover for previews; scroll the rail independently for longer histories.
 - **New session** (Ctrl/⌘ + N) opens the current or last project’s existing draft; no Host session until the first send. Use the **+** next to a Host to choose another directory.
 
-Update Desktop, CLI and Hosts together. Cosmos v0.8.2 retains protocol v4 and log v2; older programs may not understand new journal events. Rename extensions called `ask_user` before upgrading. [Release notes](RELEASE.md)
+Update Desktop, CLI and Hosts together. Cosmos v0.8.3 retains protocol v4 and log v2; older programs may not understand new journal events. Rename extensions called `ask_user` before upgrading. [Release notes](RELEASE.md)
 
 ## v0.4.1 · OpenAI subscription prompt caching
 

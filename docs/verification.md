@@ -1,5 +1,11 @@
 # What has been exercised
 
+## 0.8.3 · Personal work labels and task panel
+
+- Real GPUI on Linux x86-64, Xvfb/Mesa software Vulkan, isolated profiles and local scripted SSE responses. Ran actual Host tools, three delegated Cell sessions and an additional instruction to one running target. Four receipts produced three panel rows and two unfinished targets. Entered the waiting project, answered its question and returned to the same conversation. Observed one remaining, all completed, then only the inspector switch. Expanded the individual deliveries in Activity.
+- [Running label](pa-083/purpose.gif) · [Native desktop](pa-083/tasks.png) · [Panel states](pa-083/states.png) · [Narrow layout](pa-083/narrow.png). These are captures of the application, not the design studies. The waiting fixture held an isolated command until a test signal. Checked same-row updates and expansion, motion stopping, chat scrolling, dock collapse, inspector clearance and forced 390 px width on X11. The normal desktop minimum size is unchanged.
+- Linux default suite: 210 passed, two opt-in tests excluded. Headless: 116 passed, SSH loopback excluded. Ran the native long Markdown scroll test separately. Locked release build, format, all-target Clippy with warnings denied and whitespace checks passed. The [workflow](https://github.com/kenwaytis/cosmos/actions/workflows/ci.yml) separately covers packaging, loopback SSH and conditional Windows GPUI probes. These fixtures do not test an external model’s choice of descriptions or a live remote deployment.
+
 ## 0.8.2 · Personal conversations
 
 - Linux x86-64, disposable profiles and a local HTTP/SSE fixture, real Host workers, IPC and GPUI (Xvfb, Mesa software Vulkan). Checked [cold start](cosmos-chat.png), three committed bubbles from one turn, Markdown table and code, an `ask_user` choice and reply, tool activity, avatar/inspector tabs, a project round trip with a pending draft, collapsed sidebar and narrow windows. Captured the same history in all twelve built-in palettes, distributing English, Simplified and Traditional Chinese and Japanese across the runs. This was not a full locale × theme × size matrix.

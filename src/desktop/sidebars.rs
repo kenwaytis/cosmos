@@ -40,6 +40,13 @@ pub(super) struct Layout {
 impl Layout {
     pub fn new(viewport: Pixels, prefs: &Prefs, tools: bool) -> Self {
         // Fit the panels without overwriting the user's preferred widths on window resize.
+        if prefs.showing_cosmos && viewport < px(740.) {
+            return Self {
+                left: None,
+                right: tools.then_some(viewport),
+                page: viewport,
+            };
+        }
         let budget = viewport - px(PAGE_INSET + MIN_PAGE);
         let fit = |width: f32, available: Pixels| {
             px(width.clamp(MIN_WIDTH, MAX_WIDTH)).min(available.max(px(MIN_WIDTH)))
@@ -195,6 +202,24 @@ mod tests {
         let wide = Layout::new(px(1400.), &prefs, true);
         assert_eq!(wide.left, Some(px(420.)));
         assert_eq!(wide.right, Some(px(370.)));
+    }
+
+    #[test]
+    fn personal_inspector_owns_the_narrow_view_without_erasing_panel_sizes() {
+        let prefs = Prefs {
+            showing_cosmos: true,
+            right_width: Some(350.),
+            ..Default::default()
+        };
+        for w in [320., 390., 680.] {
+            let narrow = Layout::new(px(w), &prefs, true);
+            assert_eq!(narrow.right, Some(px(w)));
+            assert_eq!(narrow.left, None);
+            assert_eq!(Layout::new(px(w), &prefs, false).page, px(w));
+        }
+        let wide = Layout::new(px(1350.), &prefs, true);
+        assert_eq!(wide.right, Some(px(350.)));
+        assert_eq!(wide.left, Some(px(254.)));
     }
 
     #[test]

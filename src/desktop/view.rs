@@ -33,6 +33,8 @@ const PAGE_RADIUS: f32 = 20.;
 
 #[path = "cosmos_view.rs"]
 mod cosmos_view;
+#[path = "task_dock.rs"]
+pub(super) mod task_dock;
 
 fn row() -> Div {
     div().flex().flex_row().items_center()
@@ -184,6 +186,7 @@ impl Desk {
             I::Undo2 if matches!(action, Do::Select(..)) => "Back to Cosmos",
             I::Plus if matches!(action, Do::Attach) => "Attach image",
             I::Plus if matches!(action, Do::Project(_)) => "Stage",
+            I::Plus if matches!(action, Do::Open(Menu::Actions)) => "Session actions",
             I::Plus => "New session",
             I::Pencil if matches!(action, Do::Open(Menu::Rename(..))) => "Rename session",
             I::Trash => "Delete session",

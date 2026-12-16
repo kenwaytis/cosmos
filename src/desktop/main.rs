@@ -76,6 +76,7 @@ enum Do {
     Home,
     NewPersonal,
     TogglePersonal,
+    FoldTasks,
     ChatTiming,
     PersonalChats,
     Personal(personal_panel::Action),
@@ -248,6 +249,7 @@ const TIMELINE_ROW_HINT: Pixels = px(80.);
 struct Desk {
     identity: identity::Identity,
     pa_panel: personal_panel::Panel,
+    dock: view::task_dock::Dock,
     media: media::Media,
     documents: targets::Documents,
     copied: Option<Task<()>>,
@@ -456,6 +458,7 @@ impl Desk {
             updates,
             identity: Default::default(),
             pa_panel: personal_panel::Panel::new(win, cx),
+            dock: Default::default(),
             media: Default::default(),
             documents: Default::default(),
             copied: None,
@@ -737,6 +740,9 @@ impl Desk {
                     self.sync_question(win, cx);
                 }
                 self.reconcile(n, win, cx);
+                if n == 0 {
+                    self.sync_dock(cx);
+                }
                 if refresh_tree {
                     self.request(Request::Tree {
                         id: self.id.clone(),
@@ -1192,6 +1198,7 @@ impl Desk {
                 }));
                 if self.personal() {
                     self.prefs.personal_session = self.id.clone();
+                    self.sync_dock(cx);
                 } else if let Some(s) = self.current().filter(|s| !s.personal) {
                     self.prefs.recent_project = Some((self.hosts[n].name.clone(), s.path.clone()));
                 }
@@ -1263,11 +1270,24 @@ impl Desk {
             }
             Do::Home => self.open_home(false, win, cx),
             Do::NewPersonal => self.open_home(true, win, cx),
+            Do::FoldTasks => {
+                if self.personal() {
+                    self.dock.toggle();
+                }
+            }
             Do::TogglePersonal => {
                 if !self.personal() {
                     return;
                 }
                 self.prefs.right_open = !self.prefs.right_open;
+                if self.prefs.right_open {
+                    self.dock.fold();
+                    if win.viewport_size().width < px(740.) {
+                        self.focus.focus(win, cx);
+                    }
+                } else {
+                    self.editor.update(cx, |e, cx| e.focus(win, cx));
+                }
                 self.save_prefs();
             }
             Do::Personal(action) => {
@@ -1288,6 +1308,10 @@ impl Desk {
                 self.save_prefs();
             }
             Do::PersonalChats => {
+                self.dock.fold();
+                if win.viewport_size().width < px(740.) {
+                    self.focus.focus(win, cx);
+                }
                 self.prefs.right_open = true;
                 self.open_chats(cx);
                 self.save_prefs();

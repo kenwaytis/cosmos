@@ -87,7 +87,7 @@ impl Desk {
             .px(px(28.))
             .overflow_hidden()
             .pt(px(if ix == 0 {
-                96.
+                if self.dock.inset { 8. } else { 96. }
             } else if compact && stamp.is_none() {
                 5.
             } else {
@@ -117,15 +117,14 @@ impl Desk {
             Part::Body(range) => {
                 let e = e.unwrap();
                 let text = &e.text[range.clone()];
-                let body = if let Some(changes) = task_cards::memory_changes(e) {
+                if let Some(changes) = task_cards::memory_changes(e) {
                     self.memory_notice(item, ix, changes, cx)
                 } else if side(r, s).is_some() {
                     item.child(self.bubble(ix, e, text, cx))
                 } else {
                     // Preserve source attribution, errors, and wake/task notices.
                     self.message(item, ix, e, text, cx)
-                };
-                body.children(self.timeline.tasks(s, e).map(|t| self.task_card(t, cx)))
+                }
             }
             Part::Chat { text, .. } => item.child(self.bubble(ix, e.unwrap(), text, cx)),
             Part::Work(group) => self.work(item, ix, group, cx),

@@ -107,41 +107,28 @@ impl Desk {
         } else {
             session_title(&s.title)
         };
-        let mut left = floating().max_w(relative(0.35)).child(
-            click("chats", Do::PersonalChats, cx)
-                .min_w_0()
-                .h_full()
-                .px_3()
-                .gap_2()
-                .rounded_full()
-                .hover(|d| d.bg(p.interaction.hover))
-                .child(glyph(I::Menu, 16.))
-                .child(
-                    div()
-                        .truncate()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_size(px(13.))
-                        .child(title),
-                ),
-        );
+        let mut left = floating()
+            .max_w((width * 0.35).min((width - px(226.)).max(px(44.))))
+            .child(
+                click("chats", Do::PersonalChats, cx)
+                    .min_w_0()
+                    .h_full()
+                    .px_3()
+                    .gap_2()
+                    .rounded_full()
+                    .hover(|d| d.bg(p.interaction.hover))
+                    .child(glyph(I::Menu, 16.))
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(px(13.))
+                            .child(title),
+                    ),
+            );
         if !CUSTOM_TITLE_BAR {
             left = left.child(self.button("bar", I::PanelLeft, "", Do::ToggleBar, cx));
         }
-        let tool = |id, icon, action| {
-            self.button(id, icon, "", action, cx)
-                .size(px(30.))
-                .px_0()
-                .rounded_full()
-        };
-        let tools = floating()
-            .when(width > px(580.), |d| {
-                d.child(tool("chat-search", I::Search, Do::Open(Menu::Find)))
-            })
-            .when(self.blank().is_none(), |d| {
-                d.child(tool("tree-page", I::GitFork, Do::Open(Menu::Tree)))
-            })
-            .child(tool("chat-actions", I::Ellipsis, Do::Open(Menu::Actions)))
-            .child(tool("chat-panel", I::PanelRight, Do::TogglePersonal));
         div()
             .absolute()
             .top_0()
@@ -153,7 +140,13 @@ impl Desk {
                     .top_0()
                     .left_0()
                     .right_0()
-                    .h(px(if face.is_some() { 96. } else { 64. }))
+                    .h(px(if self.dock.inset {
+                        0.
+                    } else if face.is_some() {
+                        96.
+                    } else {
+                        64.
+                    }))
                     .bg(linear_gradient(
                         180.,
                         linear_color_stop(p.surface.canvas, 0.12),
@@ -167,8 +160,7 @@ impl Desk {
                     .left(px(18.))
                     .right(px(18.))
                     .justify_between()
-                    .child(left)
-                    .child(tools),
+                    .child(left),
             )
             .when_some(face, |d, face| {
                 d.child(
@@ -224,7 +216,7 @@ impl Desk {
             )
         };
         let welcome = self.welcome();
-        row().flex_1().min_h_0().items_start().justify_center().pt(px(112.)).overflow_hidden().child(
+        row().flex_1().min_h_0().items_start().justify_center().pt(px(if self.dock.inset {8.} else {112.})).overflow_hidden().child(
             conversation::column().gap(px(5.)).when(welcome,|d|d
                 .child(bubble(tr("Hi, I'm {name}.").replace("{name}",&self.identity.name)))
                 .child(bubble(tr("Tell me what's on your mind. I can also bring in the agents in your projects to help make things happen.").to_owned()))))

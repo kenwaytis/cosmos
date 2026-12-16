@@ -20,6 +20,7 @@ pub(crate) enum Action {
     Tab(usize),
     New,
     Menu(String),
+    Receipts(String),
     Manage(Menu),
     Tree(String),
     Main(String),
@@ -38,6 +39,7 @@ pub(crate) struct Panel {
     query: Entity<InputState>,
     history: chats::History,
     actions: Option<String>,
+    deliveries: Option<String>,
     scroll: [ScrollHandle; 4],
     memory: memory::Memory,
     name: Entity<InputState>,
@@ -69,6 +71,7 @@ impl Panel {
             history: Default::default(),
             name,
             actions: None,
+            deliveries: None,
             scroll: Default::default(),
             memory: memory::Memory::new(win, cx),
             preset: None,
@@ -128,6 +131,10 @@ impl Desk {
                     .query
                     .update(cx, |q, cx| q.set_value("", win, cx));
                 self.act(Do::NewPersonal, win, cx);
+            }
+            Action::Receipts(id) => {
+                self.pa_panel.deliveries =
+                    (self.pa_panel.deliveries.as_ref() != Some(&id)).then_some(id);
             }
             Action::Menu(id) => {
                 self.pa_panel.actions = (self.pa_panel.actions.as_ref() != Some(&id)).then_some(id);
@@ -208,10 +215,15 @@ impl Desk {
         }
         cx.notify();
     }
-    pub(crate) fn personal_panel(&self, width: Pixels, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn personal_panel(
+        &self,
+        width: Pixels,
+        reserve: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let tab = self.prefs.personal_tab.min(TABS.len() - 1);
         let compact = width <= px(315.);
-        let size = if compact { 112. } else { 120. };
+        let size = if compact { 84. } else { 96. };
         let status = self.current().map_or(Status::Idle, |s| self.status(0, s));
         let preview = self
             .pa_panel
@@ -284,66 +296,10 @@ impl Desk {
             .flex_shrink_0()
             .overflow_hidden()
             .relative()
-            .bg(p.surface.canvas)
+            .bg(p.surface.base)
             .border_l_1()
             .border_color(p.border.default)
-            .child(div().h(relative(0.05)).min_h(px(24.)).max_h(px(62.)))
-            .child(
-                col()
-                    .items_center()
-                    .flex_shrink_0()
-                    .pb(px(if compact { 24. } else { 36. }))
-                    .child(
-                        div()
-                            .relative()
-                            .size(px(size))
-                            .child(
-                                click("pa-portrait", Do::TogglePersonal, cx)
-                                    .rounded_full()
-                                    .child(face),
-                            )
-                            .child(
-                                self.button("pa-edit", I::Pencil, "", PA(Action::Edit), cx)
-                                    .absolute()
-                                    .bottom_0()
-                                    .right_0()
-                                    .size(px(29.))
-                                    .px_0()
-                                    .rounded_full()
-                                    .shadow_sm()
-                                    .border_1()
-                                    .border_color(p.border.default)
-                                    .bg(p.surface.canvas)
-                                    .tooltip(|w, cx| {
-                                        gpui_component::tooltip::Tooltip::new(tr("Name and avatar"))
-                                            .build(w, cx)
-                                    }),
-                            ),
-                    )
-                    .child(
-                        click("pa-name", Do::TogglePersonal, cx)
-                            .mt(px(5.))
-                            .px_3()
-                            .max_w_full()
-                            .text_size(px(21.))
-                            .line_height(px(29.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(div().min_w_0().truncate().child(self.identity.name.clone())),
-                    )
-                    .child(
-                        click("pa-state", PA(Action::Preview), cx)
-                            .h(px(24.))
-                            .gap(px(6.))
-                            .text_size(px(13.))
-                            .text_color(p.foreground.secondary)
-                            .child(dot(if status == Status::Idle {
-                                p.status.success
-                            } else {
-                                status.color(p)
-                            }))
-                            .child(tr(text)),
-                    ),
-            )
+            .pt(reserve)
             .child(tabs)
             .child(
                 div()
@@ -354,14 +310,81 @@ impl Desk {
                     .pb(px(18.))
                     .track_scroll(&self.pa_panel.scroll[tab])
                     .overflow_y_scroll()
+                    .when(tab == 3, |d| {
+                        d.child(
+                            col()
+                                .items_center()
+                                .flex_shrink_0()
+                                .pt_4()
+                                .pb_2()
+                                .child(
+                                    div()
+                                        .relative()
+                                        .size(px(size))
+                                        .child(
+                                            click("pa-portrait", Do::TogglePersonal, cx)
+                                                .rounded_full()
+                                                .child(face),
+                                        )
+                                        .child(
+                                            self.button(
+                                                "pa-edit",
+                                                I::Pencil,
+                                                "",
+                                                PA(Action::Edit),
+                                                cx,
+                                            )
+                                            .absolute()
+                                            .bottom_0()
+                                            .right_0()
+                                            .size(px(29.))
+                                            .px_0()
+                                            .rounded_full()
+                                            .shadow_sm()
+                                            .border_1()
+                                            .border_color(p.border.default)
+                                            .bg(p.surface.canvas)
+                                            .tooltip(
+                                                |w, cx| {
+                                                    gpui_component::tooltip::Tooltip::new(tr(
+                                                        "Name and avatar",
+                                                    ))
+                                                    .build(w, cx)
+                                                },
+                                            ),
+                                        ),
+                                )
+                                .child(
+                                    click("pa-name", Do::TogglePersonal, cx)
+                                        .mt(px(5.))
+                                        .px_3()
+                                        .max_w_full()
+                                        .text_size(px(21.))
+                                        .line_height(px(29.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .truncate()
+                                                .child(self.identity.name.clone()),
+                                        ),
+                                )
+                                .child(
+                                    click("pa-state", PA(Action::Preview), cx)
+                                        .h(px(24.))
+                                        .gap(px(6.))
+                                        .text_size(px(13.))
+                                        .text_color(p.foreground.secondary)
+                                        .child(dot(if status == Status::Idle {
+                                            p.status.success
+                                        } else {
+                                            status.color(p)
+                                        }))
+                                        .child(tr(text)),
+                                ),
+                        )
+                    })
                     .child(body),
-            )
-            .child(
-                self.button("pa-close", I::X, "", Do::TogglePersonal, cx)
-                    .absolute()
-                    .top(px(13.))
-                    .right(px(13.))
-                    .rounded_full(),
             )
     }
 }

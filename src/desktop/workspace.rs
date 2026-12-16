@@ -359,11 +359,9 @@ impl Desk {
             }))
             .w_full();
         if s.personal {
-            let add = if self.accepts_images() {
-                Do::Attach
-            } else {
-                Do::Open(Menu::Actions)
-            };
+            // The plus menu includes Attach image when supported as well as
+            // the session commands formerly reached via the header ellipsis.
+            let add = Do::Open(Menu::Actions);
             let capsule = input
                 .flex_row()
                 .items_center()
@@ -1120,8 +1118,10 @@ impl Render for Desk {
         self.sync_model_editor(win, cx);
         self.sync_tools(win, cx);
         let personal = self.personal();
+        let phone = win.viewport_size().width < px(740.);
         // A background sync, inactive window or history review is not a read.
         if personal
+            && !(phone && self.prefs.right_open)
             && self.menu == Menu::Closed
             && win.is_visible()
             && win.is_window_active()
@@ -1142,11 +1142,23 @@ impl Render for Desk {
         let brand = self.cosmos_brand(cx);
         let compact_brand =
             (!CUSTOM_TITLE_BAR && layout.left.is_none()).then(|| self.cosmos_brand(cx));
-        let face = (chat && layout.right.is_none()).then(|| self.cosmos_avatar(54., cx));
+        let dock = self.dock.geometry(
+            win.viewport_size().width - layout.left.unwrap_or_default(),
+            win.viewport_size().height,
+            layout.right.is_some(),
+        );
+        if self.dock.inset != (chat && dock.inset) {
+            self.dock.inset = chat && dock.inset;
+            if chat && self.list.item_count() > 0 {
+                self.list.remeasure_items(0..1);
+            }
+        }
+        let face = (chat && layout.right.is_none() && !dock.hide_face)
+            .then(|| self.cosmos_avatar(54., cx));
         let panel = layout
             .right
             .filter(|_| chat)
-            .map(|w| self.personal_panel(w, cx));
+            .map(|w| self.personal_panel(w, dock.reserve, cx));
         let width = layout.page;
         self.bar
             .update(cx, |bar, cx| bar.configure(self, width, cx));
@@ -1373,8 +1385,11 @@ impl Render for Desk {
             }
             main = if chat {
                 main.relative()
+                    .when(dock.inset, |d| d.pt(dock.reserve))
                     .child(body)
-                    .child(self.chat_header(s, face, width, cx))
+                    .when(!(phone && layout.right.is_some()), |d| {
+                        d.child(self.chat_header(s, face, width, cx))
+                    })
             } else {
                 main.child(header).child(body)
             };
@@ -1534,6 +1549,8 @@ impl Render for Desk {
                     Some(Do::Tree(tree::Action::Compose(tree::Mode::Read)))
                 } else if k.key == "escape" && s.menu != Menu::Closed {
                     Some(Do::Open(Menu::Closed))
+                } else if k.key == "escape" && s.personal() && s.dock.expanded() {
+                    Some(Do::FoldTasks)
                 } else if k.key == "escape" && s.personal() && s.prefs.right_open {
                     Some(Do::TogglePersonal)
                 } else if k.key == "escape"
@@ -1575,24 +1592,36 @@ impl Render for Desk {
             );
         }
         // Keep overlays on the full workspace, outside the clipped page.
-        root = root.child(
-            grow()
-                .h_full()
-                .when(!chat, |d| {
-                    d.pr(px(PAGE_INSET))
-                        .pb(px(PAGE_INSET))
-                        .when(layout.left.is_none(), |d| d.pl(px(PAGE_INSET)))
-                        .when(!CUSTOM_TITLE_BAR, |d| d.pt(px(PAGE_INSET)))
-                })
-                .child(main),
-        );
+        if !(chat && phone && layout.right.is_some()) {
+            root = root.child(
+                grow()
+                    .h_full()
+                    .when(!chat, |d| {
+                        d.pr(px(PAGE_INSET))
+                            .pb(px(PAGE_INSET))
+                            .when(layout.left.is_none(), |d| d.pl(px(PAGE_INSET)))
+                            .when(!CUSTOM_TITLE_BAR, |d| d.pt(px(PAGE_INSET)))
+                    })
+                    .child(main),
+            );
+        }
         if let Some(left) = layout.left {
             root = root.child(self.resize_handle(Side::Left, left, cx));
         }
         if let Some(right) = layout.right {
-            root = root
-                .child(panel.unwrap_or_else(|| self.right_bar(right, cx)))
-                .child(self.resize_handle(Side::Right, right, cx));
+            if chat && phone {
+                root = root.child(panel.unwrap().occlude());
+                if let Some(s) = self.current() {
+                    root = root.child(self.chat_header(s, None, width, cx));
+                }
+            } else {
+                root = root
+                    .child(panel.unwrap_or_else(|| self.right_bar(right, cx)))
+                    .child(self.resize_handle(Side::Right, right, cx));
+            }
+        }
+        if chat {
+            root = root.child(self.task_dock(&dock, cx));
         }
         if !matches!(self.menu, Menu::Closed | Menu::Tree) {
             root = root.child(self.popup(win, cx));

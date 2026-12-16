@@ -467,35 +467,33 @@ impl Desk {
             .filter(|s| s.personal)
             .map(|s| &s.id)
             .collect::<HashSet<_>>();
-        let mut tasks = data
+        let indices = data
             .tasks
             .iter()
-            .filter(|t| sources.contains(&t.source))
-            .collect::<Vec<_>>();
-        tasks.sort_by_key(|t| std::cmp::Reverse(t.started));
+            .enumerate()
+            .filter(|(_, t)| sources.contains(&t.source))
+            .map(|(i, _)| i)
+            .collect();
+        let mut tasks = task_dock::group_sessions(&data.tasks, indices);
+        tasks.sort_by_key(|slot| {
+            std::cmp::Reverse(data.tasks[*slot.receipts.last().unwrap()].started)
+        });
         let mut body = col();
         if tasks.is_empty() {
             return body.child(hint("No project activity yet", p));
         }
         let mut previous = "";
         let today = Local::now().date_naive();
-        for task in tasks {
-            let (heading, time) = group(task.started, today);
+        for slot in tasks {
+            let task = &data.tasks[slot.index];
+            let key = &data.tasks[slot.receipts[0]].id;
+            let show = self.pa_panel.deliveries.as_ref() == Some(key);
+            let (heading, time) = group(data.tasks[*slot.receipts.last().unwrap()].started, today);
             if previous != heading {
                 body = body.child(header(heading, p));
                 previous = heading;
             }
-            let target = self
-                .hosts
-                .iter()
-                .position(|h| h.name == task.host)
-                .filter(|&n| {
-                    self.machines[n].data.sessions.iter().any(|s| {
-                        !s.personal
-                            && s.id == task.session
-                            && (task.path.is_empty() || s.path == task.path)
-                    })
-                });
+            let target = self.task_target(task);
             let (state, icon, color) = match task.state.as_str() {
                 "waiting" => (
                     "Waiting for your answer",
@@ -529,7 +527,7 @@ impl Desk {
                             .child(
                                 div()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(session_title(&task.title)),
+                                    .child(session_title(&data.tasks[slot.receipts[0]].title)),
                             )
                             .child(
                                 label(
@@ -549,6 +547,31 @@ impl Desk {
                                     timeline::single_line(&clip(&task.result, 400)),
                                     p.foreground.muted,
                                 ))
+                            })
+                            .child(
+                                click(
+                                    format!("delivery-{key}"),
+                                    PA(Action::Receipts(key.clone())),
+                                    cx,
+                                )
+                                .gap_1()
+                                .text_color(p.foreground.secondary)
+                                .child(glyph(
+                                    if show {
+                                        I::ChevronDown
+                                    } else {
+                                        I::ChevronRight
+                                    },
+                                    13.,
+                                ))
+                                .child(tr("Delivery details")),
+                            )
+                            .when(show, |d| {
+                                d.children(
+                                    slot.receipts
+                                        .iter()
+                                        .map(|&i| self.task_card(&data.tasks[i], cx)),
+                                )
                             })
                             .when_some(target, |d, n| {
                                 d.child(

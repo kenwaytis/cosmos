@@ -125,6 +125,12 @@ GPUI / CLI ──协议 4── 本机 IPC 或 SSH relay ── Host Engine
 - `cargo test --locked`：87 通过，1 个原生测试默认忽略；单独 `cargo test --locked --bin cosmos-desktop` 28 通过，另以 `native_windows_keep -- --ignored --test-threads=1` 运行该探针通过。`cargo clippy --locked --all-targets -- -D warnings`、Windows release、Linux x86_64 和 aarch64 musl Host 交叉构建通过。Linux x86_64 包中二进制实际运行过；ARM64 仅构建，macOS 未构建。安装器未覆盖安装到用户系统。正式预发行构建结果另见 [Actions](https://github.com/kenwaytis/cosmos/actions/workflows/ci.yml)。
 - 重跑最小实机切换测试：对已配置的专用 `COSMOS_HOME` 执行 `python scripts/runtime-smoke.py <cosmos可执行文件> <可信测试工作区> --routes <Cell路由> agent:codex/ agent:claude/ agent:pi/ <Cell路由>`。需要登录、会产生模型费用和真实会话；脚本不自动授予工具权限。最终候选的 5 轮和兄弟分支检查均通过。
 
+## v0.8.3 · 工具说明与会话聚合
+
+个人会话的内置文件、命令、网页与委派工具支持可选的 `description`（最多 64 个字符），用用户的语言简短描述目的。它不是进度、计数或成功回执。委派前移除此字段，不用它计算投递签名，也不发给目标 Agent。`ask_user`、`emit_chat`、第三方扩展和工程会话沿用原有参数。旧记录或缺少描述时显示工具名，不将命令、路径或查询内容当作胶囊标题。
+
+面板只读现有委派回执。多个 `send_message` 对同一目标只显示一行，保留所有原始投递。目标等待用户输入时优先展示，不以完成或离线代替。关闭面板不停止任务，也不产生模型请求。
+
 ## v0.8.2 · 对话消息与结果
 
 个人会话单独加载 `Cosmos personal communication`。名字和回复偏好按上下文指纹更新，不传主题、头像或其他桌面状态。仅 Cell 个人会话提供 `emit_chat({key,messages:[{text}]})`：每组 1–4 条，key 最长 96 字节，单条最长 4096 字节，按 UTF-8 计。单条长文、代码和表格可直接用普通正文。原生执行器仍可输出普通正文。
