@@ -2,6 +2,8 @@ use super::*;
 
 const MIN_WIDTH: f32 = 220.;
 const MAX_WIDTH: f32 = 620.;
+const INSPECTOR_MIN: f32 = 288.;
+const BOTH_PANELS: f32 = 900.;
 const MIN_PAGE: f32 = 390.;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -35,6 +37,7 @@ pub(super) struct Layout {
     pub left: Option<Pixels>,
     pub right: Option<Pixels>,
     pub page: Pixels,
+    left_limit: Pixels,
 }
 
 impl Layout {
@@ -45,36 +48,51 @@ impl Layout {
                 left: None,
                 right: tools.then_some(viewport),
                 page: viewport,
+                left_limit: px(0.),
             };
         }
         let budget = viewport - px(PAGE_INSET + MIN_PAGE);
         let fit = |width: f32, available: Pixels| {
             px(width.clamp(MIN_WIDTH, MAX_WIDTH)).min(available.max(px(MIN_WIDTH)))
         };
-        let right_min = if prefs.showing_cosmos {
-            px(288.)
+        // At dual-panel sizes the navigation must fit either workspace, even
+        // while the active right panel is temporarily absent (e.g. loading tools).
+        let active = tools || prefs.right_open;
+        let other = prefs.other_layout.right_open;
+        let inspector = if prefs.showing_cosmos { active } else { other };
+        let reserve = if viewport < px(BOTH_PANELS) {
+            0.
+        } else if inspector {
+            INSPECTOR_MIN
+        } else if active || other {
+            MIN_WIDTH
         } else {
-            px(MIN_WIDTH)
+            0.
         };
-        let left = (!prefs.hide_sidebar && (!tools || viewport >= px(900.))).then(|| {
-            let reserve = if tools { right_min } else { px(0.) };
-            fit(
-                prefs.left_width.unwrap_or(DEFAULT_LEFT_WIDTH),
-                budget - reserve,
-            )
-        });
+        let left_limit = (budget - px(reserve)).max(px(MIN_WIDTH));
+        let left = (!prefs.hide_sidebar && (!tools || viewport >= px(BOTH_PANELS)))
+            .then(|| fit(prefs.left_width.unwrap_or(DEFAULT_LEFT_WIDTH), left_limit));
         let inset = left.unwrap_or(px(PAGE_INSET));
         let right = tools.then(|| {
             fit(
                 prefs
                     .right_width
                     .unwrap_or(if prefs.showing_cosmos { 344. } else { 300. })
-                    .max(f32::from(right_min)),
+                    .max(if prefs.showing_cosmos {
+                        INSPECTOR_MIN
+                    } else {
+                        MIN_WIDTH
+                    }),
                 budget - inset,
             )
         });
         let page = viewport - inset - px(PAGE_INSET) - right.unwrap_or_default();
-        Self { left, right, page }
+        Self {
+            left,
+            right,
+            page,
+            left_limit,
+        }
     }
 }
 
@@ -149,6 +167,10 @@ impl Desk {
                     && e.dragging()
                 {
                     let limit = width + (layout.page - px(MIN_PAGE)).max(px(0.));
+                    let limit = match drag.side {
+                        Side::Left => limit.min(layout.left_limit),
+                        Side::Right => limit,
+                    };
                     let next = drag.width(e.position.x, limit);
                     if next != width {
                         *pref = Some(next.into());
@@ -202,6 +224,34 @@ mod tests {
         let wide = Layout::new(px(1400.), &prefs, true);
         assert_eq!(wide.left, Some(px(420.)));
         assert_eq!(wide.right, Some(px(370.)));
+    }
+
+    #[test]
+    fn navigation_fits_both_workspaces_without_saving_temporary_constraints() {
+        for (engineering, personal, fitted) in [
+            (false, false, 420.),
+            (true, false, 378.),
+            (false, true, 310.),
+            (true, true, 310.),
+        ] {
+            let mut prefs = Prefs {
+                left_width: Some(420.),
+                right_open: engineering,
+                ..Default::default()
+            };
+            prefs.other_layout.right_open = personal;
+            for page in [false, true, false] {
+                prefs.activate(page);
+                let layout = Layout::new(px(1000.), &prefs, prefs.right_open);
+                assert_eq!(layout.left, Some(px(fitted)));
+                assert!(layout.page >= px(390.));
+                assert_eq!(Layout::new(px(1000.), &prefs, false).left, layout.left);
+                assert_eq!(
+                    Layout::new(px(1450.), &prefs, prefs.right_open).left,
+                    Some(px(420.))
+                );
+            }
+        }
     }
 
     #[test]

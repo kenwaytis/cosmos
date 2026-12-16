@@ -177,8 +177,7 @@ impl SendTiming {
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Prefs {
-    // Legacy fields below always describe the visible workspace. The other
-    // set survives a process restart even when the last page was Cosmos.
+    // Visibility and right-panel size belong to the active workspace; left_width is shared.
     showing_cosmos: bool,
     other_layout: PanelLayout,
     disable_update_checks: bool,
@@ -211,19 +210,24 @@ struct Prefs {
 #[serde(default)]
 struct PanelLayout {
     hide_sidebar: bool,
-    left_width: Option<f32>,
+    #[serde(rename = "left_width", skip_serializing)]
+    legacy_left_width: Option<f32>,
     right_open: bool,
     right_width: Option<f32>,
 }
 impl Prefs {
     fn activate(&mut self, personal: bool) -> bool {
+        // Startup activates engineering first. Prefer the last visible width before
+        // that switch, falling back to the other workspace for one-sided resizes.
+        self.left_width = self
+            .left_width
+            .or(self.other_layout.legacy_left_width.take());
         if self.showing_cosmos == personal {
             return false;
         }
         self.showing_cosmos = personal;
         let other = &mut self.other_layout;
         std::mem::swap(&mut self.hide_sidebar, &mut other.hide_sidebar);
-        std::mem::swap(&mut self.left_width, &mut other.left_width);
         std::mem::swap(&mut self.right_open, &mut other.right_open);
         std::mem::swap(&mut self.right_width, &mut other.right_width);
         true
@@ -1775,6 +1779,30 @@ fn main() {
 #[cfg(test)]
 mod layout_tests {
     use super::Prefs;
+    #[test]
+    fn shared_navigation_migrates_once_and_survives_resizes_on_either_page() {
+        for (json, expected) in [
+            (r#"{"other_layout":{"left_width":320}}"#, 320.),
+            (
+                r#"{"showing_cosmos":true,"left_width":306,"other_layout":{"left_width":411}}"#,
+                306.,
+            ),
+        ] {
+            let mut prefs: Prefs = serde_json::from_str(json).unwrap();
+            prefs.activate(false);
+            assert_eq!(prefs.left_width, Some(expected));
+            for (personal, width) in [(true, 412.), (false, 229.)] {
+                prefs.activate(personal);
+                prefs.left_width = Some(width);
+                let saved = serde_json::to_value(&prefs).unwrap();
+                assert!(saved["other_layout"].get("left_width").is_none());
+                prefs = serde_json::from_value(saved).unwrap();
+                prefs.activate(!personal);
+                assert_eq!(prefs.left_width, Some(width));
+            }
+        }
+    }
+
     #[test]
     fn legacy_engineering_panels_survive_cosmos_and_restart() {
         let mut p:Prefs=serde_json::from_str(r#"{"right_open":true,"right_git":true,"left_width":241,"right_width":398,"hide_sidebar":true}"#).unwrap();
