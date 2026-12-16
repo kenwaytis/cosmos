@@ -2391,6 +2391,87 @@ fn primary_memory_empty_or_invalid_response_has_no_write_or_immediate_retry() {
     }
 }
 #[test]
+fn primary_extraction_waits_for_concurrent_personal_turn() {
+    let (lab, listener) = primary_lab();
+    consent(&lab);
+    let root = lab.dir.path().canonicalize().unwrap().join("personal");
+    let doc = root.join("memory/preferences.md");
+    let original = "# Legacy\r\n- first";
+    fs::write(&doc, original).unwrap();
+    primary_input(&lab, "second");
+    personal_step(&listener, |_| json!({"content":"ok"}));
+    // A different personal turn starts while the extraction request is in flight.
+    let turn = cosmos_agent::personal_files::capture(root.to_str().unwrap());
+    personal_step(
+        &listener,
+        |_| json!({"content":json!([{"node":3,"text":"second"}]).to_string()}),
+    );
+    thread::sleep(Duration::from_millis(300));
+    let state = work(&lab, json!("inspect"));
+    assert_eq!(state["book"]["status"], "pending", "{}", state["book"]);
+    assert_eq!(fs::read_to_string(&doc).unwrap(), original);
+    drop(turn);
+    let state = memory_result(&lab);
+    assert_eq!(state["book"]["status"], "ok", "{}", state["book"]);
+    assert_eq!(
+        fs::read_to_string(doc).unwrap(),
+        "# Legacy\r\n- first\n- second\n"
+    );
+    assert!(
+        fs::read_to_string(root.join("MEMORY.md"))
+            .unwrap()
+            .contains("memory/preferences.md")
+    );
+}
+#[test]
+fn primary_extraction_does_not_write_after_consent_revoked_while_busy() {
+    let (lab, listener) = primary_lab();
+    consent(&lab);
+    primary_input(&lab, "never-save");
+    personal_step(&listener, |_| json!({"content":"ok"}));
+    let root = lab.dir.path().join("personal");
+    let turn = cosmos_agent::personal_files::capture(root.to_str().unwrap());
+    personal_step(
+        &listener,
+        |_| json!({"content":json!([{"node":3,"text":"never-save"}]).to_string()}),
+    );
+    thread::sleep(Duration::from_millis(300));
+    let state = work(&lab, json!("inspect"));
+    assert_eq!(state["book"]["status"], "pending");
+    work(&lab, json!({"forget":{"version":state["book"]["version"]}}));
+    drop(turn);
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(work(&lab, json!("inspect"))["book"]["enabled"], false);
+    assert!(!root.join("memory/preferences.md").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn primary_extraction_cannot_replace_a_document_held_without_delete_sharing() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (lab, listener) = primary_lab();
+    consent(&lab);
+    let root = lab.dir.path().canonicalize().unwrap().join("personal");
+    let doc = root.join("memory/preferences.md");
+    fs::write(&doc, "original").unwrap();
+    primary_input(&lab, "blocked-marker");
+    personal_step(&listener, |_| json!({"content":"ok"}));
+    let _held = fs::File::options()
+        .read(true)
+        .share_mode(3)
+        .open(&doc)
+        .unwrap();
+    personal_step(
+        &listener,
+        |_| json!({"content":json!([{"node":3,"text":"blocked-marker"}]).to_string()}),
+    );
+    let state = memory_result(&lab);
+    assert_eq!(state["book"]["error"], "Cannot save memory");
+    assert_eq!(state["book"]["changes"], json!([]));
+    assert_eq!(fs::read_to_string(doc).unwrap(), "original");
+    assert_eq!(fs::read_dir(root.join("memory")).unwrap().count(), 1);
+}
+#[test]
 fn primary_extraction_appends_to_documents_without_keyword_recall() {
     let (lab, listener) = primary_lab();
     consent(&lab);

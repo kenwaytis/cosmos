@@ -112,34 +112,57 @@ impl Engine {
             result=tokio::time::timeout(std::time::Duration::from_secs(40),model::complete(&self.providers,&m,batch.request(&m),&mut answer,&meter,|_|{},model::Origin::Memory))=>result,
         };
         let proposals = batch.proposals(&answer);
-        let mut st = self.lock();
-        // A context-only preference change may have advanced the sidecar
-        // version. Preserve it, but require the original active reservation.
+        // A personal turn may have started during the request. Retry only lock
+        // contention before the first write, never the paid request. Release the
+        // Host lock between attempts and recheck consent on every wakeup.
         let reservation = book.attempted;
-        let mut book = Book::state(&id)?;
-        ensure!(
-            continuity::main(&id)
-                && st.store.get(&id)?.branch == session.branch
-                && book.policy.enabled
-                && book.status == "pending"
-                && book.attempted == reservation,
-            "Batch revoked"
-        );
-        book.input = answer.usage["input"].as_u64();
-        book.output = answer.usage["output"].as_u64();
-        if resolve(self.memory_models(&st), &book.policy).is_err() {
-            book.fail("Memory model unavailable");
-        } else if !matches!(result, Ok(Ok(()))) {
-            book.fail("Memory request failed");
-        } else if let Ok(changes) = proposals {
-            if book.apply(&batch, changes).is_err() {
-                book.fail("Cannot save memory");
+        let finish = |retry: bool| -> Result<bool> {
+            let mut st = self.lock();
+            // A context-only preference change may have advanced the sidecar
+            // version. Preserve it, but require the original active reservation.
+            let mut book = Book::state(&id)?;
+            ensure!(
+                continuity::main(&id)
+                    && st.store.get(&id)?.branch == session.branch
+                    && book.policy.enabled
+                    && book.status == "pending"
+                    && book.attempted == reservation,
+                "Batch revoked"
+            );
+            book.input = answer.usage["input"].as_u64();
+            book.output = answer.usage["output"].as_u64();
+            if resolve(self.memory_models(&st), &book.policy).is_err() {
+                book.fail("Memory model unavailable");
+            } else if !matches!(result, Ok(Ok(()))) {
+                book.fail("Memory request failed");
+            } else if let Ok(changes) = &proposals {
+                if let Err(error) = book.apply(&batch, changes) {
+                    if matches!(
+                        error.downcast_ref::<std::fs::TryLockError>(),
+                        Some(std::fs::TryLockError::WouldBlock)
+                    ) {
+                        if retry && book.changes.is_empty() {
+                            return Ok(false);
+                        }
+                        book.fail("Personal memory is busy; retry after the current turn");
+                    } else {
+                        book.fail("Cannot save memory");
+                    }
+                }
+            } else {
+                book.fail("Invalid memory response");
             }
-        } else {
-            book.fail("Invalid memory response");
+            book.commit(&id)?;
+            st.rev += 1;
+            Ok(true)
+        };
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !finish(tokio::time::Instant::now() < deadline)? {
+            tokio::select! {
+                _ = self.shutdown.cancelled() => return Ok(()),
+                _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => {}
+            }
         }
-        book.commit(&id)?;
-        st.rev += 1;
         Ok(())
     }
 }

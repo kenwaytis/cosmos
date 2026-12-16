@@ -239,10 +239,10 @@ impl Book {
         }
         Ok(())
     }
-    pub(crate) fn apply(&mut self, batch: &Batch, proposals: Vec<Change>) -> Result<()> {
+    pub(crate) fn apply(&mut self, batch: &Batch, proposals: &[Change]) -> Result<()> {
         for c in proposals {
             if personal_files::append_memory(&c.path, &c.text)?.is_some() {
-                self.changes.push(c);
+                self.changes.push(c.clone());
             }
         }
         self.cursor = batch.through;
@@ -610,7 +610,7 @@ mod tests {
             assert!(serde_json::to_vec(&batch.sources)?.len() <= 120);
             assert!(batch.sources[0].2.ends_with('。'));
             assembled.push_str(&batch.sources[0].2);
-            book.apply(&batch, vec![])?;
+            book.apply(&batch, &[])?;
             if book.cursor == 9 {
                 break;
             }
