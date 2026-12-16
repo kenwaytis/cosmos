@@ -209,6 +209,26 @@ mod tests {
     }
 
     #[test]
+    fn estimated_tools_cannot_swallow_the_reported_conversation() {
+        let usage = metrics::ContextMetrics {
+            tools: 1000,
+            used: 420,
+            ..Default::default()
+        };
+        let root = context::Initialization {
+            message: json!({"content":"instructions"}),
+            fingerprints: Default::default(),
+        };
+        let rows = [Entry {
+            kind: "user".into(),
+            text: "hello".repeat(100),
+            ..Default::default()
+        }];
+        let split = parts(&rows, &root, usage);
+        assert!(split[3] > 0);
+        assert_eq!(split.iter().sum::<u64>(), 420);
+    }
+    #[test]
     fn legacy_limits_must_not_be_silently_dropped_from_incoming_consent() {
         let cmd = json!({"configure":{"version":"old","consent":true,"settings":{"enabled":true,"daily_requests":1}}});
         assert!(serde_json::from_value::<Control>(cmd).is_err());
@@ -678,7 +698,17 @@ pub(crate) fn parts(
             _ => 3,
         }] += n;
     }
-    let fixed = usage.tools.saturating_add(usage.system).min(usage.used);
+    // A rough tools estimate may even exceed the entire provider count.
+    // Only an attributed count is fixed; normalize *all* other estimates
+    // together rather than assigning a fictitious zero to every chat turn.
+    let fixed = if usage.measured_tools {
+        usage.tools.min(usage.used)
+    } else {
+        0
+    };
+    weights[0] = weights[0]
+        .saturating_add(usage.system)
+        .saturating_add(usage.tools - fixed);
     let total = weights.iter().sum::<u64>();
     let mut remaining = usage.used;
     for weight in weights.iter_mut().skip(1) {

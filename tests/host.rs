@@ -2259,7 +2259,9 @@ fn primary_append_epoch_reset_restart_topic_and_temporary_isolation() {
         parts.iter().map(|v| v.as_u64().unwrap()).sum::<u64>(),
         card["used"].as_u64().unwrap()
     );
-    assert_eq!(work(&lab, json!("organize"))["released"], 0);
+    let unchanged = work(&lab, json!("organize"));
+    assert_eq!(unchanged["released"], 0);
+    assert!(unchanged.get("before").is_none());
     assert_eq!(lab.snapshot(PRIMARY).sessions[0].head, previous + 1);
     lab.run(&["shutdown"]);
     lab.server.wait().unwrap();

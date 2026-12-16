@@ -1046,3 +1046,4 @@ Main conversation required|需要主对话|需要主要對話|メインチャッ
 Settings changed; reload|设置已更改，请刷新。|設定已變更，請重新整理。|設定が変更されました。再読み込みしてください。
 Wait for this turn to finish|请等待当前轮次结束。|請等待目前輪次結束。|現在のターンが終わるまでお待ちください。
 1 document|1 份文档|1 份文件|1 件のドキュメント
+Organized · no net reduction in tokens.|已整理，Token 用量未减少。|已整理，Token 用量未減少。|整理しました。トークン使用量の減少はありません。

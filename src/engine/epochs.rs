@@ -18,6 +18,7 @@ impl Engine {
     }
     pub(super) async fn control(&self, id: String, action: Control) -> Result<Reply> {
         ensure!(continuity::main(&id), "Main conversation required");
+        let manual = matches!(action, Control::Organize);
         let mut result = None;
         match action {
             Control::Inspect => {}
@@ -231,6 +232,10 @@ impl Engine {
         if let Some((before, released)) = result {
             payload["before"] = json!(before);
             payload["released"] = json!(released);
+        } else if manual {
+            // No checkpoint published. A completed handoff with no net
+            // reduction still has a measured/estimated before value.
+            payload["released"] = json!(0);
         }
         Ok(Reply {
             text: payload.to_string(),
@@ -334,6 +339,8 @@ impl Engine {
             metrics::checkpoint(id);
             st.projections.remove(id);
             st.rev += 1;
+        } else {
+            return Ok(None);
         }
         Ok(Some((before, released)))
     }

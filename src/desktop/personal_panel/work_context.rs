@@ -297,7 +297,7 @@ impl Desk {
                         }
                         match job {
                             Job::Organize => {
-                                w.completed = v.released.is_some_and(|n| n > 0);
+                                w.completed = v.before.is_some();
                                 w.result = release_text(v.released, v.before);
                             }
                             Job::Reset => {

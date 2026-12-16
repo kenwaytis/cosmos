@@ -42,7 +42,8 @@ pub(super) fn percent(n: u64, total: u64) -> String {
 }
 pub(super) fn release_text(released: Option<u64>, before: Option<u64>) -> String {
     match released {
-        Some(0) => tr("Nothing needs organizing yet.").into(),
+        Some(0) if before.is_none() => tr("Nothing needs organizing yet.").into(),
+        Some(0) => tr("Organized · no net reduction in tokens.").into(),
         Some(n) => tr("Released {n} Tokens, a {p} reduction.")
             .replace("{n}", &num(n))
             .replace("{p}", &percent(n, before.unwrap_or_default())),
