@@ -1,6 +1,6 @@
 # Cosmos 使用指南
 
-**v0.8.4 · 按主机设置委派策略**。点左上角 Cosmos 继续对话，也可以直接点击项目旁的 **+** 开始编码。[多执行器与互联](runtime.md) · [本地项目右侧栏](#本地项目右侧边栏)。升级前请在各端用旧版停止空闲 Host，备份整个资料目录。
+**v0.9.0 · 双空间、文档记忆与使用情况**。点左上角 Cosmos 继续对话，也可以直接点击项目旁的 **+** 开始编码。[多执行器与互联](runtime.md) · [本地项目右侧栏](#本地项目右侧边栏)。升级前请在各端用旧版停止空闲 Host，备份整个资料目录。
 
 ## Cosmos 与个人对话
 
@@ -42,11 +42,11 @@ Cosmos 把会话留在项目所在的机器上。窗口与 CLI 都只是客户�
 
 ## 第一次运行
 
-[下载 Cosmos v0.8.4](https://github.com/kenwaytis/cosmos/releases/tag/v0.8.4) · [SHA256 校验值](https://github.com/kenwaytis/cosmos/releases/download/v0.8.4/SHA256SUMS) · [图片输入截图](https://github.com/kenwaytis/cosmos/blob/v0.8.4/docs/image-session.png)
+[下载 Cosmos v0.9.0](https://github.com/kenwaytis/cosmos/releases/tag/v0.9.0) · [SHA256 校验值](https://github.com/kenwaytis/cosmos/releases/download/v0.9.0/SHA256SUMS) · [图片输入截图](https://github.com/kenwaytis/cosmos/blob/v0.9.0/docs/image-session.png)
 
 Windows x64 包含桌面端、命令行和主机。Linux x86-64 GNU 包含桌面端；x86-64 和 ARM64 的 musl 包只包含命令行与无界面主机。请只在可信项目中使用，工具执行命令和写入文件前不会请求确认。
 
-1. Windows 推荐运行 `cosmos-windows-x64-setup.exe`，默认装到当前用户的 `%LOCALAPPDATA%\Programs\Cosmos`，可修改目录。默认创建开始菜单快捷方式，桌面图标和用户 PATH 可选，重开终端后生效。从 Windows 设置卸载只移除软件，不清理资料或项目。也可使用 ZIP：便携包解压到普通目录，保持 `cosmos.exe` 和 `cosmos-desktop.exe` 在一起。双击后者。源码构建见 [README](https://github.com/kenwaytis/cosmos/tree/v0.8.4#build)。
+1. Windows 推荐运行 `cosmos-windows-x64-setup.exe`，默认装到当前用户的 `%LOCALAPPDATA%\Programs\Cosmos`，可修改目录。默认创建开始菜单快捷方式，桌面图标和用户 PATH 可选，重开终端后生效。从 Windows 设置卸载只移除软件，不清理资料或项目。也可使用 ZIP：便携包解压到普通目录，保持 `cosmos.exe` 和 `cosmos-desktop.exe` 在一起。双击后者。源码构建见 [README](https://github.com/kenwaytis/cosmos/tree/v0.9.0#build)。
 2. 从左下角打开 **设置 → 模型中心**，先选本机或 SSH 主机，切到 **渠道与账号**。如需尝试实验性的 OpenAI 登录（Windows 下已用真实会话验证推理和工具调用，未实测令牌续期、撤销或套餐限额），点击 **使用 OpenAI 继续**，在系统浏览器中选择正确的账号和工作区，批准 Cosmos。回到桌面，点 **模型 → 新会话默认模型 → 切换**。从账号实际可用的模型中选择。OpenAI API Key、OpenAI 订阅和 DeepSeek API 分开计费，不会互相替代。
 3. 要使用 DeepSeek 或让其他模型联网，请在同一主机的 DeepSeek 输入框保存密钥。即时生效。**移除密钥** 后若主机仍有 `DEEPSEEK_API_KEY`，会回退到环境变量。选择 **刷新模型** 可重新发现账号能力；目录基于实际账号，不会把随包元数据当作授权。若登录后尚未授予订阅权限，点账号旁的 **授权使用订阅**。收到订阅限额错误后会暂停该账号的新请求，确认限制解除后点 **刷新模型** 再继续。用量与限额会打开 [OpenAI 用量](https://chatgpt.com/settings/usage)，请确认浏览器里的账号。
 4. **打开文件夹**，选择可信的项目目录，确认输入框下的模型，再发送「这个项目的测试在哪里，如何运行？请不要修改文件。」若已有会话，请直接在输入框下改模型，修改默认值不会覆盖已有会话。输入 `!git status --short` 只在主机执行，不自动送入模型。Shift + Enter 换行。
@@ -54,7 +54,7 @@ Windows x64 包含桌面端、命令行和主机。Linux x86-64 GNU 包含桌面
 
 无需 API Key 也可以试用命令行：将解压目录加入 `PATH`，在可信工作目录执行 `cosmos new .`，将返回的会话 ID 替换到 `cosmos shell ID 'echo hello'` 与 `cosmos watch ID` 中，依次执行即可查看输出。
 
-[查看 0.2.0 会话时间线截图](https://github.com/kenwaytis/cosmos/blob/v0.8.4/docs/timeline.png)：智能体复现 UTF-16 索引错误，修改代码并重新运行测试。
+[查看 0.2.0 会话时间线截图](https://github.com/kenwaytis/cosmos/blob/v0.9.0/docs/timeline.png)：智能体复现 UTF-16 索引错误，修改代码并重新运行测试。
 
 ### 本地项目右侧边栏
 
@@ -92,8 +92,9 @@ Windows x64 包含桌面端、命令行和主机。Linux x86-64 GNU 包含桌面
 
 ### 模型、推理与工具
 
-- **模型中心 → 渠道与账号**：可添加多个兼容 API 或本地服务。填写 Base URL（如 `http://127.0.0.1:11434/v1`），按需填写 API Key。保存前会请求 `/models`；实际推理使用 `/chat/completions`。只连接可信地址，远程服务应使用 HTTPS。修改地址时不会转发旧密钥，旧会话需重新选择模型。OAuth 授权仅供内置 OpenAI 渠道使用。内置渠道用顶部刷新按钮；自定义渠道点对应行的刷新按钮。
-- **模型中心 → 模型**：在[顶部卡片](model-lab/settings-native.png)切换新会话默认模型。左侧展开渠道、选中模型，右侧调整收藏、可见性、上下文与思考强度，点击**保存**后再切换模型。隐藏只移出选择器，停用还会阻止已有会话的后续推理。切换默认模型不改写已有会话。
+- **模型中心 → 供应商**：按主机管理账号、兼容 API 和本地服务。只连接可信地址，远程服务应使用 HTTPS。连接测试与目录刷新不执行推理；没有 `/models` 时可手动添加准确的模型 ID。测试模型会发起真实请求，可能收费。修改服务地址时请重新核对密钥和目标站点。
+- **模型中心 → 我的模型**：同一供应商、同一模型 ID 可以建多份配置，分别选择上下文、输出上限和支持的推理参数。点击保存后再切换编辑对象。隐藏只移出选择器，停用还会阻止已有会话继续推理。删除前先处理使用该配置的会话、默认项和其他机器上的委派策略。
+- **独立默认项**：在 Cosmos 设置中选择主对话默认模型，在 Agent 管理中选择各执行器默认项，在模型中心选择主机兜底。当前会话手动选择模型或强度后会固定选择，可恢复继承。旧会话和旧草稿不自动改用新模型。显式会话或委派参数优先。
 - **会话标题模型**：首轮成功后，主机会在后台单独请求模型，使用首条消息的文本生成标题，可能产生额外费用。默认跟随会话的 Cosmos Cell 模型，推理强度优先关闭，否则用支持的最低档。可在模型中心单独指定模型和强度，或将标题模型设为**关闭**。外部执行器没有可直接调用的模型，需指定一个 Cell 模型才能自动命名。生成失败时保留首行标题，不覆盖手动命名。
 - 新版 `config.toml` 中的 OpenAI、Local 示例默认注释。旧模板中未启用的示例默认隐藏，可在**隐藏**筛选中重新启用并保存。模板中的 DeepSeek Flash 与自动发现的相同模型只展示一次。
 - 上下文长度留空时使用自动值。可输入整数或十进制 `K`、`M`（例如 `1M` 表示 1,000,000 个令牌，并不表示模型一定支持）。只有渠道明确返回的上限用于校验。自动压缩预算按生效窗口的 80% 计算，仍受 `context_chars`、初始化消息和工具开销约束。状态栏圆环反映当前分支相对于生效窗口的占用，不是会话累计量或订阅余额。
@@ -161,7 +162,7 @@ extra = { temperature = 0.2, max_tokens = 8192 }
 
 ## 对话树
 
-[查看原生分支时间轴截图](https://github.com/kenwaytis/cosmos/blob/v0.8.4/docs/conversation-tree.png)
+[查看原生分支时间轴截图](https://github.com/kenwaytis/cosmos/blob/v0.9.0/docs/conversation-tree.png)
 
 - 在会话中按 **Ctrl/⌘ + T** 或点顶部的分叉图标。按写入顺序查看分支，橙色路径指向 Head，浅色底表示正在预览。点击顶部 Head 可定位，Esc 返回聊天。
 - 点击「展开过程」查看工具调用与结果；收起时仍保留失败、分叉点、已命名节点和路径终点。点「全部节点」依次筛选分叉点、失败和已命名节点。搜索框可输入预览文本、名称或 `#编号`。长消息全文请用全局搜索。

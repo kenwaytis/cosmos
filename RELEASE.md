@@ -1,24 +1,32 @@
-# Choose how Cosmos delegates work on each Host
+# Two workspaces, shared memory and transparent usage
 
-**Cosmos 0.8.4** lets you choose which agent and model handle new tasks on each local or SSH Host. For example, send small edits to one model and reserve another for deep debugging.
+**Cosmos 0.9.0** separates personal chat from engineering work. It also separates long-term Markdown memory from the short-term context used to answer your next message. Open **Settings** (`Ctrl/⌘ + ,`) from either workspace, even without a project.
 
-## Delegation policy
+## Move between conversations and projects
 
-- Open **Settings → Delegation policy** in the personal chat inspector. Choose **Default** to keep the executor’s defaults, **Fixed** for one agent and model, or **Auto** to set a route for each task tier: Lightweight, Regular and Complex. Inherit reasoning effort or select a supported level.
-- Cosmos is instructed to start fresh for new work and send corrections to the original session while the task is in progress. Changing a policy does not reroute follow-ups or manual coding sessions. An explicit user choice of agent and model takes precedence.
-- Hover over a task to compare its tier and route with the reported model and reasoning parameter. Missing evidence is shown as unknown. A completed task still needs review.
+- New profiles start in Cosmos. Click your avatar or press `Ctrl/⌘ + B` for the workbench: live tasks, sessions waiting for input, recent work by Host, projects, agents and settings. In Engineering the shortcut toggles the project tree. Use `Ctrl/⌘ + Shift + E` to switch spaces. The last engineering page and unread personal conversations have separate destinations.
+- Follow task receipts in chat and open their actual sessions without losing your draft. Search the main timeline by topic, text, date, task or message number. Jumping to history does not rewind the working context; quoting inserts a draft.
+- **Temporary chat** sends only its temporary text to the chosen model, with no tools, memory, title or saved conversation. Usage metadata is counted. The provider may charge for or retain requests.
 
-## Chat and navigation
+## Choose how models are used
 
-- The pinned Cosmos contact previews the latest message and takes you to unread replies. Time separators and a message count on **Jump to latest** help you catch up. Right-click a bubble to copy or quote it. Search older paths in read-only **Chat history**.
-- Expand grouped task reports to check individual outcomes. The task list fits beside the conversation; when space is tight, select the compact summary to open **Activity**.
-- Personal and coding workspaces share a sidebar width. **Overview** sits beside search. Each project on each Host shows five sessions at a time; **Show more** expands that list, and selecting a deeper session reveals it automatically.
-- On Linux, local personal replies can preview images from private Cosmos scratch directories. These previews do not grant remote file access or attach the image to model requests.
+- Search settings, browse a provider catalog and create independent profiles for the same model. Profiles share a transport, not context limits, output limits or reasoning settings. Testing a catalog does not run inference; **Test model** can incur charges.
+- Set separate defaults for Cosmos, the Host and individual coding agents. A manual selection pins the conversation; restore inheritance to follow the default again. Existing saved conversations are not silently rerouted. Review delegation routes separately. Changing providers may send existing context to another destination.
 
-## Upgrade and SSH compatibility
+## Manage memory and context
 
-Finish active work and back up `COSMOS_HOME` before upgrading. Protocol v4 and journal v2 remain unchanged. Update Desktop, CLI and both the originating and destination Hosts for routing. A local update does not replace remote daemons. Older Hosts that already support personal delegation can still accept ordinary starts. A pinned route or explicit reasoning level requires routed-start support; unsupported requests fail instead of silently falling back. Recheck the Host, model and credentials if a saved route stops working. Restore a backup rather than running an older writer on updated data.
+- **Memory** searches, previews, edits and moves the Markdown documents shared with Cosmos. Keep the pinned `MEMORY.md` concise. Cosmos maintains links separately from handwritten content. The main Cell conversation starts with a bounded index and can search and read documents when needed. No automatic keyword injection. Documents do not grant permissions.
+- **Active memory is off by default.** Confirm the model, destination, reasoning level where supported and minimum interval (default 30 minutes). Only new main-chat excerpts are eligible. This sends data to the selected provider and may cost money. There is no daily quota. Switching it off preserves existing files. Older experimental opt-ins do not carry over. Check the temporary update receipt above the composer.
+- **Context** shows the effective window when known, the last handoff and an estimated breakdown. Local idle organization defaults to 75% and five minutes, once per new conversation activity. Keep recent turns automatically or choose a count. Organize now without another model call, or confirm a reset to start fresh. History, long-term files and delegated tasks remain. Window protection stays on even if idle organization is off. External runtimes manage their own context.
 
-Check `SHA256SUMS` before installing. Packages are unsigned; macOS is not notarized.
+## Inspect usage, not prices
 
-[中文使用指南](https://github.com/kenwaytis/cosmos/blob/v0.8.4/docs/guide.zh.md) · [Verification and limits](https://github.com/kenwaytis/cosmos/blob/v0.8.4/docs/verification.md) · [Runtime](https://github.com/kenwaytis/cosmos/blob/v0.8.4/docs/runtime.md)
+**Usage** filters local Cosmos, memory and coding requests by time, model and provider. Explore hourly or daily stacks, compare models and configurations and expand request diagnostics. Weighted cache hits use reported counters, not local prefix similarity. Unknown counters are not zeros. External runtimes may expose only turn-level information. The local usage log starts with this version and contains metadata, not request bodies.
+
+## Upgrade and recovery
+
+Finish work, close clients, shut down idle Hosts and back up the complete `COSMOS_HOME` on each machine. Update Desktop, CLI and Hosts together. Protocol v4 and journal v2 remain, but older writers do not enforce the new context boundaries or preserve all settings. Back up before changing the main conversation. A local update does not upgrade SSH daemons. For rollback restore matched binaries and the pre-upgrade backup, not an older writer on new data.
+
+Verify `SHA256SUMS` before installing. Packages are unsigned; macOS is not notarized.
+
+[中文使用指南](https://github.com/kenwaytis/cosmos/blob/v0.9.0/docs/guide.zh.md) · [Memory and privacy](https://github.com/kenwaytis/cosmos/blob/v0.9.0/docs/recollection.md) · [Verification and limits](https://github.com/kenwaytis/cosmos/blob/v0.9.0/docs/verification.md) · [Runtime](https://github.com/kenwaytis/cosmos/blob/v0.9.0/docs/runtime.md)

@@ -2,34 +2,35 @@
 
 # Cosmos
 
-**v0.8.4 · Choose how Cosmos delegates work on each Host** — Set a model for each kind of task and see what actually ran. [Stable downloads](https://github.com/kenwaytis/cosmos/releases/latest) · [Upgrade and limitations](RELEASE.md) · [Agent runtime](docs/runtime.md)
+**v0.9.0 · Two workspaces, shared memory and transparent usage** — Switch between chat and engineering, manage Markdown documents and inspect actual model requests. [Stable downloads](https://github.com/kenwaytis/cosmos/releases/latest) · [Upgrade and limitations](RELEASE.md) · [Agent runtime](docs/runtime.md)
 
 **Cosmos is a personal agent with a coding agent harness for local and SSH projects.** Talk to Cosmos without selecting a project, or run coding sessions directly from the native desktop or CLI. Start a task in the desktop app, close the window, and follow the same session from a terminal. The host runs alongside your checkout and keeps the conversation, tool results and queued work in one append-only JSONL file per session. No cloud coordinator is required.
 
-[Download v0.8.4](https://github.com/kenwaytis/cosmos/releases/tag/v0.8.4) · [中文使用指南](docs/guide.zh.md) · [Architecture](docs/architecture.md) · [Extensions](docs/extensions.md) · [Verification & limits](docs/verification.md)
+[Download v0.9.0](https://github.com/kenwaytis/cosmos/releases/tag/v0.9.0) · [中文使用指南](docs/guide.zh.md) · [Architecture](docs/architecture.md) · [Extensions](docs/extensions.md) · [Verification & limits](docs/verification.md)
 
 | Platform | Download | Contents |
 | --- | --- | --- |
-| Windows x64 | [Setup](https://github.com/kenwaytis/cosmos/releases/download/v0.8.4/cosmos-windows-x64-setup.exe) · [ZIP](https://github.com/kenwaytis/cosmos/releases/download/v0.8.4/cosmos-windows-x64.zip) | Desktop, CLI and host |
-| Linux x86-64 Desktop | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.8.4/cosmos-linux-x86_64-gnu.tar.gz) | Desktop, CLI and host (GNU) |
-| Linux x86-64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.8.4/cosmos-linux-x86_64-musl.tar.gz) | CLI and headless host (musl) |
-| Linux ARM64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.8.4/cosmos-linux-aarch64-musl.tar.gz) | CLI and headless host (musl) |
-| macOS Apple silicon | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.8.4/cosmos-macos-arm64.tar.gz) | Desktop, CLI and host (not notarized) |
+| Windows x64 | [Setup](https://github.com/kenwaytis/cosmos/releases/download/v0.9.0/cosmos-windows-x64-setup.exe) · [ZIP](https://github.com/kenwaytis/cosmos/releases/download/v0.9.0/cosmos-windows-x64.zip) | Desktop, CLI and host |
+| Linux x86-64 Desktop | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.9.0/cosmos-linux-x86_64-gnu.tar.gz) | Desktop, CLI and host (GNU) |
+| Linux x86-64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.9.0/cosmos-linux-x86_64-musl.tar.gz) | CLI and headless host (musl) |
+| Linux ARM64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.9.0/cosmos-linux-aarch64-musl.tar.gz) | CLI and headless host (musl) |
+| macOS Apple silicon | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.9.0/cosmos-macos-arm64.tar.gz) | Desktop, CLI and host (not notarized) |
 
-Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/download/v0.8.4/SHA256SUMS) using PowerShell `Get-FileHash` or Linux `sha256sum`. The packages are unsigned. Desktop checks GitHub Releases at startup and every 24 hours by default. Turn this off or check manually under **Settings → General → Version & updates**. A green dot beside Settings links directly there. **Update now** downloads and verifies the package against `SHA256SUMS`; **Restart and update** upgrades the local Desktop and CLI/Host. Save drafts before restarting. Running local tasks require confirmation before cancellation. A local update does not replace remote daemons. See [SSH](#ssh) for per-Host update policies. Use the manual download link if the install directory is not writable.
+Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/download/v0.9.0/SHA256SUMS) using PowerShell `Get-FileHash` or Linux `sha256sum`. The packages are unsigned. Desktop checks GitHub Releases at startup and every 24 hours by default. Turn this off or check manually under **Settings → General → Version & updates**. A green dot beside Settings links directly there. **Update now** downloads and verifies the package against `SHA256SUMS`; **Restart and update** upgrades the local Desktop and CLI/Host. Save drafts before restarting. Running local tasks require confirmation before cancellation. A local update does not replace remote daemons. See [SSH](#ssh) for per-Host update policies. Use the manual download link if the install directory is not writable.
 
-## What changes in v0.8.4
+## What changes in v0.9.0
 
-- Open **Settings → Delegation policy** in the personal chat inspector. Keep the default, fix one agent/model pair, or configure Lightweight, Regular and Complex tasks separately for each Host. Hover over a task to see the reported model and reasoning parameter.
-- New work defaults to a fresh session. Follow-ups to work in progress stay in the original session. For pinned routes or explicit reasoning effort, update both Hosts; an older destination will reject these requests rather than ignore the settings.
-- Select the pinned Cosmos contact to catch up on unread replies. Review grouped task reports, copy or quote messages, and use `Ctrl/⌘ + K` to inspect older paths in read-only **Chat history**.
-- The sidebar keeps the same preferred width across personal and coding workspaces. Find Overview beside search and expand each project’s sessions five at a time.
+- Switch between Cosmos and Engineering without losing your place. Open the workbench to check live sessions and follow task receipts. Search the main timeline or start a temporary chat.
+- Use the searchable **Model center** to configure profiles, including multiple profiles for a single provider model. Set independent Cosmos and executor defaults, or pin a choice for one conversation.
+- **Memory** manages the Markdown files shared with Cosmos. Active memory is optional, off by default, and sends new excerpts to the model you confirm. Charges may apply. [Memory and privacy](docs/recollection.md)
+- **Context** shows current utilization and handoffs. Local idle organization is on by default at 75% after five idle minutes. [How checkpoints work](docs/epochs.md)
+- **Usage** shows local request counts, tokens, weighted cache hit rates, model comparisons and per-request diagnostics, not prices. [Prefix stability and reported usage](docs/prefix.md)
 
 See [release notes and recovery instructions](RELEASE.md) and [verification scope](docs/verification.md).
 
 ## Cosmos and project work
 
-**In development (not in the v0.8.4 downloads):** New profiles open in personal chat. Click the avatar and name at top left or press `Ctrl/⌘ + B` to open the workbench. It lists live and recent project sessions across Hosts. **All projects** opens a project’s most recent session or draft. **Engineering** returns to the last engineering page, or Overview. Agent center and global settings are available without a project. Use arrows or Tab, Enter to select, and Esc to dismiss.
+New profiles open in personal chat. Click the avatar and name at top left or press `Ctrl/⌘ + B` to open the workbench. It lists live and recent project sessions across Hosts. **All projects** opens a project’s most recent session or draft. **Engineering** returns to the last engineering page, or Overview. Agent center and global settings are available without a project. Use arrows or Tab, Enter to select, and Esc to dismiss.
 
 `Ctrl/⌘ + Shift + E` switches spaces. In Engineering, `Ctrl/⌘ + B` toggles the project tree. **Back to Cosmos** returns to the chat you left; the separate unread count opens the latest unread conversation. The workbench badge counts online engineering sessions waiting for input, including questions. Opening a session does not approve anything or start a run.
 
@@ -83,7 +84,7 @@ If tasks are running, retry when ready or cancel. **Force upgrade** / **Force un
 - The right-edge marks in chat jump to user messages on the current branch. Hover for previews; scroll the rail independently for longer histories.
 - **New session** (Ctrl/⌘ + N) opens the current or last project’s existing draft; no Host session until the first send. Use the **+** next to a Host to choose another directory.
 
-Update Desktop, CLI and Hosts together. Cosmos v0.8.4 retains protocol v4 and log v2; older programs may not understand new journal events. Rename extensions called `ask_user` before upgrading. [Release notes](RELEASE.md)
+Update Desktop, CLI and Hosts together. Cosmos v0.9.0 retains protocol v4 and log v2; older programs may not understand new journal events. Rename extensions called `ask_user` before upgrading. [Release notes](RELEASE.md)
 
 ## v0.4.1 · OpenAI subscription prompt caching
 
@@ -160,14 +161,14 @@ HTTP(S) links open in your default browser. Click a Markdown file link, a path s
 
 Open **Settings** from the workbench, the personal inspector, the gear or Ctrl/⌘ + comma. Ctrl/⌘ + F searches the categories, Ctrl + Tab cycles through them and Esc backs out of the current editor or closes Settings. On narrow screens use the category button beside Search. Desktop preferences are saved immediately. **Hosts & connections** manages SSH destinations; new destinations connect on save; reopen Cosmos after edits or removals. **General → Configuration file → Open folder location** opens the local configuration directory in the system file manager. Use an external editor for additional models and extensions. Use `api = "responses"` for an API-key Responses endpoint or `vision = true` for image-capable Chat Completions. The first configured model normally supplies the initial default; the host preference takes precedence. Set `key_env` to an environment variable **name**, never its value. `cosmos reload` rereads TOML; use `cosmos refresh` to rediscover providers. Changing the daemon environment requires an idle `cosmos shutdown` and relaunch. A model is not needed for `!` commands. For manual upgrades (including ZIP and SSH), close old clients and shut down the idle Host before replacing binaries. See [protocol v4](docs/architecture.md#wire-contract-v4).
 
-**Development preview (not in the published v0.8.4 packages).** Settings opens on **Cosmos**. The name, avatar, motion and reply controls share the personal inspector’s saved identity. **Memory** edits the same local files. **Delegation policy** is scoped to the destination Host and is separate from the model answering your own chat.
+Settings opens on **Cosmos**. The name, avatar, motion and reply controls share the personal inspector’s saved identity. **Memory** edits the same local files. **Delegation policy** is scoped to the destination Host and is separate from the model answering your own chat.
 
 - **Cosmos → Default model** applies to new personal conversations and conversations that follow Cosmos. In the inspector, **This conversation** changes only the current chat. Choosing a model or setting an effort pins the chat. **Restore inheritance** opts back in. Earlier saved chats and drafts are treated as pinned, not silently redirected. Switching models can send existing context to the new provider.
 - **Model center → My models** shows the Host fallback and grouped profiles. Choose **Save** before switching editors. The same provider and model ID can have multiple profiles. Use **Copy as new profile** or add that ID again under **Providers**. A rename preserves session, title and policy references. Profiles share credentials, not settings. Move active references before removal. A desktop can check its own drafts and delegation policies, not those on other computers.
 - **Test connection** and **Fetch catalog** check `/models`, not inference. **Test model** sends a real, potentially billable probe with saved settings but no conversation or tools. A custom context window changes compression and the usage percentage; it cannot increase a provider’s capacity. An output token limit is a separate request parameter. Generic Chat Completions does not imply support for reasoning levels or priority service.
 - **Agent management → [agent]** overrides the Host fallback for that executor when selected or started without a model. Without an override, external agents keep their native defaults. Explicit session or delegation parameters take precedence over profile settings, then the provider default. **Session actions → Reset model parameters** clears the current route’s overrides. Click the composer’s model or use Ctrl/⌘ + M to search. Hidden models remain usable in existing manual sessions; disabled models do not.
 
-Use matching preview binaries on both ends for new controls. Older Hosts advertise neither profile nor default-routing support. Back up the whole profile before changing binaries; older writers do not preserve new fields. Do not run a preview against your installed profile for evaluation.
+Use matching binaries on both ends for new controls. Older Hosts advertise neither profile nor default-routing support. Back up the whole profile before changing binaries; older writers do not preserve new fields. For rollback restore a matching backup.
 
 Use the model names returned by your own host. The examples below assume the corresponding providers are configured.
 
