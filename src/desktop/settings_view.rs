@@ -380,8 +380,8 @@ impl Desk {
                 "Overview",
                 "Last session",
                 "Last page",
-                "Home",
-                "New personal chat",
+                "Cosmos",
+                "Main conversation",
             ],
             picker(Picker::Startup, tr(prefs.launch().label()), p, cx),
         );
@@ -562,9 +562,9 @@ impl Desk {
                 )
                 .when(category == Page::Hosts, |d| {
                     d.child(label(
-                    tr("The local Personal Agent can automatically coordinate work on this Host."),
-                    p.foreground.secondary,
-                ))
+                        tr("Cosmos can automatically coordinate work on this Host."),
+                        p.foreground.secondary,
+                    ))
                 })
                 .children(groups);
         }

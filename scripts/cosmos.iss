@@ -33,6 +33,7 @@ Source: "{#Bin}\cosmos.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Bin}\cosmos-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\LICENSE-LUCIDE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\assets\LICENSE-BLOBATAR"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\config.example.toml"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]

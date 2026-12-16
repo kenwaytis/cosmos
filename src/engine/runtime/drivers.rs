@@ -1,6 +1,20 @@
 use super::*;
 use anyhow::bail;
 
+fn portable_entry(e: &mut Entry) {
+    // Native adapters receive a text-only history, not Cell call arguments.
+    // Recover delivered text before dropping the private provider metadata.
+    if let Some(messages) = chat_messages(e) {
+        e.kind = "assistant".into();
+        e.text = messages.join("\n\n");
+    }
+    e.data = if e.kind == "tool" {
+        json!({"name":e.data["name"]})
+    } else {
+        Value::Null
+    };
+}
+
 fn portable(entries: &[Entry], budget: usize) -> String {
     let mut rows = vec![];
     for e in entries {
@@ -110,13 +124,7 @@ impl Turn {
                 .store
                 .handoff(id, cursor.as_ref().map_or(0, |c| c.1), budget)?;
         let history = tokio::task::spawn_blocking(move || -> Result<_> {
-            let entries = plan.load(|e| {
-                e.data = if e.kind == "tool" {
-                    json!({"name":e.data["name"]})
-                } else {
-                    Value::Null
-                };
-            })?;
+            let entries = plan.load(portable_entry)?;
             let mut history = portable(&entries, budget);
             if omitted {
                 history.push_str(
@@ -963,6 +971,52 @@ fn contents(v: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn chat_handoff_and_summary_only_quote_delivered_text_once() -> Result<()> {
+        let session = Session {
+            personal: true,
+            worker: Some(1),
+            ..Default::default()
+        };
+        let args =
+            json!({"key":"example","messages":[{"text":"first-phrase"},{"text":"second-phrase"}]})
+                .to_string();
+        let mut entries = [
+            Entry {
+                id: 2,
+                kind: "assistant".into(),
+                data: json!({"calls":[{"name":chat::NAME,"id":"x","arguments":args}],"reasoning":"secret"}),
+                ..Default::default()
+            },
+            Entry {
+                id: 4,
+                parent: 3,
+                kind: "tool".into(),
+                text: chat::deliver(&session, 3, 4, &args, &Default::default())?,
+                data: json!({"id":"x","name":chat::NAME,"chat_call":3,"args":args,"failed":false,"cancelled":false}),
+                ..Default::default()
+            },
+        ];
+        let mut invalid = entries[1].clone();
+        invalid.data["args"] = args.replace("first-phrase", "tampered").into();
+        assert!(chat_messages(&invalid).is_none());
+        let mut model = Config::parse(TEMPLATE)?.models.remove(0);
+        model.capabilities.context = Some(8192);
+        let summary = context::project(&entries, &model, &json!({"content":"init"}), &[], true, 0)?;
+        let history = model::history(&entries, &model);
+        entries.iter_mut().for_each(portable_entry);
+        let native = portable(&entries, 8192);
+        assert!(!native.contains("secret") && !native.contains("emit_chat"));
+        for text in [
+            native,
+            json!(history).to_string(),
+            json!(summary.messages).to_string(),
+        ] {
+            assert_eq!(text.matches("first-phrase").count(), 1);
+            assert_eq!(text.matches("second-phrase").count(), 1);
+        }
+        Ok(())
+    }
     #[test]
     fn handoff_filters_private_state_and_prioritizes_requirements() {
         let entries: Vec<_> = [

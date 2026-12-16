@@ -44,15 +44,28 @@ impl Layout {
         let fit = |width: f32, available: Pixels| {
             px(width.clamp(MIN_WIDTH, MAX_WIDTH)).min(available.max(px(MIN_WIDTH)))
         };
+        let right_min = if prefs.showing_cosmos {
+            px(288.)
+        } else {
+            px(MIN_WIDTH)
+        };
         let left = (!prefs.hide_sidebar && (!tools || viewport >= px(900.))).then(|| {
-            let reserve = if tools { px(MIN_WIDTH) } else { px(0.) };
+            let reserve = if tools { right_min } else { px(0.) };
             fit(
                 prefs.left_width.unwrap_or(DEFAULT_LEFT_WIDTH),
                 budget - reserve,
             )
         });
         let inset = left.unwrap_or(px(PAGE_INSET));
-        let right = tools.then(|| fit(prefs.right_width.unwrap_or(300.), budget - inset));
+        let right = tools.then(|| {
+            fit(
+                prefs
+                    .right_width
+                    .unwrap_or(if prefs.showing_cosmos { 344. } else { 300. })
+                    .max(f32::from(right_min)),
+                budget - inset,
+            )
+        });
         let page = viewport - inset - px(PAGE_INSET) - right.unwrap_or_default();
         Self { left, right, page }
     }

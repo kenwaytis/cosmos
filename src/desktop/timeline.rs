@@ -22,6 +22,13 @@ pub enum Part {
         result: Option<usize>,
         preview: String,
     },
+    // One disclosure per run of non-interactive work within a PA reply.
+    Work(Vec<Row>),
+    Chat {
+        result: usize,
+        ordinal: usize,
+        text: String,
+    },
     Pending,
 }
 #[derive(Debug, PartialEq, Clone)]
@@ -68,10 +75,15 @@ impl Row {
         s.entries.get(self.source).map_or(Phase::Active, settled)
     }
     pub fn entry<'a>(&self, s: &'a Snapshot) -> Option<&'a Entry> {
-        s.entries.get(self.source).or(s.live.draft.as_ref())
+        match self.part {
+            Part::Chat { result, .. } => s.entries.get(result),
+            _ => s.entries.get(self.source).or(s.live.draft.as_ref()),
+        }
     }
     pub fn matches(&self, s: &Snapshot, seq: i64) -> bool {
         self.entry(s).is_some_and(|e| e.id == seq)
+            || matches!(self.part, Part::Chat { .. } if s.entries[self.source].id == seq)
+            || matches!(&self.part, Part::Work(rows) if rows.iter().any(|row| row.matches(s, seq)))
             || matches!(self.part,
             Part::Tool { result:Some(n), .. } if s.entries[n].id == seq)
     }
@@ -152,6 +164,9 @@ fn parts(e: &Entry) -> Vec<Block> {
 pub struct Timeline {
     pub rows: Vec<Row>,
     pub users: Vec<usize>,
+    pub read_head: Option<i64>,
+    pub unread: Option<usize>,
+    chat: bool,
     committed: usize,
     tail: Option<usize>,
     cards: HashMap<i64, Vec<Card>>,
@@ -175,11 +190,7 @@ impl Timeline {
 
     fn update_cards(&mut self, s: &Snapshot, first: usize) -> usize {
         let mut cards = HashMap::<i64, Vec<Card>>::new();
-        if !s.tasks.is_empty()
-            && s.sessions
-                .iter()
-                .any(|session| session.id == s.id && session.personal)
-        {
+        if self.chat && !s.tasks.is_empty() {
             for (index, task) in s.tasks.iter().enumerate() {
                 if task.source == s.id && task.source_node > 0 {
                     cards.entry(task.source_node).or_default().push(Card {
@@ -203,9 +214,99 @@ impl Timeline {
             .unwrap_or(first)
     }
 
+    // Fold only after call/result pairing. A group never spans sources, so a
+    // draft or tool-result update can still be spliced by journal ordinal.
+    fn project_chat(&mut self, s: &Snapshot, first: usize) {
+        let tail = self.rows.split_off(first);
+        for row in tail {
+            let source = row.source;
+            if let Part::Tool {
+                result: Some(result),
+                ..
+            } = row.part
+                && let Some(messages) = cosmos_agent::chat_messages(&s.entries[result])
+            {
+                self.rows
+                    .extend(messages.into_iter().enumerate().map(|(ordinal, text)| Row {
+                        source,
+                        part: Part::Chat {
+                            result,
+                            ordinal,
+                            text,
+                        },
+                    }));
+                continue;
+            }
+            let entry = row.entry(s);
+            let work = match row.part {
+                Part::Thought(_) => true,
+                Part::Body(_) => entry.is_some_and(|e| e.kind == "summary"),
+                Part::Tool { slot, .. } => {
+                    entry.is_some_and(|e| e.data["calls"][slot]["name"] != "ask_user")
+                }
+                _ => false,
+            };
+            if work {
+                if let Some(Row {
+                    source: prev,
+                    part: Part::Work(group),
+                }) = self.rows.last_mut()
+                    && *prev == source
+                {
+                    group.push(row);
+                } else {
+                    self.rows.push(Row {
+                        source,
+                        part: Part::Work(vec![row]),
+                    });
+                }
+            } else {
+                if entry.is_some_and(|e| e.kind == "user") {
+                    self.users.push(self.rows.len());
+                }
+                self.rows.push(row);
+            }
+        }
+        // Session.last is a log cursor, not an entry ID. Only mark a boundary
+        // on the path that was actually read, never on an unrelated branch.
+        if let Some(head) = self.read_head.take()
+            && head > 0
+            && let Some(pos) = s.entries.partition_point(|e| e.id <= head).checked_sub(1)
+        {
+            // Running sessions can have a call node as Head. It is folded
+            // into its assistant entry by the Host, not a separate entry.
+            let read = &s.entries[pos];
+            if read.id == head
+                || read.data["calls"].as_array().is_some_and(|calls| {
+                    calls
+                        .iter()
+                        .any(|call| call["nodeId"].as_i64() == Some(head))
+                })
+            {
+                self.unread = self.rows.iter().position(|r| match r.part {
+                    Part::Chat { result, .. } => result > pos,
+                    _ => r.source > pos && r.source < s.entries.len(),
+                });
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn update(&mut self, s: &Snapshot) -> usize {
+        self.update_for_host(s, true)
+    }
+
     /// Revisit only the draft, or the last call group when results arrive.
     /// Returns the first row whose measured height may have changed.
-    pub fn update(&mut self, s: &Snapshot) -> usize {
+    pub fn update_for_host(&mut self, s: &Snapshot, local: bool) -> usize {
+        let chat = local && s.sessions.iter().any(|v| v.id == s.id && v.personal);
+        if self.chat != chat {
+            self.chat = chat;
+            self.committed = 0;
+            self.tail = None;
+            self.unread = None;
+        }
+        let old_len = self.rows.len();
         let mut start = self.committed.min(s.entries.len());
         if start > 0 && s.entries[start - 1].kind == "command" {
             start -= 1;
@@ -289,7 +390,7 @@ impl Timeline {
                 continue;
             }
             let before = self.rows.len();
-            if e.kind == "user" {
+            if !chat && e.kind == "user" {
                 self.users.push(before);
             }
             if matches!(e.kind.as_str(), "assistant" | "summary" | "partial") {
@@ -350,6 +451,15 @@ impl Timeline {
                 part: Part::Pending,
             });
         }
+        let mut first = first;
+        if chat {
+            self.project_chat(s, first);
+            // The old tail loses its bottom inset on append. Its bubble can
+            // also gain or lose a connected corner as its neighbour changes.
+            if self.rows.len() != old_len {
+                first = first.saturating_sub(1);
+            }
+        }
         let first = self.update_cards(s, first);
         if !s.live.tools.is_empty()
             && let Some(tail) = self.tail
@@ -382,7 +492,10 @@ impl Timeline {
     /// A provider may reuse the same ID in the next answer. Never let a
     /// later invocation light up an interrupted call in an earlier group.
     pub fn tool<'a>(&'a self, ix: usize, s: &'a Snapshot, running: bool) -> Tool<'a> {
-        let row = &self.rows[ix];
+        self.row_tool(&self.rows[ix], s, running)
+    }
+
+    pub fn row_tool<'a>(&'a self, row: &'a Row, s: &'a Snapshot, running: bool) -> Tool<'a> {
         let Part::Tool {
             slot,
             result,
@@ -668,5 +781,203 @@ mod tests {
             assert_eq!(t.update(&s), 20001);
         }
         assert_eq!(t.rows.len(), 20002);
+    }
+
+    fn personal() -> Snapshot {
+        Snapshot {
+            id: "home".into(),
+            sessions: vec![cosmos_agent::Session {
+                id: "home".into(),
+                personal: true,
+                ..Default::default()
+            }],
+            entries: vec![Entry {
+                id: 1,
+                kind: "user".into(),
+                text: "hi".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn emitted_messages_require_a_local_committed_receipt_and_replay_in_order() {
+        let mut s = personal();
+        let mut t = Timeline::default();
+        let args = json!({"key":"k","messages":[{"text":"one"},{"text":"two"}]}).to_string();
+        let call = Entry {
+            id: 2,
+            kind: "assistant".into(),
+            data: json!({
+                "blocks":[Block::Call(0)],"calls":[{"id":"a","name":"emit_chat","nodeId":3,"arguments":args}]
+            }),
+            ..Default::default()
+        };
+        s.live.draft = Some(call);
+        t.update(&s);
+        assert!(matches!(t.rows[1].part, Part::Work(_)));
+        s.entries.push(s.live.draft.take().unwrap());
+        t.update(&s);
+        assert!(matches!(t.rows[1].part, Part::Work(_)));
+        let result = Entry {
+            id: 4,
+            parent: 3,
+            kind: "tool".into(),
+            data: json!({
+                "id":"a", "name":"emit_chat", "chat_call":3,
+                "args":args, "failed":false, "cancelled":false
+            }),
+            text: json!({
+                "version":1, "branch":0, "owner":1, "call":3, "key":"k",
+                "digest":"M2iK9KyMcxapBWBCKpLVzWb/8N5wH1apYuYbEHNO15w=", "result":4
+            })
+            .to_string(),
+            ..Default::default()
+        };
+        assert!(cosmos_agent::chat_messages(&result).is_some());
+        s.entries.push(result.clone());
+        t.update(&s);
+        assert_eq!(t.rows.len(), 3);
+        for (ordinal, expected) in ["one", "two"].into_iter().enumerate() {
+            let row = &t.rows[1 + ordinal];
+            assert_eq!(
+                row.part,
+                Part::Chat {
+                    result: 2,
+                    ordinal,
+                    text: expected.into()
+                }
+            );
+            assert_eq!(row.entry(&s).unwrap().id, 4);
+            assert!(row.matches(&s, 4) && row.matches(&s, 2));
+        }
+        // A later retry reuses the original receipt, not a fresh message id.
+        s.entries.push(Entry {
+            id: 5,
+            parent: 4,
+            ..result
+        });
+        t.update(&s);
+        assert_eq!(
+            t.rows
+                .iter()
+                .filter(|r| matches!(r.part, Part::Chat { .. }))
+                .count(),
+            2
+        );
+        let mut replay = Timeline {
+            read_head: Some(3),
+            ..Default::default()
+        };
+        replay.update(&s);
+        assert_eq!(replay.rows, t.rows);
+        assert_eq!(replay.unread, Some(1));
+        let mut ssh = Timeline::default();
+        ssh.update_for_host(&s, false);
+        assert!(matches!(ssh.rows[1].part, Part::Tool { .. }));
+        assert!(
+            ssh.rows
+                .iter()
+                .all(|r| !matches!(r.part, Part::Chat { .. } | Part::Work(_)))
+        );
+    }
+
+    #[test]
+    fn work_keeps_tool_results_and_does_not_swallow_the_question_or_text() {
+        let mut s = personal();
+        s.entries.push(Entry {
+            id: 40,
+            kind: "assistant".into(),
+            text: "ok".into(),
+            data: json!({
+                "reasoning":"想",
+                "blocks":[Block::Thought(0..3), Block::Call(0), Block::Call(1), Block::Text(0..2)],
+                "calls":[{"name":"read","id":"r"},{"name":"ask_user","id":"q","nodeId":42}]
+            }),
+            ..Default::default()
+        });
+        let mut t = Timeline {
+            read_head: Some(1),
+            ..Default::default()
+        };
+        t.update(&s);
+        s.live.question = Some(42);
+        s.entries.push(Entry {
+            id: 55,
+            kind: "tool".into(),
+            text: "output".into(),
+            data: json!({"id":"r"}),
+            ..Default::default()
+        });
+        t.update(&s);
+        let Part::Work(group) = &t.rows[1].part else {
+            panic!()
+        };
+        assert_eq!(group.len(), 2);
+        assert!(t.rows[1].matches(&s, 55));
+        assert_eq!(t.row_tool(&group[1], &s, true).output, Some("output"));
+        assert!(!t.default_open(1, &s, true));
+        assert_eq!(t.question_row(&s, 42), Some(2));
+        assert!(t.default_open(2, &s, false));
+        assert_eq!(t.rows[3].part, Part::Body(0..2));
+        assert_eq!(t.unread, Some(1));
+        s.entries.push(Entry {
+            id: 80,
+            kind: "user".into(),
+            ..Default::default()
+        });
+        assert_eq!(t.update(&s), 3); // remove previous bottom padding
+        assert_eq!(t.users, [0, 4]);
+        let mut replay = Timeline {
+            read_head: Some(999),
+            ..Default::default()
+        };
+        replay.update(&s);
+        assert_eq!(replay.rows, t.rows);
+        assert!(replay.unread.is_none());
+    }
+
+    #[test]
+    fn personal_stream_only_invalidates_the_tail_and_keeps_summary_details() {
+        let mut s = personal();
+        s.entries.extend((2..=3000).map(|id| Entry {
+            id,
+            kind: "assistant".into(),
+            text: "history".into(),
+            ..Default::default()
+        }));
+        s.entries.push(Entry {
+            id: 3001,
+            kind: "summary".into(),
+            text: "summary".into(),
+            ..Default::default()
+        });
+        let mut t = Timeline::default();
+        t.update(&s);
+        assert!(
+            matches!(&t.rows[3000].part, Part::Work(group) if group[0].part == Part::Body(0..7))
+        );
+        s.live.action = "Thinking".into();
+        assert_eq!(t.update(&s), 3000);
+        assert!(matches!(t.rows[3001].part, Part::Pending));
+        for text in ["一", "一二", "一二三"] {
+            s.live.draft = Some(Entry {
+                kind: "assistant".into(),
+                text: text.into(),
+                ..Default::default()
+            });
+            assert_eq!(t.update(&s), 3001);
+            assert_eq!(t.rows[3001].part, Part::Body(0..text.len()));
+        }
+        s.live.action.clear();
+        s.entries.push(Entry {
+            id: 3002,
+            ..s.live.draft.take().unwrap()
+        });
+        assert_eq!(t.update(&s), 3001);
+        let mut replay = Timeline::default();
+        replay.update(&s);
+        assert_eq!(t.rows, replay.rows);
     }
 }

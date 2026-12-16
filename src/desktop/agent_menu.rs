@@ -111,7 +111,7 @@ impl Desk {
         let current = self.current();
         let menu = &self.model_menu.agents;
         let (popup, room) = placement(menu.anchor.get(), win, 350.);
-        let room = if current.is_some() {
+        let room = if current.is_some() && !self.personal() {
             room
         } else {
             win.viewport_size().height - px(56.)
@@ -283,7 +283,7 @@ impl Desk {
                 .inset_0()
                 .cursor_default(),
         );
-        if current.is_some() {
+        if current.is_some() && !self.personal() {
             layer.child(popup.child(card)).into_any_element()
         } else {
             layer.child(card).into_any_element()

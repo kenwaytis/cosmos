@@ -168,6 +168,9 @@ impl State {
     }
 }
 fn public(e: &Entry) -> Value {
+    if let Some(messages) = chat_messages(e) {
+        return json!({"id":e.id,"at":e.at,"kind":"assistant","text":clip(&messages.join("\n\n"),8000),"agent":"cell"});
+    }
     json!({"id":e.id,"at":e.at,"kind":e.kind,"text":clip(&e.text,8000),"agent":e.data["executor"],"tool":e.data["name"]})
 }
 fn visible(e: &Entry) -> bool {

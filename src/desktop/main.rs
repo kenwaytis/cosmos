@@ -4,9 +4,12 @@ const WINDOW_TITLE: &str = concat!("Cosmos ", env!("CARGO_PKG_VERSION"));
 
 mod appearance;
 mod attachments;
+mod blobatar;
 mod drafts;
 mod home;
+mod identity;
 use home::Startup;
+use view::personal_panel;
 mod remote;
 mod theme;
 mod updates;
@@ -73,6 +76,9 @@ enum Do {
     Home,
     NewPersonal,
     TogglePersonal,
+    ChatTiming,
+    PersonalChats,
+    Personal(personal_panel::Action),
     Overview,
     Open(Menu),
     Create(usize, String),
@@ -170,6 +176,10 @@ impl SendTiming {
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Prefs {
+    // Legacy fields below always describe the visible workspace. The other
+    // set survives a process restart even when the last page was Cosmos.
+    showing_cosmos: bool,
+    other_layout: PanelLayout,
     disable_update_checks: bool,
     remote_updates: HashMap<String, cosmos_agent::transport::UpdatePolicy>,
     last_update_check: Option<i64>,
@@ -177,7 +187,8 @@ struct Prefs {
     start_overview: bool,
     startup: Startup,
     personal_session: String,
-    hide_personal: bool,
+    personal_tab: usize,
+    seen_heads: HashMap<String, i64>,
     hide_sidebar: bool,
     left_width: Option<f32>,
     right_open: bool,
@@ -195,7 +206,27 @@ struct Prefs {
     recent_project: Option<(String, String)>,
     seen: HashMap<String, i64>,
 }
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct PanelLayout {
+    hide_sidebar: bool,
+    left_width: Option<f32>,
+    right_open: bool,
+    right_width: Option<f32>,
+}
 impl Prefs {
+    fn activate(&mut self, personal: bool) -> bool {
+        if self.showing_cosmos == personal {
+            return false;
+        }
+        self.showing_cosmos = personal;
+        let other = &mut self.other_layout;
+        std::mem::swap(&mut self.hide_sidebar, &mut other.hide_sidebar);
+        std::mem::swap(&mut self.left_width, &mut other.left_width);
+        std::mem::swap(&mut self.right_open, &mut other.right_open);
+        std::mem::swap(&mut self.right_width, &mut other.right_width);
+        true
+    }
     fn follow_mode(&self) -> FollowMode {
         if self.manual_scroll {
             FollowMode::Normal
@@ -215,6 +246,8 @@ impl Prefs {
 const TIMELINE_ROW_HINT: Pixels = px(80.);
 
 struct Desk {
+    identity: identity::Identity,
+    pa_panel: personal_panel::Panel,
     media: media::Media,
     documents: targets::Documents,
     copied: Option<Task<()>>,
@@ -254,6 +287,8 @@ struct Desk {
     save_draft: Option<Task<()>>,
     drafts: HashMap<(usize, String), String>,
     collapsed: HashSet<(usize, String)>,
+    other_collapsed: HashSet<(usize, String)>,
+    completed_at: Option<(String, std::time::Instant)>,
     // Row overrides relative to the tool expansion preference.
     toggled: HashSet<usize>,
     timeline: timeline::Timeline,
@@ -294,11 +329,14 @@ impl Desk {
         };
         cx.on_release(|desk, cx| {
             desk.capture_reply(cx);
+            desk.save_prefs();
             if desk.save_draft.is_some() {
                 desk.persist_blanks();
             }
         })
         .detach();
+        cx.observe_window_activation(win, |_, _, cx| cx.notify())
+            .detach();
         let (pool, rx) = link::Pool::new();
         let links = hosts
             .iter()
@@ -321,7 +359,11 @@ impl Desk {
                 desk.act(Do::Send(*secondary), win, cx)
             } else if matches!(event, InputEvent::Change) {
                 cx.notify();
-                let Some(d) = desk.blanks.get_mut(&desk.id) else {
+                let Some(d) = desk
+                    .blanks
+                    .get_mut(&desk.id)
+                    .filter(|d| d.on(&desk.hosts[desk.host]))
+                else {
                     if desk.personal() {
                         desk.save_reply = Some(cx.spawn(async move |this, cx| {
                             cx.background_executor()
@@ -393,6 +435,8 @@ impl Desk {
         })
         .detach();
         let host = prefs.initial_host(&hosts);
+        let mut prefs = prefs;
+        prefs.activate(false);
         let list = ListState::new(0, ListAlignment::Top, px(720.));
         list.set_follow_mode(prefs.follow_mode());
         list.set_scroll_handler(cx.listener(|desk, _, _, _| desk.rail_jump = None));
@@ -410,6 +454,8 @@ impl Desk {
         let updates = updates::State::start(&prefs, cx);
         Self {
             updates,
+            identity: Default::default(),
+            pa_panel: personal_panel::Panel::new(win, cx),
             media: Default::default(),
             documents: Default::default(),
             copied: None,
@@ -457,6 +503,8 @@ impl Desk {
             save_draft: None,
             drafts: HashMap::new(),
             collapsed: HashSet::new(),
+            other_collapsed: HashSet::new(),
+            completed_at: None,
             toggled: HashSet::new(),
             timeline: Default::default(),
             sweep: Default::default(),
@@ -589,6 +637,19 @@ impl Desk {
                         self.prefs.seen.insert(session.id.clone(), session.last);
                     }
                 }
+                if active
+                    && n == 0
+                    && prev
+                        .data
+                        .sessions
+                        .iter()
+                        .any(|s| s.id == d.id && s.personal && s.state == "running")
+                    && d.sessions
+                        .iter()
+                        .any(|s| s.id == d.id && s.personal && s.state == "idle")
+                {
+                    self.completed_at = Some((d.id.clone(), std::time::Instant::now()));
+                }
                 let reset = link::merge(&mut prev.data, &mut d);
                 if active {
                     if reset {
@@ -598,15 +659,15 @@ impl Desk {
                         self.toggled.clear();
                     }
                     let old = self.list.item_count();
-                    let first = self.timeline.update(&d);
+                    if reset || old == 0 {
+                        self.timeline.read_head = self.prefs.seen_heads.get(&d.id).copied();
+                    }
+                    let first = self.timeline.update_for_host(&d, n == 0);
                     let len = self.timeline.rows.len();
                     if reset || old == 0 {
                         self.list.reset_with_uniform_height(len, TIMELINE_ROW_HINT);
                         self.list.set_follow_mode(self.prefs.follow_mode());
-                        if old == 0
-                            && n == 0
-                            && let Some(offset) = self.replies.offset(&self.id, len)
-                        {
+                        if let Some(offset) = self.replies.anchor(n, &d, &self.timeline) {
                             self.list.pause_following_tail();
                             self.list.scroll_to(offset);
                         } else if self.prefs.manual_scroll {
@@ -623,7 +684,11 @@ impl Desk {
                         self.toggled.retain(|i| {
                             matches!(
                                 self.timeline.rows.get(*i).map(|row| &row.part),
-                                Some(timeline::Part::Tool { .. } | timeline::Part::Thought(_))
+                                Some(
+                                    timeline::Part::Tool { .. }
+                                        | timeline::Part::Work(_)
+                                        | timeline::Part::Thought(_)
+                                )
                             ) || self
                                 .timeline
                                 .rows
@@ -637,7 +702,10 @@ impl Desk {
                     if let Some(seq) = self.jump.take()
                         && let Some(i) = self.timeline.rows.iter().position(|r| r.matches(&d, seq))
                     {
-                        if matches!(self.timeline.rows[i].part, timeline::Part::Tool { .. }) {
+                        if matches!(
+                            self.timeline.rows[i].part,
+                            timeline::Part::Tool { .. } | timeline::Part::Work(_)
+                        ) {
                             if self.timeline.default_open(i, &d, self.prefs.expand_tools) {
                                 self.toggled.remove(&i);
                             } else {
@@ -651,7 +719,9 @@ impl Desk {
                             offset_in_item: px(0.),
                         });
                     }
-                    if let Some(s) = d.sessions.iter().find(|s| s.id == d.id) {
+                    if let Some(s) = d.sessions.iter().find(|s| s.id == d.id)
+                        && (!s.personal || n != 0)
+                    {
                         self.prefs.seen.insert(self.id.clone(), s.last);
                     }
                 }
@@ -663,6 +733,7 @@ impl Desk {
                         .is_some_and(|s| Some(s.last) != self.tree.cursor);
                 prev.data = d;
                 if active {
+                    self.sync_branch(win, cx);
                     self.sync_question(win, cx);
                 }
                 self.reconcile(n, win, cx);
@@ -698,6 +769,7 @@ impl Desk {
                     Request::DeleteSession { id, .. } => {
                         self.machines[n].data.sessions.retain(|s| s.id != id);
                         self.prefs.seen.remove(&id);
+                        self.prefs.seen_heads.remove(&id);
                         if n == 0 {
                             self.forget_reply(&id);
                             if self.prefs.personal_session == id {
@@ -705,7 +777,15 @@ impl Desk {
                             }
                         }
                         if self.host == n && self.id == id {
-                            self.act(Do::Overview, win, cx);
+                            self.act(
+                                if self.prefs.showing_cosmos {
+                                    Do::Home
+                                } else {
+                                    Do::Overview
+                                },
+                                win,
+                                cx,
+                            );
                         } else {
                             self.save_prefs();
                         }
@@ -820,9 +900,9 @@ impl Desk {
                     q.sending = false;
                 }
                 if let Some(Request::Start { id, .. }) = &req
-                    && let Some(d) = self.blanks.get_mut(id)
+                    && let Some(d) = self.blanks.get_mut(id).filter(|d| d.on(&self.hosts[n]))
                 {
-                    d.sending = false;
+                    d.failed(&e);
                 }
                 if n == self.host
                     && matches!(
@@ -1058,7 +1138,11 @@ impl Desk {
                 self.tree = Default::default();
                 self.resume = false;
                 let text = self.editor.read(cx).value().to_string();
-                if let Some(d) = self.blanks.get_mut(&self.id) {
+                if let Some(d) = self
+                    .blanks
+                    .get_mut(&self.id)
+                    .filter(|d| d.on(&self.hosts[self.host]))
+                {
                     if d.text != text {
                         d.text = text;
                         self.persist_blanks();
@@ -1073,6 +1157,11 @@ impl Desk {
                 self.id = id;
                 self.menu = Menu::Closed;
                 self.toggled.clear();
+                let personal = self.personal();
+                if self.prefs.activate(personal) {
+                    self.sidebar_resize = None;
+                    std::mem::swap(&mut self.collapsed, &mut self.other_collapsed);
+                }
                 self.restore_reply();
                 let placeholder = self.placeholder();
                 let draft = if let Some(d) = self.blank() {
@@ -1083,6 +1172,7 @@ impl Desk {
                         .unwrap_or_default()
                 };
                 self.editor.update(cx, |i, cx| {
+                    i.set_auto_grow(if personal { 1 } else { 2 }, 10, cx);
                     i.set_placeholder(placeholder, win, cx);
                     i.set_value(draft, win, cx);
                     i.focus(win, cx);
@@ -1174,7 +1264,32 @@ impl Desk {
             Do::Home => self.open_home(false, win, cx),
             Do::NewPersonal => self.open_home(true, win, cx),
             Do::TogglePersonal => {
-                self.prefs.hide_personal = !self.prefs.hide_personal;
+                if !self.personal() {
+                    return;
+                }
+                self.prefs.right_open = !self.prefs.right_open;
+                self.save_prefs();
+            }
+            Do::Personal(action) => {
+                let rename = matches!(action, personal_panel::Action::Save);
+                self.personal_action(action, win, cx);
+                if rename {
+                    let placeholder = self.placeholder();
+                    self.editor
+                        .update(cx, |e, cx| e.set_placeholder(placeholder, win, cx));
+                }
+            }
+            Do::ChatTiming => {
+                self.prefs.send_timing = if self.prefs.send_timing == SendTiming::AfterRun {
+                    SendTiming::AfterTools
+                } else {
+                    SendTiming::AfterRun
+                };
+                self.save_prefs();
+            }
+            Do::PersonalChats => {
+                self.prefs.right_open = true;
+                self.open_chats(cx);
                 self.save_prefs();
             }
             Do::Overview => self.act(Do::Select(self.host, String::new()), win, cx),
@@ -1242,6 +1357,14 @@ impl Desk {
                         .iter()
                         .find(|s| s.id == *id)
                         .map(|s| s.title.clone())
+                        .or_else(|| {
+                            self.blanks
+                                .find(id)
+                                .filter(|d| {
+                                    d.on(&self.hosts[n]) && d.session.title != "New session"
+                                })
+                                .map(|d| d.session.title.clone())
+                        })
                         .unwrap_or_default(),
                     _ => String::new(),
                 };
@@ -1276,7 +1399,14 @@ impl Desk {
                 }
             }
             Do::ConfirmDelete => {
-                if let Menu::Delete(n, ref id, expected) = self.menu {
+                if let Menu::Delete(n, id, expected) = self.menu.clone() {
+                    if n == 0 && !self.allow_delete(&id) {
+                        self.act(Do::Open(Menu::Closed), win, cx);
+                        return;
+                    }
+                    if n == 0 && self.change_chat_draft(&id, None, win, cx) {
+                        return;
+                    }
                     let _ = self.links[n].try_send(Intent::Call(Request::DeleteSession {
                         id: id.clone(),
                         expected,
@@ -1293,6 +1423,10 @@ impl Desk {
                     Menu::New => self.act(Do::Create(self.host, v), win, cx),
                     Menu::Find => self.request(Request::Search { query: v }),
                     Menu::Rename(n, ref id) => {
+                        let id = id.clone();
+                        if n == 0 && self.change_chat_draft(&id, Some(v.clone()), win, cx) {
+                            return;
+                        }
                         let _ = self.links[n].try_send(Intent::Call(Request::Change {
                             id: id.clone(),
                             field: "title".into(),
@@ -1579,4 +1713,25 @@ fn main() {
             .detach_and_log_err(cx);
             cx.activate(true);
         });
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::Prefs;
+    #[test]
+    fn legacy_engineering_panels_survive_cosmos_and_restart() {
+        let mut p:Prefs=serde_json::from_str(r#"{"right_open":true,"right_git":true,"left_width":241,"right_width":398,"hide_sidebar":true}"#).unwrap();
+        assert!(p.activate(true));
+        assert!(!p.right_open && !p.hide_sidebar && p.right_width.is_none());
+        p.right_width = Some(318.);
+        p.personal_tab = 2;
+        let mut p: Prefs = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert!(!p.activate(true));
+        assert!(p.activate(false));
+        assert!(p.right_open && p.right_git && p.hide_sidebar);
+        assert_eq!((p.left_width, p.right_width), (Some(241.), Some(398.)));
+        p.activate(true);
+        assert_eq!(p.right_width, Some(318.));
+        assert_eq!(p.personal_tab, 2);
+    }
 }

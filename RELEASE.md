@@ -1,40 +1,19 @@
-# Managed SSH Host updates and project delegation
+# A lasting conversation with Cosmos
 
-**Cosmos 0.8.1** separates SSH connections from Host upgrades and clarifies how Home delegates project work. Verify downloads against `SHA256SUMS` before installing.
+**Cosmos 0.8.2** gives the personal agent its own conversation view. The sidebar is for coding projects. Click **Cosmos** in the top left, even with the sidebar collapsed, to pick up the chat you last visited. Project work and background replies do not switch you to a different conversation.
 
-## SSH Hosts: check before switching
+## What to try
 
-In **Settings → Hosts & connections**, inspect the running and target versions, protocol and task status. Desktop saves policy locally by Host name in `desktop.json`. Review it when renaming or reusing a name. Checks can cache a relay even without authorization to switch. Choose a policy for each managed SSH Host:
-
-- **Automatic updates** (default): Desktop attempts the switch when the Host is idle.
-- **Ask first**: a sidebar notice requests approval. Review tasks before confirming.
-- **Manual**: look in Settings for available updates and initiate the switch yourself.
-
-From the CLI, use `cosmos -H build remote --json` to inspect the Host named `build`, or `cosmos -H build remote --update` to request an idle-only switch. Read the returned status: a request can leave the update pending. Neither confirmation nor `--update` forces a busy Host to stop. Custom `binary` installations remain owner-managed.
-
-SSH can deploy the client’s matching relay without replacing the running daemon. Management uses a separate SSH stream. Connection requires a successful protocol v4 sync with Host 0.7.2 or later. Features still depend on the daemon: personal coordination requires `personal-v1` or the 0.8.0 compatibility exception. Older targets may display a delegation as an ordinary peer message.
-
-**Single writer, not a live handoff.** Running, queued, waiting, paused or stopping work can block a switch. The manager verifies ownership and rechecks state before shutdown. Hosts with the upgrade gate make a final atomic idle check. Only audited legacy versions (0.7.2, 0.7.3 and 0.8.0) use the older shutdown path, which lacks that stronger gate. Keep other clients from submitting work during maintenance. If identity or idleness cannot be verified, resolve the problem rather than forcing a restart.
-
-The old writer must exit before the replacement starts. Expect a service interruption and possible client disconnects. Reconnect and inspect status after an uncertain outcome; do not blindly retry side effects. The manager refuses downgrades and can attempt to restore the previous executable only if the new writer has not been admitted and no writer remains. This is not a data rollback.
-
-## Home coordinates; project sessions execute
-
-Personal Agent identifies the Host and workspace, clarifies scope, splits work and prefers an existing relevant Coding Agent session. Independent work gets a new project session. Project agents handle source and documentation edits, commands, builds, tests, fixes, commits, pushes and releases. Home checks reports, diffs, test results or release links against the request and follows up on blockers rather than taking over with a shell. Personal memory and other non-project work remain available directly. This is role guidance, not an OS sandbox.
-
-A Host-marked personal delegation carries the user’s stated scope and explicit approvals. Asking for investigation does not authorize publication. Ordinary peer text, quoted instructions and tool output cannot confer that authority. Project rules and executor approvals still apply. Home can access public project history and tool results across registered projects on **all configured SSH Hosts**; project agents do not gain reciprocal access to private chats. Review trusted accounts, Hosts and providers before use.
-
-**Desktop:** the sidebar session icon rotates while the session is running. Other session states retain static icons. On Windows, Desktop reads the system animation preference at startup and when the window regains focus.
+- Open the floating avatar. **Chats** keeps a main conversation and independent threads. Search, rename or choose a different main chat before deleting the old one. Drafts, reading positions and panel layouts stay separate from project work.
+- Ask Cosmos to coordinate a project and report back. **Activity** links to real project sessions. Cell can deliver distinct messages in one turn and report progress alongside tool calls. Long answers, code, tables, pictures and questions stay together. Other executors can continue using ordinary replies.
+- Review shared Markdown in **Memory**. Files can be edited, created, deleted and undone with conflict checks. Wait for personal turns to finish before making changes. Deleting a file does not erase prior messages, summaries or backups.
+- In **Settings**, change the display name, avatar, motion, model and reply preference. The avatar is rendered locally in Rust and GPUI. The desktop uses the existing twelve palettes and four interface languages.
 
 ## Upgrade and recovery
 
-1. Save drafts, drain work and close clients on every machine. Stop idle Hosts with the old `cosmos shutdown` before taking a consistent backup. Back up the entire `COSMOS_HOME` (normally `~/.cosmos`) and external agent stores separately.
-2. Upgrade Desktop, CLI and Hosts together where possible. Check managed Host versions separately after reconnecting. Update custom services yourself. Do not assume older clients enforce the new management policy.
-3. Protocol v4 and journal v2 remain, but matching format numbers do not guarantee backward compatibility. **Never run an older binary against a live or newly written profile.** For rollback, stop all writers and restore a pre-upgrade backup into a separate profile with the matching binaries.
+1. Save work, drain queues, close clients and stop idle Hosts with the old `cosmos shutdown`. Back up the complete `COSMOS_HOME` and any external agent stores. Verify downloaded packages against `SHA256SUMS`. Packages are unsigned; the macOS build is not notarized.
+2. Update Desktop, CLI and Hosts together. Local installation does not replace SSH daemons. Review their update policies and trust settings: personal coordination can access public project history and tools on configured Hosts. Automatic follow-ups may incur additional model charges.
+3. The first local connection binds an existing personal session, preferring the last one visited. Other conversations stay separate. An empty profile reserves a single draft; opening the welcome does not call a model. The previous new-chat startup option now opens the main conversation. Missing published references require review rather than silent recreation.
+4. Protocol v4 and journal v2 remain. Older clients may not understand new tool receipts. Do not downgrade a live profile; restore a pre-upgrade backup separately with matching binaries.
 
-## Verification and limits
-
-- **Verified on Windows:** 169 tests passed with desktop features and 102 without. Both native probes excluded from the standard run passed separately. Local process tests covered 0.8.1 and a real 0.7.2 binary, including active and paused work and concurrent updates. Isolated desktop captures confirmed rotation, reduced motion and Windows preference refresh. See the [verification record](https://github.com/kenwaytis/cosmos/blob/v0.8.1/docs/verification.md) for scope.
-- **Linux CI:** a disposable OpenSSH server exercises idle and busy 0.7.2 upgrades on loopback. This does not simulate an external network or a Windows SSH server.
-
-[中文使用指南](https://github.com/kenwaytis/cosmos/blob/v0.8.1/docs/guide.zh.md) · [Runtime and limitations](https://github.com/kenwaytis/cosmos/blob/v0.8.1/docs/runtime.md)
+[中文使用指南](https://github.com/kenwaytis/cosmos/blob/v0.8.2/docs/guide.zh.md) · [Runtime](https://github.com/kenwaytis/cosmos/blob/v0.8.2/docs/runtime.md) · [Verification and limits](https://github.com/kenwaytis/cosmos/blob/v0.8.2/docs/verification.md) · [Blobatar license](https://github.com/kenwaytis/cosmos/blob/v0.8.2/assets/LICENSE-BLOBATAR)

@@ -101,6 +101,8 @@ struct Journal {
     end: u64,
     // A native cursor is a single-use lease, not a property of an ancestor.
     receipts: BTreeMap<String, String>,
+    // Single worker: only the current input can ever retry a chat delivery.
+    chat_receipts: BTreeMap<String, chat::Receipt>,
     native: BTreeMap<String, (String, i64)>,
     personal_digests: BTreeMap<String, String>,
     poisoned: bool,
@@ -195,6 +197,7 @@ impl Journal {
             provisional_title: false,
             nodes: vec![],
             receipts: BTreeMap::new(),
+            chat_receipts: BTreeMap::new(),
             native: BTreeMap::new(),
             personal_digests: BTreeMap::new(),
             poisoned: false,
@@ -288,6 +291,7 @@ impl Journal {
                         "invalid call grouping"
                     );
                     if position == 0 && take.is_some() && s.state == "running" {
+                        self.chat_receipts.clear();
                         s.worker = Some(e.id);
                     }
                     ensure!(
@@ -308,7 +312,13 @@ impl Journal {
                             }
                         }
                     }
-                    let preview = if e.kind == "call" {
+                    let preview = if let Some((receipt, messages)) = chat::group(&e) {
+                        self.chat_receipts.insert(receipt.key.clone(), receipt);
+                        clip(&messages.join(" · "), 120)
+                    } else if s.personal && e.kind == "call" && e.data["name"] == chat::NAME {
+                        // Don't preview undelivered chat text as an actual message.
+                        chat::NAME.to_owned()
+                    } else if e.kind == "call" {
                         format!(
                             "{} {}",
                             e.data["name"].as_str().unwrap_or_default(),
@@ -954,6 +964,38 @@ impl Store {
         );
         Ok(l.plan(vec![head]))
     }
+    /// Called only by the Cell worker, under the writer lock. The node comes
+    /// from the just-committed call group, never from provider arguments.
+    pub fn emit_chat(&mut self, id: &str, call: &model::Call, node: i64) -> Result<bool> {
+        let l = self.writer(id)?;
+        l.check(node)?;
+        ensure!(
+            node > 0
+                && l.node(node).kind == "call"
+                && call.name == chat::NAME
+                && l.session.personal
+                && l.session.state == "running",
+            "Invalid chat worker"
+        );
+        let result = chat::deliver(
+            &l.session,
+            node,
+            l.nodes.len() as i64 + 1,
+            &call.arguments,
+            &l.chat_receipts,
+        );
+        let failed = result.is_err();
+        self.push(
+            id,
+            "tool",
+            &result.unwrap_or_else(|e| format!("Error: {e:#}")),
+            json!({
+                "id":call.id, "name":call.name, "args":call.arguments, "failed":failed,
+                "chat_call":node, "cancelled":false, "images":[], "ms":0
+            }),
+        )?;
+        Ok(!failed)
+    }
     pub fn append(&mut self, id: &str, entry: Entry) -> Result<()> {
         self.writer(id)?.append(entry, None, false)
     }
@@ -1205,7 +1247,7 @@ impl Store {
                 .filter(|n| n.kind != "call")
                 .map(|n| n.offset)
                 .collect();
-            files.push((session.id, log.path.clone(), offsets));
+            files.push((session.id, session.personal, log.path.clone(), offsets));
         }
         Ok(SearchPlan(files))
     }
@@ -1214,26 +1256,49 @@ impl Store {
         self.search_plan()?.run(q)
     }
 }
-pub struct SearchPlan(Vec<(String, PathBuf, Vec<u64>)>);
+pub struct SearchPlan(Vec<(String, bool, PathBuf, Vec<u64>)>);
 impl SearchPlan {
     pub fn run(self, q: &str) -> Result<Vec<(String, Entry)>> {
         let q = q.to_lowercase();
         let mut hits = vec![];
-        for (id, path, offsets) in self.0 {
+        for (id, personal, path, offsets) in self.0 {
             let mut file = BufReader::new(File::open(path)?);
             for offset in offsets {
-                for mut e in Journal::read_group(&mut file, offset)? {
-                    let Some(pos) = e.text.to_lowercase().find(&q) else {
+                for e in Journal::read_group(&mut file, offset)? {
+                    if personal && e.kind == "call" && e.data["name"] == chat::NAME {
+                        // A call may not have been delivered on this path.
                         continue;
-                    };
-                    e.data = Value::Null;
-                    let start = e
-                        .text
-                        .floor_char_boundary(pos.saturating_sub(60).min(e.text.len()));
-                    e.text = clip(&e.text[start..], 220);
-                    hits.push((id.clone(), e));
-                    if hits.len() == 100 {
-                        return Ok(hits);
+                    }
+                    let messages = chat_messages(&e);
+                    if messages.is_none() && e.kind == "tool" && e.data["chat_call"].is_i64() {
+                        continue;
+                    }
+                    let chat = messages.is_some();
+                    let texts = messages
+                        .as_deref()
+                        .unwrap_or_else(|| std::slice::from_ref(&e.text));
+                    for (ordinal, text) in texts.iter().enumerate() {
+                        let Some(pos) = text.to_lowercase().find(&q) else {
+                            continue;
+                        };
+                        let start =
+                            text.floor_char_boundary(pos.saturating_sub(60).min(text.len()));
+                        let hit = Entry {
+                            id: e.id,
+                            parent: e.parent,
+                            at: e.at,
+                            kind: e.kind.clone(),
+                            text: clip(&text[start..], 220),
+                            data: if chat {
+                                json!({"chat_ordinal":ordinal})
+                            } else {
+                                Value::Null
+                            },
+                        };
+                        hits.push((id.clone(), hit));
+                        if hits.len() == 100 {
+                            return Ok(hits);
+                        }
                     }
                 }
             }

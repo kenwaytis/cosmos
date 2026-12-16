@@ -70,11 +70,16 @@ pub fn scoped(cfg: &Config, personal: bool) -> Vec<Value> {
             tool["inputSchema"].clone(),
         );
     }
-    for e in cfg
-        .extensions
-        .iter()
-        .filter(|e| e.slot == "tool" && !(personal && e.name == "discover"))
-    {
+    if personal {
+        add(
+            chat::NAME,
+            "Send distinct messages to the current user now (1–4; each up to 4096 UTF-8 bytes). Prefer normal text for single replies and long answers. Stable key per input (up to 96 UTF-8 bytes); retry only with identical content. A successful chat-only batch ends this reply; include other tool calls alongside it to continue working. Do not repeat sent messages.",
+            chat::schema(),
+        );
+    }
+    for e in cfg.extensions.iter().filter(|e| {
+        e.slot == "tool" && !(personal && matches!(e.name.as_str(), "discover" | chat::NAME))
+    }) {
         add(
             &e.name,
             &e.description,

@@ -151,8 +151,9 @@ impl Desk {
         let busy = s.state == "running";
         let blank = self.blank().is_some();
         let mut area = conversation::column()
+            .when(s.personal, |d| d.max_w(px(828.)).pb(px(24.)).pt_2())
             .gap_2()
-            .when(blank, |d| d.max_w(px(796.)))
+            .when(blank && !s.personal, |d| d.max_w(px(796.)))
             .when(!blank, |d| d.pt_2());
         let queue = if self.data().id == s.id {
             self.data().queue.as_slice()
@@ -175,6 +176,13 @@ impl Desk {
         }
         let interactive = busy && self.data().id == s.id && self.data().can_steer;
         for q in queue {
+            if s.personal && q.mode == "wake" {
+                queued = queued.child(label(
+                    tr("Checking project results…"),
+                    p.foreground.secondary,
+                ));
+                continue;
+            }
             let text = q.text.clone();
             let timing = if q.delivering {
                 "Delivering"
@@ -349,7 +357,70 @@ impl Desk {
                     s.act(Do::Recall(key), w, cx);
                 }
             }))
-            .w_full()
+            .w_full();
+        if s.personal {
+            let add = if self.accepts_images() {
+                Do::Attach
+            } else {
+                Do::Open(Menu::Actions)
+            };
+            let capsule = input
+                .flex_row()
+                .items_center()
+                .min_h(px(56.))
+                .rounded(px(28.))
+                .border_1()
+                .border_color(p.border.default.alpha(0.68))
+                .shadow_md()
+                .bg(p.surface.input)
+                .px(px(10.))
+                .py(px(8.))
+                .gap_2()
+                .child(
+                    self.button("chat-add", I::Plus, "", add, cx)
+                        .size(px(36.))
+                        .px_0()
+                        .rounded_full(),
+                )
+                .child(
+                    grow().text_size(px(15.)).line_height(px(24.)).child(
+                        Textarea::new(&self.editor)
+                            .bg(p.surface.input)
+                            .disabled(self.sending())
+                            .appearance(false)
+                            .bordered(false),
+                    ),
+                )
+                .when(
+                    interactive && !self.editor.read(cx).value().is_empty() && !compact,
+                    |d| {
+                        let after = self.prefs.send_timing == SendTiming::AfterRun;
+                        d.child(
+                            self.button(
+                                "chat-timing",
+                                I::ArrowLeftRight,
+                                if after {
+                                    "After completion"
+                                } else {
+                                    "Next step"
+                                },
+                                Do::ChatTiming,
+                                cx,
+                            )
+                            .rounded_full(),
+                        )
+                    },
+                )
+                .child(self.composer_action(s, cx).size(px(36.)));
+            return row()
+                .w_full()
+                .min_w_0()
+                .justify_center()
+                .flex_shrink_0()
+                .child(area.child(capsule))
+                .into_any_element();
+        }
+        let input = input
             .rounded(px(if blank { PAGE_RADIUS } else { 16. }))
             .border_1()
             .border_color(if self.question().is_some() {
@@ -543,21 +614,33 @@ impl Desk {
                 }
             }
             Menu::Delete(n, ref id, _) => {
-                if let Some(session) = self.machines[n].data.sessions.iter().find(|s| s.id == *id) {
+                if let Some(session) = self.machines[n]
+                    .data
+                    .sessions
+                    .iter()
+                    .find(|s| s.id == *id)
+                    .or_else(|| {
+                        self.blanks
+                            .find(id)
+                            .filter(|d| n == 0 && d.session.personal && d.on(&self.hosts[n]))
+                            .map(|d| &d.session)
+                    })
+                {
                     content = content
-                        .child(
-                            div()
-                                .truncate()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(session_title(&session.title)),
-                        )
+                        .child(div().truncate().font_weight(FontWeight::MEDIUM).child(
+                            if session.personal && session.title == "New session" {
+                                tr("New chat").to_owned()
+                            } else {
+                                session_title(&session.title)
+                            },
+                        ))
                         .child(
                             label(
                                 format!(
                                     "{} · {}",
                                     self.hosts[n].name,
                                     if session.personal {
-                                        tr("Home")
+                                        tr("Cosmos")
                                     } else {
                                         &session.path
                                     }
@@ -643,7 +726,7 @@ impl Desk {
                             .filter(|s| {
                                 format!(
                                     "{} {}",
-                                    if s.personal { tr("Home") } else { &s.path },
+                                    if s.personal { tr("Cosmos") } else { &s.path },
                                     s.title
                                 )
                                 .to_lowercase()
@@ -656,7 +739,7 @@ impl Desk {
                                 format!(
                                     "{}   /   {}",
                                     if s.personal {
-                                        tr("Home").to_owned()
+                                        tr("Cosmos").to_owned()
                                     } else {
                                         leaf(&s.path)
                                     },
@@ -774,6 +857,13 @@ impl Desk {
             }
             Menu::Actions => {
                 choices.push((I::Orbit, "Agent center".into(), Do::Open(Menu::Agents)));
+                if self.personal() && self.prefs.hide_sidebar {
+                    choices.push((
+                        I::Settings,
+                        "Settings".into(),
+                        Do::Upgrade(updates::Action::Open),
+                    ));
+                }
                 if let Some(s) = self.current() {
                     choices.push((
                         I::Boxes,
@@ -819,11 +909,14 @@ impl Desk {
                         ]);
                     }
                     if s.personal {
+                        if self.accepts_images() {
+                            choices.insert(0, (I::Plus, "Attach image".into(), Do::Attach));
+                        }
                         choices.retain(|(_, _, action)| !matches!(action, Do::Copy(_)));
                         if self.host == 0 {
                             choices.push((
                                 I::FolderOpen,
-                                "Open personal workspace".into(),
+                                "Open Cosmos folder".into(),
                                 Do::Call(Request::PersonalFolder),
                             ));
                         }
@@ -939,6 +1032,7 @@ fn title_bar(
     p: &Ink,
     toggle: Stateful<Div>,
     left: Option<Pixels>,
+    brand: Stateful<Div>,
 ) -> impl IntoElement {
     use gpui_component::TitleBar;
     let height = px(52.);
@@ -996,10 +1090,10 @@ fn title_bar(
                     .bg(p.surface.base)
                     .border_b(px(0.))
                     .h(height)
-                    .pl(px(20.))
-                    .child(brand().text_color(p.foreground.primary)),
+                    .pl(px(20.)),
             ),
         )
+        .child(brand.absolute().top(px(5.)).left(px(12.)).occlude())
         // The toggle must not be part of the native caption's drag hit area.
         .child(
             toggle
@@ -1025,14 +1119,41 @@ impl Render for Desk {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_model_editor(win, cx);
         self.sync_tools(win, cx);
-        let layout = Layout::new(win.viewport_size().width, &self.prefs, self.tools_visible());
+        let personal = self.personal();
+        // A background sync, inactive window or history review is not a read.
+        if personal
+            && self.menu == Menu::Closed
+            && win.is_visible()
+            && win.is_window_active()
+            && self.data().id == self.id
+            && self.list.item_count() > 0
+            && (self.list.is_following_tail() || self.list.is_scrolled_to_end() == Some(true))
+            && let Some((last, head)) = self.current().map(|s| (s.last, s.head))
+        {
+            self.prefs.seen.insert(self.id.clone(), last);
+            self.prefs.seen_heads.insert(self.id.clone(), head);
+        }
+        let chat = personal && self.menu != Menu::Tree;
+        let layout = Layout::new(
+            win.viewport_size().width,
+            &self.prefs,
+            self.tools_visible() || (chat && self.prefs.right_open),
+        );
+        let brand = self.cosmos_brand(cx);
+        let compact_brand =
+            (!CUSTOM_TITLE_BAR && layout.left.is_none()).then(|| self.cosmos_brand(cx));
+        let face = (chat && layout.right.is_none()).then(|| self.cosmos_avatar(54., cx));
+        let panel = layout
+            .right
+            .filter(|_| chat)
+            .map(|w| self.personal_panel(w, cx));
         let width = layout.page;
         self.bar
             .update(cx, |bar, cx| bar.configure(self, width, cx));
         let p = cx.ink();
         let narrow = width < px(640.);
         let mut remaining = 0.;
-        if let Some(start) = self.promoted {
+        if !personal && let Some(start) = self.promoted {
             let elapsed = start.elapsed().as_secs_f32() / 0.2;
             if elapsed < 1. {
                 remaining = (1. - elapsed).powi(3);
@@ -1053,16 +1174,14 @@ impl Render for Desk {
             .h_full()
             .min_w_0()
             .min_h_0()
-            .rounded(px(PAGE_RADIUS))
+            .when(!chat, |d| d.rounded(px(PAGE_RADIUS)))
             .overflow_hidden()
             .bg(p.surface.canvas);
-        if self.prefs.hide_sidebar {
+        if layout.left.is_none() {
             header = header
                 .child(self.settings_button(true, cx))
                 .child(self.button("new-mini", I::Plus, "", Do::NewHere, cx))
-                .child(self.button("activity-mini", I::LayoutGrid, "", Do::Overview, cx))
-                .child(self.button("home-mini", I::House, "", Do::Home, cx))
-                .child(self.button("personal-mini", I::HousePlus, "", Do::NewPersonal, cx));
+                .child(self.button("activity-mini", I::LayoutGrid, "", Do::Overview, cx));
         }
         if self.menu == Menu::Tree {
             main = main.child(self.tree_page(width, cx));
@@ -1073,13 +1192,10 @@ impl Render for Desk {
                     d.child(self.button(
                         "source-chat",
                         I::Undo2,
-                        if narrow { "" } else { "Back to personal chat" },
+                        if narrow { "" } else { "Back to Cosmos" },
                         Do::Select(0, id),
                         cx,
                     ))
-                })
-                .when(s.personal && !self.prefs.hide_sidebar, |d| {
-                    d.child(self.button("chat-home", I::House, "Home", Do::Home, cx))
                 })
                 .when(blank && !s.personal, |d| {
                     d.child(self.project_button(s, cx).max_w(relative(0.45)))
@@ -1136,7 +1252,9 @@ impl Render for Desk {
             let offset = if short { 0. } else { 84. };
             let mut body = col().flex_1().min_h_0().w_full();
             // Keep the editor mounted when a local draft becomes a live session.
-            if blank {
+            if chat && blank {
+                body = body.child(self.welcome_message(cx));
+            } else if blank {
                 let size = if compact { 19. } else { 30. };
                 body = body.child(grow().min_h_0()).child(
                     col()
@@ -1159,11 +1277,7 @@ impl Render for Desk {
                                 .line_height(px(40.))
                                 .text_size(px(size))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(tr(if s.personal {
-                                    "How can I help today?"
-                                } else {
-                                    "What would you like to build?"
-                                })),
+                                .child(tr("What would you like to build?")),
                         ),
                 );
                 remaining = 1.;
@@ -1187,7 +1301,7 @@ impl Render for Desk {
                             .flex_1()
                             .w_full()
                             .min_h_0()
-                            .px(navigation::RAIL_INSET),
+                            .when(!chat, |d| d.px(navigation::RAIL_INSET)),
                         )
                         .child(self.navigation(cx))
                         .child(Scrollbar::vertical(&self.list).mode(ScrollbarMode::Scrolling))
@@ -1213,7 +1327,7 @@ impl Render for Desk {
                 body = body.child(messages);
             }
             body = body.child(self.composer(s, width < px(690.), cx));
-            if blank && suggestions_height > 0. {
+            if blank && !chat && suggestions_height > 0. {
                 let mut suggestions = row()
                     .h(px(suggestions_height))
                     .min_h_0()
@@ -1221,49 +1335,26 @@ impl Render for Desk {
                     .justify_center()
                     .gap_2()
                     .pt_3();
-                for (id, icon, title, prompt) in if s.personal {
-                    [
-                        (
-                            "plan",
-                            I::ClipboardCheck,
-                            "Make a plan",
-                            "Help me break this goal into steps:",
-                        ),
-                        (
-                            "write",
-                            I::Pencil,
-                            "Draft a message",
-                            "Help me write a message about:",
-                        ),
-                        (
-                            "projects",
-                            I::Layers,
-                            "Check progress",
-                            "Summarize progress across my projects and flag anything waiting for me.",
-                        ),
-                    ]
-                } else {
-                    [
-                        (
-                            "explain",
-                            I::CodeXml,
-                            "Explore codebase",
-                            "Explain the structure and main modules of this codebase.",
-                        ),
-                        (
-                            "debug",
-                            I::Bug,
-                            "Debug an issue",
-                            "Help me debug this issue:",
-                        ),
-                        (
-                            "review",
-                            I::ClipboardCheck,
-                            "Review changes",
-                            "Review my uncommitted changes and point out potential risks.",
-                        ),
-                    ]
-                } {
+                for (id, icon, title, prompt) in [
+                    (
+                        "explain",
+                        I::CodeXml,
+                        "Explore codebase",
+                        "Explain the structure and main modules of this codebase.",
+                    ),
+                    (
+                        "debug",
+                        I::Bug,
+                        "Debug an issue",
+                        "Help me debug this issue:",
+                    ),
+                    (
+                        "review",
+                        I::ClipboardCheck,
+                        "Review changes",
+                        "Review my uncommitted changes and point out potential risks.",
+                    ),
+                ] {
                     suggestions = suggestions.child(
                         self.button(id, icon, title, Do::Suggest(prompt), cx)
                             .rounded_full()
@@ -1280,7 +1371,13 @@ impl Render for Desk {
                     .child(grow().min_h_0().flex_grow(remaining))
                     .child(div().h(px(offset * remaining)).min_h_0());
             }
-            main = main.child(header).child(body);
+            main = if chat {
+                main.relative()
+                    .child(body)
+                    .child(self.chat_header(s, face, width, cx))
+            } else {
+                main.child(header).child(body)
+            };
             if self.accepts_images() && self.menu == Menu::Closed && self.media.zoom.is_none() {
                 main = main
                     .relative()
@@ -1354,6 +1451,7 @@ impl Render for Desk {
             .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
                 if s.question()
                     .is_some_and(|e| e.drafts[e.index].text.read(cx).is_composing())
+                    || (s.personal() && s.prefs.right_open && s.pa_panel.is_composing(cx))
                     || s.composing_commit(cx)
                     || s.editor.read(cx).is_composing()
                     || s.field.read(cx).is_composing()
@@ -1436,6 +1534,8 @@ impl Render for Desk {
                     Some(Do::Tree(tree::Action::Compose(tree::Mode::Read)))
                 } else if k.key == "escape" && s.menu != Menu::Closed {
                     Some(Do::Open(Menu::Closed))
+                } else if k.key == "escape" && s.personal() && s.prefs.right_open {
+                    Some(Do::TogglePersonal)
                 } else if k.key == "escape"
                     && s.menu == Menu::Closed
                     && s.current()
@@ -1478,10 +1578,12 @@ impl Render for Desk {
         root = root.child(
             grow()
                 .h_full()
-                .pr(px(PAGE_INSET))
-                .pb(px(PAGE_INSET))
-                .when(layout.left.is_none(), |d| d.pl(px(PAGE_INSET)))
-                .when(!CUSTOM_TITLE_BAR, |d| d.pt(px(PAGE_INSET)))
+                .when(!chat, |d| {
+                    d.pr(px(PAGE_INSET))
+                        .pb(px(PAGE_INSET))
+                        .when(layout.left.is_none(), |d| d.pl(px(PAGE_INSET)))
+                        .when(!CUSTOM_TITLE_BAR, |d| d.pt(px(PAGE_INSET)))
+                })
                 .child(main),
         );
         if let Some(left) = layout.left {
@@ -1489,7 +1591,7 @@ impl Render for Desk {
         }
         if let Some(right) = layout.right {
             root = root
-                .child(self.right_bar(right, cx))
+                .child(panel.unwrap_or_else(|| self.right_bar(right, cx)))
                 .child(self.resize_handle(Side::Right, right, cx));
         }
         if !matches!(self.menu, Menu::Closed | Menu::Tree) {
@@ -1538,7 +1640,10 @@ impl Render for Desk {
         col()
             .size_full()
             .when(CUSTOM_TITLE_BAR, |d| {
-                d.child(title_bar(win, p, toggle(), layout.left))
+                d.child(title_bar(win, p, toggle(), layout.left, brand))
+            })
+            .when_some(compact_brand, |d, b| {
+                d.child(row().bg(p.surface.base).h(px(44.)).pl_3().child(b))
             })
             .child(root)
             .when(self.sidebar_resize.is_some(), |d| {

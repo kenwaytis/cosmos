@@ -211,6 +211,16 @@ fn path(p: String, remote: bool) -> Result<String> {
     Ok(std::path::absolute(p)?.display().to_string())
 }
 fn print_entry(e: &Entry) {
+    if let Some(messages) = chat_messages(e) {
+        for message in messages {
+            println!(
+                "\n{:>5}  {}\n{message}",
+                e.id,
+                tr("assistant").to_uppercase()
+            );
+        }
+        return;
+    }
     let name = e.data["name"].as_str().unwrap_or("");
     println!(
         "\n{:>5}  {} {name}\n{}",
@@ -691,7 +701,11 @@ async fn execute(args: Args) -> Result<()> {
                     "# {}\n\n`{}` · {}",
                     session.title, session.path, session.model
                 );
-                for e in s.entries {
+                for mut e in s.entries {
+                    if let Some(messages) = chat_messages(&e) {
+                        e.kind = "assistant".into();
+                        e.text = messages.join("\n\n");
+                    }
                     if !e.text.is_empty() {
                         println!(
                             "\n## {} · {}\n",

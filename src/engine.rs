@@ -1555,8 +1555,25 @@ impl Engine {
             }
             // Only adjacent file reads can overlap. Never move a read across
             // a shell, a write, an extension or an externally billed request.
+            // A successful chat-only answer is final. Avoid an extra model
+            // request just to obtain empty text or a redundant closing line.
+            let mut complete = true;
             let mut remaining = calls.as_slice();
             while !remaining.is_empty() {
+                if s.personal && remaining[0].name == chat::NAME {
+                    let node = last_call + 1 - remaining.len() as i64;
+                    let mut st = self.lock();
+                    ensure!(
+                        !cancel.is_cancelled() && st.runs.contains_key(id),
+                        "cancelled"
+                    );
+                    let _timer = meter.tool();
+                    complete &= st.store.emit_chat(id, remaining[0], node)?;
+                    st.rev += 1;
+                    remaining = &remaining[1..];
+                    continue;
+                }
+                complete = false;
                 let count = remaining
                     .iter()
                     .take(4)
@@ -1573,7 +1590,7 @@ impl Engine {
                 }
                 remaining = rest;
             }
-            if calls.is_empty() {
+            if complete {
                 let Some(input) = self.next_steer(turn)? else {
                     break;
                 };

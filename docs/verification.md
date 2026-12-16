@@ -1,5 +1,13 @@
 # What has been exercised
 
+## 0.8.2 · Personal conversations
+
+- Linux x86-64, disposable profiles and a local HTTP/SSE fixture, real Host workers, IPC and GPUI (Xvfb, Mesa software Vulkan). Checked [cold start](cosmos-chat.png), three committed bubbles from one turn, Markdown table and code, an `ask_user` choice and reply, tool activity, avatar/inspector tabs, a project round trip with a pending draft, collapsed sidebar and narrow windows. Captured the same history in all twelve built-in palettes, distributing English, Simplified and Traditional Chinese and Japanese across the runs. This was not a full locale × theme × size matrix.
+- Confirmed independent draft deletion leaves the main reservation intact and a renamed draft keeps its title after publication. Memory checks included creating the first note, conflict detection after an external change, deletion and undo. A descriptor-lifetime regression test covers an inherited Unix lock. Twenty repeated parallel headless library runs passed.
+- Built the 0.8.1 Host from `e236c30` and created two separate personal journals. With the older session selected and legacy new-chat startup, the 0.8.2 release build bound that session without adding a greeting. SHA-256 checks of both journals, edited `MEMORY.md` and `AGENTS.md` matched before and after. The old Git panel preference stayed with the engineering layout.
+- Local gates: locked headless suite, desktop and updater tests, format, all-target Clippy with warnings denied, release build, package extraction and version check. Ran `native_scroll_into_long_answer` separately on Linux. The Host integration suite uses scripted provider responses, including steering, duplicate keys, async project wake, cancellation and replay; it does not assess a live model’s conversational quality.
+- See the [Rust workflow](https://github.com/kenwaytis/cosmos/actions/workflows/ci.yml) for Windows, macOS, SSH loopback and published builds. Windows native probes are separate from the standard tests and require an interactive desktop. A non-interactive runner notice is **not** a native pass. Linux rendering does not establish Win32, physical IME, hardware GPU or assistive technology behavior.
+
 ## 0.8.1 · Windows x64 integration and Linux CI
 
 These checks cover an isolated working tree run, not published artifacts or a production SSH Host.

@@ -4,7 +4,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Draft {
     host: String,
     pub session: Session,
@@ -13,7 +13,9 @@ pub(super) struct Draft {
     pub effort: Option<String>,
     pub fast: Option<bool>,
     // Survives loss of the acknowledgement, even across a Desktop restart.
-    sent: Option<String>,
+    pub sent: Option<String>,
+    #[serde(default)]
+    renamed: bool,
     #[serde(skip)]
     pub sending: bool,
 }
@@ -36,6 +38,7 @@ impl Draft {
             effort: None,
             fast: None,
             sent: None,
+            renamed: false,
             sending: false,
         };
         draft.resolve(data);
@@ -63,6 +66,35 @@ impl Draft {
         }
         format!("{:?}", hash.finish())
     }
+    pub fn failed(&mut self, error: &str) {
+        self.sending = false;
+        // A transport error is not evidence that Start failed. Leave the
+        // fingerprint intact until a snapshot can reconcile a lost reply.
+        if error.contains("session id already used for a different first message") {
+            self.sent = None;
+        }
+    }
+    pub fn on(&self, host: &Host) -> bool {
+        self.host == identity(host)
+    }
+    pub fn personal_on(&self, host: &Host) -> bool {
+        self.session.personal && self.on(host)
+    }
+    fn version(&self) -> String {
+        // Deliberately ignore model metadata resolved in response to Sync.
+        format!(
+            "{}:{:?}",
+            self.fingerprint(),
+            (
+                &self.host,
+                &self.session.model,
+                &self.session.title,
+                &self.effort,
+                self.fast,
+                &self.sent
+            )
+        )
+    }
     fn matches(&self, host: &Host, path: &str) -> bool {
         !self.session.personal && self.session.path == path && self.host == identity(host)
     }
@@ -71,13 +103,15 @@ impl Draft {
 #[derive(Default)]
 pub(super) struct Drafts {
     items: Vec<Draft>,
-    read_only: bool,
+    pub read_only: bool,
+    versions: HashMap<String, String>,
+    recovery: HashMap<String, String>,
 }
 impl Drafts {
     pub fn unreadable() -> Self {
         Self {
-            items: vec![],
             read_only: true,
+            ..Default::default()
         }
     }
     pub fn load(dir: &Path) -> anyhow::Result<Self> {
@@ -85,19 +119,107 @@ impl Drafts {
         if !path.try_exists()? {
             return Ok(Self::default());
         }
+        let items: Vec<Draft> = serde_json::from_slice(&std::fs::read(path)?)?;
+        let versions: HashMap<_, _> = items
+            .iter()
+            .map(|d| (d.session.id.clone(), d.version()))
+            .collect();
+        anyhow::ensure!(items.len() == versions.len(), "duplicate draft ID");
         Ok(Self {
-            items: serde_json::from_slice(&std::fs::read(path)?)?,
-            read_only: false,
+            items,
+            versions,
+            ..Default::default()
         })
     }
-    fn save(&self, dir: &Path) -> anyhow::Result<()> {
+    pub fn personal(&self, host: &Host) -> impl Iterator<Item = &Draft> {
+        let host = identity(host);
+        self.items
+            .iter()
+            .filter(move |d| d.session.personal && d.host == host)
+    }
+    pub fn reserve_locked(
+        &mut self,
+        dir: &Path,
+        host: &Host,
+        data: &Snapshot,
+        id: &str,
+    ) -> anyhow::Result<()> {
+        let mut disk = Self::load(dir)?;
+        let d = if let Some(d) = disk.find(id) {
+            anyhow::ensure!(d.personal_on(host), "draft identity mismatch");
+            d.clone()
+        } else {
+            let mut d = Draft::new(host, data.personal_path.clone(), data);
+            d.session.personal = true;
+            d.session.id = id.into();
+            disk.items.push(d.clone());
+            disk.write(dir)?;
+            d
+        };
+        self.versions.insert(id.to_owned(), d.version());
+        self.items.push(d);
+        Ok(())
+    }
+    fn write(&self, dir: &Path) -> anyhow::Result<()> {
+        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        serde_json::to_writer(&mut file, &self.items)?;
+        file.persist(dir.join("drafts.json"))?;
+        Ok(())
+    }
+    fn save(&mut self, dir: &Path) -> anyhow::Result<()> {
         anyhow::ensure!(
             !self.read_only,
             "drafts.json could not be loaded; refusing to overwrite it"
         );
-        let mut file = tempfile::NamedTempFile::new_in(dir)?;
-        serde_json::to_writer(&mut file, &self.items)?;
-        file.persist(dir.join("drafts.json"))?;
+        let _guard = identity::lock(dir)?;
+        let mut disk = Self::load(dir)?;
+        // Merge only local mutations; a window opened before another one
+        // reserved the main draft must not delete or overwrite that draft.
+        disk.items.retain(|d| {
+            let id = &d.session.id;
+            self.find(id).is_some() || self.versions.get(id) != disk.versions.get(id)
+        });
+        let mut conflict = false;
+        let mut versions = self.versions.clone();
+        versions.retain(|id, _| self.find(id).is_some());
+        for d in &self.items {
+            let id = &d.session.id;
+            let version = d.version();
+            if versions.get(id) == Some(&version) {
+                continue;
+            }
+            if disk.versions.get(id) != versions.get(id) && disk.versions.get(id) != Some(&version)
+            {
+                conflict = true;
+                // A second window may already have published this ID. Keep
+                // the other composition as an independent, never-sent draft.
+                if d.session.personal && (!d.text.is_empty() || !d.images.is_empty()) {
+                    let mut copy = d.clone();
+                    copy.sent = None;
+                    copy.sending = false;
+                    let recovery = self
+                        .recovery
+                        .entry(id.clone())
+                        .or_insert_with(|| uuid::Uuid::new_v4().simple().to_string());
+                    copy.session.id = recovery.clone();
+                    if let Some(old) = disk.get_mut(recovery) {
+                        *old = copy;
+                    } else {
+                        disk.items.push(copy);
+                    }
+                }
+                continue;
+            }
+            versions.insert(id.clone(), version);
+            if let Some(old) = disk.get_mut(id) {
+                *old = d.clone()
+            } else {
+                disk.items.push(d.clone())
+            }
+        }
+        disk.write(dir)?;
+        self.versions = versions;
+        anyhow::ensure!(!conflict, "{}", tr("Draft changed in another window"));
         Ok(())
     }
     pub fn find(&self, id: &str) -> Option<&Draft> {
@@ -126,29 +248,14 @@ impl Desk {
             .map(|d| &d.session)
     }
     pub fn open_personal(&mut self, win: &mut Window, cx: &mut Context<Self>) {
-        // A new chat never overwrites a partially composed or in-flight chat.
-        let host = identity(&self.hosts[0]);
-        let id = self
-            .blanks
-            .items
-            .iter()
-            .find(|d| {
-                d.session.personal
-                    && d.host == host
-                    && d.sent.is_none()
-                    && d.text.is_empty()
-                    && d.images.is_empty()
-            })
-            .map(|d| d.session.id.clone());
-        let id = id.unwrap_or_else(|| {
-            let data = &self.machines[0].data;
-            let mut d = Draft::new(&self.hosts[0], data.personal_path.clone(), data);
-            d.session.personal = true;
-            let id = d.session.id.clone();
-            self.blanks.items.push(d);
-            self.persist_blanks();
-            id
-        });
+        let data = &self.machines[0].data;
+        let mut d = Draft::new(&self.hosts[0], data.personal_path.clone(), data);
+        d.session.personal = true;
+        let id = d.session.id.clone();
+        self.blanks.items.push(d);
+        if !self.persist_blanks() {
+            return;
+        }
         self.act(Do::Select(0, id), win, cx);
     }
     pub fn register_project(&mut self, n: usize, path: &str) {
@@ -164,7 +271,9 @@ impl Desk {
         }
     }
     pub fn blank(&self) -> Option<&Draft> {
-        self.blanks.find(&self.id)
+        self.blanks.find(&self.id).filter(|d| {
+            d.host == identity(&self.hosts[self.host]) && (!d.session.personal || self.host == 0)
+        })
     }
     pub fn sending(&self) -> bool {
         self.blank().is_some_and(|d| d.sending)
@@ -200,6 +309,76 @@ impl Desk {
             self.act(Do::Select(n, id), win, cx)
         }
     }
+    // Draft IDs are not Host sessions yet. Never send a rename or deletion
+    // for one, even if it races another window publishing the same ID.
+    pub fn change_chat_draft(
+        &mut self,
+        id: &str,
+        title: Option<String>,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(index) = self
+            .blanks
+            .items
+            .iter()
+            .position(|d| d.session.id == id && d.personal_on(&self.hosts[0]))
+        else {
+            return false;
+        };
+        let deleting = title.is_none();
+        let change = (|| -> anyhow::Result<()> {
+            let dir = home();
+            let _guard = identity::lock(&dir)?;
+            let d = &self.blanks.items[index];
+            anyhow::ensure!(
+                !self.blanks.read_only
+                    && !d.sending
+                    && !self.machines[0].data.sessions.iter().any(|s| s.id == id),
+                "{}",
+                tr("Draft changed in another window")
+            );
+            let i = identity::Identity::load(&dir)?
+                .ok_or_else(|| anyhow::anyhow!("missing identity"))?;
+            anyhow::ensure!(
+                i.main_id != id,
+                "{}",
+                tr("Choose another main conversation first")
+            );
+            let mut disk = Drafts::load(&dir)?;
+            anyhow::ensure!(
+                disk.versions.get(id) == self.blanks.versions.get(id),
+                "{}",
+                tr("Draft changed in another window")
+            );
+            if let Some(title) = title {
+                let mut next = d.clone();
+                next.session.title = title;
+                next.renamed = true;
+                *disk
+                    .get_mut(id)
+                    .ok_or_else(|| anyhow::anyhow!("missing draft"))? = next.clone();
+                disk.write(&dir)?;
+                self.blanks.versions.insert(id.to_owned(), next.version());
+                self.blanks.items[index] = next;
+            } else {
+                disk.items.retain(|d| d.session.id != id);
+                disk.write(&dir)?;
+                self.blanks.versions.remove(id);
+                self.blanks.items.remove(index);
+            }
+            Ok(())
+        })();
+        if let Err(e) = change {
+            self.error = e.to_string();
+        } else if deleting && self.host == 0 && self.id == id {
+            self.act(Do::Select(0, self.identity.main_id.clone()), win, cx);
+            self.drafts.remove(&(0, id.to_owned()));
+            self.images.remove(&(0, id.to_owned()));
+        }
+        self.act(Do::Open(Menu::Closed), win, cx);
+        true
+    }
     pub fn set_blank(&mut self, field: &str, value: String) {
         let d = self.blanks.get_mut(&self.id).unwrap();
         if d.sending {
@@ -223,6 +402,14 @@ impl Desk {
         self.persist_blanks();
     }
     pub fn start_blank(&mut self, mode: &str, text: String, cx: &mut Context<Self>) {
+        if self.personal()
+            && (self.data().personal_path.is_empty()
+                || self.data().sessions.iter().any(|s| s.id == self.id)
+                || (self.identity.main_id == self.id && self.identity.needs_review()))
+        {
+            self.error = tr("Main conversation unavailable · choose another conversation").into();
+            return;
+        }
         let d = self.blanks.get_mut(&self.id).unwrap();
         if d.sending {
             return;
@@ -245,17 +432,22 @@ impl Desk {
             images: d.images.clone(),
         };
         if !self.persist_blanks() {
+            self.blanks.get_mut(&self.id).unwrap().sent = None;
             return;
         }
         if self.links[self.host].try_send(Intent::Call(req)).is_ok() {
             self.blanks.get_mut(&self.id).unwrap().sending = true;
         } else {
+            self.blanks.get_mut(&self.id).unwrap().sent = None;
             self.error = tr("Offline · request not sent").into();
         }
     }
     // A snapshot is proof of publication even when Start's reply was lost.
     // Never steal focus on a late acknowledgement, or discard newer edits.
     pub fn reconcile(&mut self, n: usize, win: &mut Window, cx: &mut Context<Self>) {
+        if n == 0 {
+            self.sync_identity();
+        }
         let data = &self.machines[n].data;
         let host = identity(&self.hosts[n]);
         let mut promote = None;
@@ -269,16 +461,39 @@ impl Desk {
             }
             d.resolve(data);
             let id = &d.session.id;
-            if !data.sessions.iter().any(|s| s.id == *id) {
+            let Some(session) = data.sessions.iter().find(|s| s.id == *id) else {
+                return true;
+            };
+            if (d.session.personal && n != 0) || session.personal != d.session.personal {
                 return true;
             }
-            dirty = true;
-            if d.sent.as_ref() != Some(&d.fingerprint()) {
+            if d.sent.as_ref() != Some(&d.fingerprint())
+                && (!d.text.is_empty() || !d.images.is_empty())
+            {
+                if d.session.personal
+                    && let Err(e) = self.replies.keep(session, d)
+                {
+                    self.error = format!("{}: {e}", tr("Could not save preferences"));
+                    return true;
+                }
                 self.drafts
                     .insert((n, id.clone()), std::mem::take(&mut d.text));
                 self.images
                     .insert((n, id.clone()), std::mem::take(&mut d.images));
             }
+            if d.session.personal
+                && d.sent.is_some()
+                && d.renamed
+                && !d.session.title.is_empty()
+                && session.title != d.session.title
+            {
+                let _ = self.links[n].try_send(Intent::Call(Request::Change {
+                    id: id.clone(),
+                    field: "title".into(),
+                    value: d.session.title.clone(),
+                }));
+            }
+            dirty = true;
             if self.host == n && self.id == *id {
                 promote = Some((id.clone(), d.sending));
             }
@@ -338,7 +553,7 @@ mod tests {
         let id = d.session.id.clone();
         Drafts {
             items: vec![d],
-            read_only: false,
+            ..Default::default()
         }
         .save(tmp.path())?;
         let mut loaded = Drafts::load(tmp.path())?;
@@ -356,6 +571,44 @@ mod tests {
         assert_ne!(d.sent, Some(d.fingerprint()));
         assert_eq!(d.images.len(), 1);
         assert!(!tmp.path().join("sessions").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn losing_window_keeps_a_single_unsent_recovery_draft() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        let host = Host::default();
+        let mut main = Draft::new(&host, "/p".into(), &Snapshot::default());
+        main.session.personal = true;
+        let id = main.session.id.clone();
+        let mut winner = Drafts {
+            items: vec![main],
+            ..Default::default()
+        };
+        winner.save(dir)?;
+        let mut other = Drafts::load(dir)?;
+        let d = winner.get_mut(&id).unwrap();
+        d.text = "sent".into();
+        d.sent = Some(d.fingerprint());
+        d.failed("disconnected");
+        assert!(d.sent.is_some());
+        winner.save(dir)?;
+        for text in ["another", "another message"] {
+            let d = other.get_mut(&id).unwrap();
+            d.text = text.into();
+            d.sent = Some(d.fingerprint());
+            assert!(other.save(dir).is_err());
+        }
+        let saved = Drafts::load(dir)?;
+        assert_eq!(saved.personal(&host).count(), 2);
+        assert_eq!(saved.find(&id).unwrap().text, "sent");
+        let unsent = saved.personal(&host).find(|d| d.session.id != id).unwrap();
+        assert_eq!(unsent.text, "another message");
+        assert!(unsent.sent.is_none());
+        winner.items.clear();
+        winner.save(dir)?;
+        assert_eq!(Drafts::load(dir)?.personal(&host).count(), 1);
         Ok(())
     }
 }

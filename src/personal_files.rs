@@ -14,6 +14,11 @@ use std::{
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
+mod memory;
+pub use memory::{
+    MemoryFile, MemoryList, delete_memory, list_memory, read_memory, save_memory, undo_memory,
+};
+
 const RULES: &str = r#"# Personal Agent
 
 You are the user's personal agent. Adapt to their language and preferences. Personal conversations have independent histories but share this directory on this host.
@@ -132,10 +137,18 @@ fn read(file: &Path, max: usize) -> Result<String> {
         m.is_file() && m.len() <= max as u64,
         "invalid or oversized file"
     );
+    let mut options = fs::File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Do not follow a last-minute substitution of a link or block on a FIFO.
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let input = options.open(file)?;
+    ensure!(input.metadata()?.is_file(), "invalid file");
     let mut text = String::new();
-    fs::File::open(file)?
-        .take(max as u64 + 1)
-        .read_to_string(&mut text)?;
+    input.take(max as u64 + 1).read_to_string(&mut text)?;
     ensure!(text.len() <= max, "oversized file");
     Ok(text)
 }
@@ -145,6 +158,9 @@ pub struct Snapshot {
     files: BTreeMap<PathBuf, String>,
     skipped: BTreeSet<PathBuf>,
     truncated: bool,
+    // Keep the shared lock through execution and the final scan, so an edit
+    // in another window isn't reported as the agent's own memory change.
+    _turn: Option<memory::Guard>,
 }
 
 impl Snapshot {
@@ -160,6 +176,14 @@ fn markdown(path: &Path) -> bool {
 
 pub fn capture(path: &str) -> Snapshot {
     let root = Path::new(path);
+    let turn = memory::lock(root, false).ok();
+    Snapshot {
+        _turn: turn,
+        ..scan(root, false)
+    }
+}
+
+fn scan(root: &Path, managed: bool) -> Snapshot {
     let mut result = Snapshot::default();
     let mut pending = vec![PathBuf::new()];
     let mut budget = MAX_TOTAL;
@@ -189,6 +213,9 @@ pub fn capture(path: &str) -> Snapshot {
             if name.to_str().is_none() || relative.as_os_str().len() > 1024 {
                 continue;
             }
+            if managed && !memory::in_scope(&relative) {
+                continue;
+            }
             let Ok(Some(m)) = metadata(&entry.path()) else {
                 result.skipped.insert(relative);
                 continue;
@@ -201,6 +228,10 @@ pub fn capture(path: &str) -> Snapshot {
                     pending.push(relative);
                 }
             } else if markdown(&relative) {
+                if managed && !memory::regular(&m) {
+                    result.skipped.insert(relative);
+                    continue;
+                }
                 match read(&entry.path(), budget.min(MAX_FILE)) {
                     Ok(text) => {
                         budget -= text.len();
@@ -261,7 +292,7 @@ fn reserve(dir: &Path, count: usize) -> Result<()> {
 }
 
 pub fn changes(path: &str, before: Snapshot) -> Vec<Value> {
-    let after = capture(path);
+    let after = scan(Path::new(path), false);
     // Never infer creation/deletion from an unreadable or truncated scan.
     let mut updates = Vec::new();
     for relative in before.files.keys().chain(
@@ -315,19 +346,28 @@ pub fn changes(path: &str, before: Snapshot) -> Vec<Value> {
     updates
         .into_iter()
         .filter_map(|(backup, diff)| {
-            let key = Uuid::new_v4().simple().to_string();
-            let mut temp = NamedTempFile::new_in(&dir).ok()?;
-            serde_json::to_writer(&mut temp, &backup).ok()?;
-            temp.persist_noclobber(dir.join(&key)).ok()?;
+            let key = record(&dir, &backup).ok()?;
             Some(json!({"path":backup.relative,"diff":diff,"undo":key}))
         })
         .collect()
 }
 
+fn record(dir: &Path, backup: &Backup) -> Result<String> {
+    let key = Uuid::new_v4().simple().to_string();
+    let mut temp = NamedTempFile::new_in(dir)?;
+    serde_json::to_writer(&mut temp, backup)?;
+    temp.persist_noclobber(dir.join(&key))?;
+    Ok(key)
+}
+
 pub fn undo(path: &str, key: &str) -> Result<()> {
+    revert(Path::new(path), key, false)
+}
+
+fn revert(root: &Path, key: &str, managed: bool) -> Result<()> {
     ensure!(valid(key), "invalid undo key");
+    let _lock = memory::lock(root, true)?;
     let _guard = BACKUPS.lock().unwrap();
-    let root = Path::new(path);
     let record = archive(root)?.join(key);
     let backup: Backup =
         serde_json::from_str(&read(&record, MAX_FILE * 7).context("undo unavailable or expired")?)?;
@@ -340,10 +380,35 @@ pub fn undo(path: &str, key: &str) -> Result<()> {
             && !relative.to_string_lossy().contains(':'),
         "invalid undo path"
     );
+    if managed {
+        ensure!(
+            memory::in_scope(&relative)
+                && (relative != Path::new("MEMORY.md") || backup.before.is_some()),
+            "invalid memory backup"
+        );
+    }
+    apply(
+        root,
+        &relative,
+        backup.after_hash.as_deref(),
+        backup.before.as_deref(),
+        managed,
+    )?;
+    fs::remove_file(record)?;
+    Ok(())
+}
+
+fn apply(
+    root: &Path,
+    relative: &Path,
+    expected: Option<&str>,
+    text: Option<&str>,
+    managed: bool,
+) -> Result<()> {
     let mut parent = root.to_owned();
     for part in relative.parent().context("invalid path")?.components() {
         parent.push(part);
-        if backup.after_hash.is_none() {
+        if expected.is_none() {
             directory(&parent)?;
         } else {
             ensure!(
@@ -354,13 +419,16 @@ pub fn undo(path: &str, key: &str) -> Result<()> {
     }
     let target = root.join(relative);
     let mut staged = None;
-    if let Some(text) = backup.before {
+    if let Some(text) = text {
         ensure!(text.len() <= MAX_FILE, "oversized backup");
         let mut temp = NamedTempFile::new_in(parent)?;
         temp.write_all(text.as_bytes())?;
         staged = Some(temp);
     }
-    if let Some(hash) = backup.after_hash {
+    if let Some(hash) = expected {
+        if managed {
+            memory::check(root, relative)?;
+        }
         ensure!(
             crate::context::fingerprint(&read(&target, MAX_FILE)?) == hash,
             "file changed since this update; refusing to overwrite it"
@@ -375,7 +443,6 @@ pub fn undo(path: &str, key: &str) -> Result<()> {
             .context("invalid backup")?
             .persist_noclobber(target)?;
     }
-    fs::remove_file(record)?;
     Ok(())
 }
 

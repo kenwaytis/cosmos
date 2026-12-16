@@ -1525,6 +1525,168 @@ fn is_personal(body: &Value) -> bool {
         .iter()
         .any(|t| t["function"]["name"] == "discover")
 }
+fn emit(index: usize, key: &str, messages: &[&str]) -> Value {
+    let messages: Vec<_> = messages.iter().map(|text| json!({"text":text})).collect();
+    tool_call(index, "emit_chat", json!({"key":key,"messages":messages}))
+}
+fn delivered(snapshot: &cosmos_agent::Snapshot) -> Vec<(i64, Vec<String>)> {
+    snapshot
+        .entries
+        .iter()
+        .filter_map(|e| Some((e.id, cosmos_agent::chat_messages(e)?)))
+        .collect()
+}
+#[test]
+fn personal_chat_commits_once_and_replays_only_on_selected_path() {
+    let (mut lab, listener) = ask_lab();
+    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
+    let id = lab.run(&["run", "--personal", "--detach", "hello"]);
+    let messages = ["消息A\n\n完整段落", "消息B"];
+    let initial = personal_step(&listener, |b| {
+        assert!(b["tools"].to_string().contains("emit_chat"));
+        assert!(
+            b["messages"][0]
+                .to_string()
+                .contains("Cosmos personal communication")
+        );
+        json!({"content":"intro","tool_calls":[emit(0,"one",&messages),emit(1,"one",&messages),emit(2,"one",&["conflict"])]})
+    });
+    personal_step(&listener, |b| {
+        assert_eq!(b["tools"], initial["tools"]);
+        assert_eq!(b["messages"][0], initial["messages"][0]);
+        let history = b["messages"].as_array().unwrap();
+        let tools = &history[history.len() - 3..];
+        assert_eq!(tools[0]["content"], tools[1]["content"]);
+        assert!(!tools[0]["content"].to_string().contains("消息"));
+        assert!(tools[2]["content"].to_string().contains("already used"));
+        json!({"tool_calls":[emit(0,"two",&["goodbye"])]})
+    });
+    let output = lab.run(&["watch", &id]);
+    for needle in ["消息A", "消息B", "goodbye"] {
+        assert_eq!(output.matches(needle).count(), 1);
+        assert_eq!(lab.run(&["export", &id]).matches(needle).count(), 1);
+    }
+    let snap = lab.snapshot(&id);
+    let expected = delivered(&snap);
+    assert_eq!(expected.len(), 2);
+    assert_eq!(expected[0].1, messages);
+    let result = expected[0].0;
+    let search = lab.relay(json!({"op":"search","query":"消息"}));
+    assert_eq!(search.hits.len(), 2);
+    for (ordinal, (_, hit)) in search.hits.iter().enumerate() {
+        assert_eq!(hit.id, result);
+        assert_eq!(hit.data["chat_ordinal"], ordinal);
+    }
+    let tree = lab.relay(json!({"op":"tree","id":id}));
+    assert!(
+        tree.tree
+            .iter()
+            .any(|n| n.id == result && n.preview.contains("消息B"))
+    );
+    let cursor = snap.sessions[0].last;
+    lab.server.kill().unwrap();
+    lab.server.wait().unwrap();
+    lab.server = Lab::serve(&lab.dir);
+    assert_eq!(delivered(&lab.snapshot(&id)), expected);
+    for (node, count) in [(result - 1, 0), (result, 1), (tree.head, 2)] {
+        assert!(
+            lab.relay(json!({"op":"jump","id":id,"node":node}))
+                .error
+                .is_empty()
+        );
+        let sync = lab
+            .relay(json!({"op":"sync","id":id,"after":cursor,"revision":0}))
+            .snapshot
+            .unwrap();
+        assert!(sync.reset);
+        assert_eq!(delivered(&sync), expected[..count]);
+    }
+    lab.run(&["send", &id, "another"]);
+    personal_step(&listener, |b| {
+        assert_eq!(b["messages"].to_string().matches("goodbye").count(), 1);
+        json!({"tool_calls":[emit(0,"one",&["reused"])]})
+    });
+    lab.run(&["watch", &id]);
+    assert_eq!(delivered(&lab.snapshot(&id)).len(), 3);
+}
+
+#[test]
+fn personal_chat_stop_between_committed_calls_cannot_publish_the_rest() {
+    let (lab, listener) = ask_lab();
+    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
+    let id = lab.run(&["run", "--personal", "--detach", "hello"]);
+    personal_step(&listener, |_| {
+        json!({"tool_calls":[
+            emit(0,"before",&["published"]),question_call(1,json!([{"question":"continue?"}])),
+            emit(2,"after",&["unpublished"])
+        ]})
+    });
+    wait_question(&lab, &id, 4);
+    let snap = lab.snapshot(&id);
+    assert_eq!(delivered(&snap), [(6, vec!["published".to_owned()])]);
+    lab.run(&["stop", &id]);
+    let start = Instant::now();
+    loop {
+        let stopped = lab.snapshot(&id);
+        assert_eq!(delivered(&stopped), delivered(&snap));
+        if stopped.sessions[0].state == "stopped" {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10));
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        lab.relay(json!({"op":"search","query":"unpublished"}))
+            .hits
+            .is_empty()
+    );
+}
+
+#[test]
+fn personal_chat_steering_rekeys_deliveries_and_preserves_followup_order() {
+    let (lab, listener) = ask_lab();
+    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
+    let id = lab.run(&["run", "--personal", "--detach", "start"]);
+    personal_step(&listener, |_| {
+        json!({"tool_calls":[
+            question_call(0,json!([{"question":"continue?"}])),emit(1,"key",&["before steering"])
+        ]})
+    });
+    wait_question(&lab, &id, 3);
+    lab.run(&["send", &id, "later"]);
+    lab.run(&["send", &id, "--steer", "steer now"]);
+    let cursor = lab.snapshot(&id).sessions[0].last;
+    assert!(
+        lab.relay(json!({"op":"answer","id":id,"node":3,"answers":[{"custom":"yes"}]}))
+            .error
+            .is_empty()
+    );
+    personal_step(&listener, |b| {
+        assert_eq!(
+            b["messages"].as_array().unwrap().last().unwrap()["content"],
+            "steer now"
+        );
+        let delta = lab
+            .relay(json!({"op":"sync","id":id,"after":cursor,"revision":0}))
+            .snapshot
+            .unwrap();
+        assert!(!delta.reset);
+        assert_eq!(delivered(&delta), [(6, vec!["before steering".to_owned()])]);
+        json!({"tool_calls":[emit(0,"key",&["after steering"])]})
+    });
+    personal_step(&listener, |b| {
+        assert_eq!(
+            b["messages"].as_array().unwrap().last().unwrap()["content"],
+            "later"
+        );
+        json!({"tool_calls":[emit(0,"key",&["after followup"])]})
+    });
+    lab.run(&["watch", &id]);
+    let snap = lab.snapshot(&id);
+    assert_eq!(delivered(&snap).len(), 3);
+    assert!(snap.queue.is_empty());
+}
+
 #[test]
 fn personal_delegation_is_one_way_and_freezes_at_first_idle() {
     let (mut lab, listener) = ask_lab();
@@ -1608,7 +1770,7 @@ fn personal_delegation_is_one_way_and_freezes_at_first_idle() {
     personal_step(&listener, |b| {
         assert!(is_personal(b));
         assert!(b["messages"].to_string().contains("DELIVERED"));
-        json!({"content":"reported"})
+        json!({"tool_calls":[emit(0,"report", &["reported", "DELIVERED"])]})
     });
     lab.run(&["watch", &home]);
     lab.run(&["send", dev, "unrelated"]);
@@ -1622,6 +1784,8 @@ fn personal_delegation_is_one_way_and_freezes_at_first_idle() {
     assert!(s.tasks.iter().all(|t| t.result == "DELIVERED"));
     assert_eq!(s.tasks.iter().filter(|t| t.notified).count(), 1);
     assert_eq!(s.entries.iter().filter(|e| e.kind == "wake").count(), 1);
+    assert_eq!(delivered(&s).len(), 1);
+    assert_eq!(delivered(&s)[0].1, ["reported", "DELIVERED"]);
     assert_eq!(s.sessions.iter().filter(|s| s.personal).count(), 1);
     assert!(s.sessions.iter().all(|s| s.state == "idle"));
 }
@@ -1658,9 +1822,20 @@ fn home_role_is_explicit_and_group_observation_does_not_message_projects() {
     let ordinary = lab.run(&["run", "--detach", "--path", &s.personal_path, "normal"]);
     personal_step(&listener, |b| {
         assert!(!is_personal(b));
+        assert!(!b.to_string().contains("emit_chat"));
+        json!({"tool_calls":[emit(0,"forged", &["not a personal session"])]})
+    });
+    personal_step(&listener, |b| {
+        assert!(
+            b["messages"].as_array().unwrap().last().unwrap()["content"]
+                .as_str()
+                .unwrap()
+                .starts_with("Error:")
+        );
         json!({"content":"normal"})
     });
     lab.run(&["watch", &ordinary]);
+    assert!(delivered(&lab.snapshot(&ordinary)).is_empty());
     assert!(
         lab.snapshot(&ordinary)
             .sessions

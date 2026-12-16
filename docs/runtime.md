@@ -125,9 +125,15 @@ GPUI / CLI ──协议 4── 本机 IPC 或 SSH relay ── Host Engine
 - `cargo test --locked`：87 通过，1 个原生测试默认忽略；单独 `cargo test --locked --bin cosmos-desktop` 28 通过，另以 `native_windows_keep -- --ignored --test-threads=1` 运行该探针通过。`cargo clippy --locked --all-targets -- -D warnings`、Windows release、Linux x86_64 和 aarch64 musl Host 交叉构建通过。Linux x86_64 包中二进制实际运行过；ARM64 仅构建，macOS 未构建。安装器未覆盖安装到用户系统。正式预发行构建结果另见 [Actions](https://github.com/kenwaytis/cosmos/actions/workflows/ci.yml)。
 - 重跑最小实机切换测试：对已配置的专用 `COSMOS_HOME` 执行 `python scripts/runtime-smoke.py <cosmos可执行文件> <可信测试工作区> --routes <Cell路由> agent:codex/ agent:claude/ agent:pi/ <Cell路由>`。需要登录、会产生模型费用和真实会话；脚本不自动授予工具权限。最终候选的 5 轮和兄弟分支检查均通过。
 
+## v0.8.2 · 对话消息与结果
+
+个人会话单独加载 `Cosmos personal communication`。名字和回复偏好按上下文指纹更新，不传主题、头像或其他桌面状态。仅 Cell 个人会话提供 `emit_chat({key,messages:[{text}]})`：每组 1–4 条，key 最长 96 字节，单条最长 4096 字节，按 UTF-8 计。单条长文、代码和表格可直接用普通正文。原生执行器仍可输出普通正文。
+
+一次纯消息调用成功即结束该次生成，不再请求一句结束语。混合其他工具时继续执行，可在工作中提交阶段性消息。只呈现已提交的真实结果，流式参数、失败、撤销前尚未执行的调用及幂等重复不生成气泡。停止不会撤回已提交内容。跨项目跟进仍用原有唤醒机制，可能产生后续模型费用；收到问题或任务空闲不等于验收成功。没有定时模拟进度或自动拆句。
+
 ## v0.8.0 · Personal Agent
 
-**个人身份属于本机 profile，委托属于一次任务，开发会话不属于另一个 Agent。** `cosmos run --personal '…'` 和桌面 Home 都发送 `Start {personal:true,…}`。Host 选择 `COSMOS_HOME/personal/`，写入会话头；普通 `Start`、`new`、任何 Peer 创建均不能靠路径或模型推断角色。旧会话默认普通。每次实际执行仍由 `Registry` 冻结 Cell / Pi / Codex / Claude 路由，复用队列、审批、持久化、树和原生游标。个人草稿在首发前不产生会话。
+**个人身份属于本机 profile，委托属于一次任务，开发会话不属于另一个 Agent。** `cosmos run --personal '…'` 和桌面 Cosmos 个人对话首发都发送 `Start {personal:true,…}`。Host 选择 `COSMOS_HOME/personal/`，写入会话头；普通 `Start`、`new`、任何 Peer 创建均不能靠路径或模型推断角色。旧会话默认普通。每次实际执行仍由 `Registry` 冻结 Cell / Pi / Codex / Claude 路由，复用队列、审批、持久化、树和原生游标。个人草稿在首发前不产生会话。
 
 ### 授权与发现
 

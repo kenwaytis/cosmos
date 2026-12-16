@@ -1,0 +1,493 @@
+//! Personal conversation surface. List indices always address Timeline.rows,
+//! including while a draft is being replaced by its journal record.
+use super::*;
+use crate::timeline::Row;
+use chrono::{DateTime, Local};
+
+fn local(ms: i64) -> Option<DateTime<Local>> {
+    DateTime::from_timestamp_millis(ms)
+        .filter(|_| ms > 0)
+        .map(|v| v.with_timezone(&Local))
+}
+
+fn separator(prev: Option<i64>, at: i64) -> Option<String> {
+    let now = local(at)?;
+    let previous = prev.and_then(local);
+    if previous.is_none_or(|v| v.date_naive() != now.date_naive()) {
+        return Some(now.format("%Y-%m-%d   %H:%M").to_string());
+    }
+    (at.abs_diff(prev?) >= 15 * 60_000).then(|| clock(at))
+}
+
+fn quote(text: &str) -> String {
+    format!("> {}\n\n", clip(&single_line(text), 180))
+}
+
+fn wide(text: &str) -> bool {
+    text.len() > 1800
+        || text.contains("```")
+        || text.contains("~~~")
+        || text
+            .lines()
+            .any(|line| line.contains('|') && line.contains("---"))
+}
+
+fn side(row: &Row, s: &Snapshot) -> Option<bool> {
+    match row.part {
+        Part::Chat { .. } => Some(false),
+        Part::Body(_) => match row.entry(s)?.kind.as_str() {
+            "user" => Some(true),
+            "assistant" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+impl Desk {
+    fn connected(&self, ix: usize) -> bool {
+        let s = self.data();
+        let rows = &self.timeline.rows;
+        if ix == 0 || ix >= rows.len() || self.timeline.unread == Some(ix) {
+            return false;
+        }
+        let prev = &rows[ix - 1];
+        let cur = &rows[ix];
+        let Some(user) = side(cur, s) else {
+            return false;
+        };
+        if side(prev, s) != Some(user) {
+            return false;
+        }
+        let a = prev.entry(s).unwrap();
+        let b = cur.entry(s).unwrap();
+        a.at.abs_diff(b.at) < 5 * 60_000
+            && separator(Some(a.at), b.at).is_none()
+            && self.timeline.tasks(s, a).next().is_none()
+    }
+
+    pub(super) fn chat_item(&self, ix: usize, cx: &Context<Self>) -> AnyElement {
+        let s = self.data();
+        let rows = &self.timeline.rows;
+        let Some(r) = rows.get(ix) else {
+            return div().into_any_element();
+        };
+        let p = cx.ink();
+        let e = r.entry(s);
+        let prev = ix.checked_sub(1).and_then(|i| rows.get(i));
+        let stamp = e.and_then(|e| separator(prev.and_then(|r| r.entry(s)).map(|e| e.at), e.at));
+        let grouped = self.connected(ix);
+        let compact = grouped
+            || matches!(r.part, Part::Work(_) | Part::Pending)
+            || (side(r, s) == Some(false) && prev.is_some_and(|v| matches!(v.part, Part::Work(_))));
+        let mut item = col()
+            .min_w_0()
+            .w_full()
+            .max_w(px(880.))
+            .px(px(28.))
+            .overflow_hidden()
+            .pt(px(if ix == 0 {
+                96.
+            } else if compact && stamp.is_none() {
+                5.
+            } else {
+                21.
+            }))
+            .when(ix + 1 == rows.len(), |d| d.pb(px(20.)))
+            .when_some(stamp, |d, time| {
+                d.child(
+                    row()
+                        .justify_center()
+                        .mb(px(21.))
+                        .child(label(time, p.foreground.muted)),
+                )
+            })
+            .when(self.timeline.unread == Some(ix), |d| {
+                let rule = || grow().h(px(1.)).bg(p.border.default);
+                d.child(
+                    row()
+                        .mb_3()
+                        .gap_3()
+                        .child(rule())
+                        .child(label(tr("Unread messages"), p.accent.text))
+                        .child(rule()),
+                )
+            });
+        item = match &r.part {
+            Part::Body(range) => {
+                let e = e.unwrap();
+                let text = &e.text[range.clone()];
+                let body = if let Some(changes) = task_cards::memory_changes(e) {
+                    self.memory_notice(item, ix, changes, cx)
+                } else if side(r, s).is_some() {
+                    item.child(self.bubble(ix, e, text, cx))
+                } else {
+                    // Preserve source attribution, errors, and wake/task notices.
+                    self.message(item, ix, e, text, cx)
+                };
+                body.children(self.timeline.tasks(s, e).map(|t| self.task_card(t, cx)))
+            }
+            Part::Chat { text, .. } => item.child(self.bubble(ix, e.unwrap(), text, cx)),
+            Part::Work(group) => self.work(item, ix, group, cx),
+            Part::Tool { .. } => {
+                let tool = self.timeline.tool(ix, s, self.running_chat());
+                let card = col()
+                    .min_w_0()
+                    .max_w_full()
+                    .rounded(px(20.))
+                    .p_3()
+                    .bg(p.surface.subtle)
+                    .child(self.activity_row(
+                        ix,
+                        I::MessageSquare,
+                        title(
+                            tr("Question"),
+                            if self.expanded(ix) { "" } else { tool.preview },
+                        ),
+                        tool.phase,
+                        cx,
+                    ))
+                    .when(self.expanded(ix), |d| {
+                        d.child(self.tool_details(ix, r, tool, cx))
+                    });
+                item.child(card)
+            }
+            Part::Pending => item.child(self.typing(cx)),
+            Part::Thought(_) => unreachable!("personal thought is projected as work"),
+        };
+        row()
+            .w_full()
+            .min_w_0()
+            .justify_center()
+            .overflow_hidden()
+            .child(item)
+            .into_any_element()
+    }
+
+    fn running_chat(&self) -> bool {
+        self.current().is_some_and(|v| v.state == "running") && self.machines[self.host].online
+    }
+
+    fn typing(&self, cx: &Context<Self>) -> Div {
+        let sweep = self.sweep.clone();
+        let active = self.running_chat();
+        let dots = canvas(
+            |_, _, _| (),
+            move |bounds, _, win, cx| {
+                if bounds.is_empty() || !win.content_mask().bounds.intersects(&bounds) {
+                    return;
+                }
+                let t = if active && !cx.reduce_motion() {
+                    sweep.phase(win, cx)
+                } else {
+                    0.
+                };
+                for i in 0..3 {
+                    let phase = (t - i as f32 * 0.18) * std::f32::consts::TAU;
+                    let strength = 0.65 + 0.35 * phase.cos();
+                    let color = cx.ink().foreground.muted.opacity(strength);
+                    let dot = Bounds::new(
+                        bounds.origin + point(px(i as f32 * 10.), px(0.)),
+                        size(px(6.), px(6.)),
+                    );
+                    win.paint_quad(fill(dot, color).corner_radii(px(3.)));
+                }
+            },
+        )
+        .w(px(26.))
+        .h(px(6.));
+        row()
+            .gap_2()
+            .child(
+                row()
+                    .rounded_full()
+                    .px(px(17.))
+                    .py(px(14.))
+                    .bg(cx.ink().surface.subtle)
+                    .child(dots),
+            )
+            .child(label(tr("Typing…"), cx.ink().foreground.muted))
+    }
+
+    fn work(&self, item: Div, ix: usize, group: &[Row], cx: &Context<Self>) -> Div {
+        let s = self.data();
+        let p = cx.ink();
+        let open = self.expanded(ix);
+        let running = self.running_chat();
+        let phase = |r: &Row| match r.part {
+            Part::Tool { .. } => self.timeline.row_tool(r, s, running).phase,
+            Part::Thought(_)
+                if self
+                    .timeline
+                    .rows
+                    .get(ix + 1)
+                    .is_some_and(|next| next.source == r.source) =>
+            {
+                Phase::Done
+            }
+            _ => r.phase(s),
+        };
+        let active = running
+            && group
+                .iter()
+                .any(|r| matches!(phase(r), Phase::Active | Phase::Waiting));
+        let failed = group.iter().any(|r| phase(r) == Phase::Failed);
+        if active
+            && group.iter().all(|r| {
+                matches!(r.part, Part::Tool { result: None, .. })
+                    && self.timeline.row_tool(r, s, running).name == "emit_chat"
+            })
+        {
+            return item.child(self.typing(cx));
+        }
+        let mut summary = tr(if active {
+            "Working"
+        } else if failed {
+            "Failed"
+        } else if group.iter().any(|r| phase(r) == Phase::Cancelled) {
+            "Cancelled"
+        } else if group.iter().any(|r| phase(r) == Phase::Unknown) {
+            "Result unknown"
+        } else if group.iter().any(|r| matches!(r.part, Part::Body(_))) {
+            "Context summary"
+        } else {
+            "Activity"
+        })
+        .to_owned();
+        if let Some(r) = group
+            .iter()
+            .rev()
+            .find(|r| matches!(r.part, Part::Tool { .. }))
+        {
+            let name = self.timeline.row_tool(r, s, running).name;
+            if matches!(
+                name,
+                "shell" | "read" | "write" | "edit" | "web_search" | "web_fetch"
+            ) {
+                summary = title(&summary, tool_name(name).1);
+            }
+        }
+        if group.len() > 1 {
+            summary.push_str(&format!(" · {}", group.len()));
+        }
+        let pill = click(("work", ix), Do::ToggleTool(ix), cx)
+            .min_w_0()
+            .max_w_full()
+            .gap_2()
+            .rounded_full()
+            .px(px(13.))
+            .py(px(7.))
+            .border_1()
+            .border_color(p.border.default)
+            .text_size(px(13.))
+            .text_color(if failed {
+                p.status.error
+            } else {
+                p.accent.text
+            })
+            .hover(move |d| d.bg(p.interaction.hover))
+            .child(glyph(
+                if active {
+                    I::Orbit
+                } else if failed {
+                    I::CircleAlert
+                } else {
+                    I::Activity
+                },
+                14.,
+            ))
+            .when_else(
+                active,
+                |d| d.w(px(176.)).child(self.sweep.label(summary.clone(), true)),
+                |d| d.child(summary.clone()),
+            )
+            .child(glyph(
+                if open {
+                    I::ChevronDown
+                } else {
+                    I::ChevronRight
+                },
+                14.,
+            ));
+        let mut item = item.child(row().child(pill));
+        if !open {
+            return item;
+        }
+        for (sub, r) in group.iter().enumerate() {
+            let details = match &r.part {
+                Part::Body(range) => {
+                    let e = r.entry(s).unwrap();
+                    self.message(col().min_w_0(), ix, e, &e.text[range.clone()], cx)
+                }
+                Part::Thought(range) => {
+                    let text =
+                        &r.entry(s).unwrap().data["reasoning"].as_str().unwrap()[range.clone()];
+                    self.details(cx)
+                        .child(self.copy_header(ix, "thought", "Thinking", text, cx))
+                        .child(self.markdown(ix, &format!("work-thought-{sub}"), text, cx))
+                }
+                Part::Tool { .. } => {
+                    let tool = self.timeline.row_tool(r, s, running);
+                    let (_, name) = tool_name(tool.name);
+                    col()
+                        .min_w_0()
+                        .child(
+                            label(
+                                title(name, tool.preview),
+                                if tool.phase == Phase::Failed {
+                                    p.status.error
+                                } else {
+                                    p.foreground.secondary
+                                },
+                            )
+                            .truncate(),
+                        )
+                        .child(self.tool_details(ix, r, tool, cx))
+                }
+                _ => unreachable!(),
+            };
+            item = item.child(details.id(format!("work-body-{ix}-{sub}")).mt_2());
+        }
+        item
+    }
+
+    fn bubble(&self, ix: usize, e: &Entry, text: &str, cx: &Context<Self>) -> Div {
+        let p = cx.ink();
+        let user = e.kind == "user";
+        let full = wide(text);
+        let image = matches!(&self.timeline.rows[ix].part, Part::Body(range) if range.start == 0)
+            && e.data["images"].as_array().is_some_and(|v| !v.is_empty());
+        let picture = image && text.is_empty();
+        let before = self.connected(ix);
+        let after = self.connected(ix + 1);
+        let mut bubble = col()
+            .min_w_0()
+            .overflow_hidden()
+            .rounded(px(20.))
+            .when(!full, |d| d.max_w(relative(0.8)))
+            .when(full, |d| d.w_full())
+            .when(before && user, |d| d.rounded_tr(px(7.)))
+            .when(before && !user, |d| d.rounded_tl(px(7.)))
+            .when(after && user, |d| d.rounded_br(px(7.)))
+            .when(after && !user, |d| d.rounded_bl(px(7.)))
+            .when(!picture, |d| {
+                d.px(px(if full { 24. } else { 16. }))
+                    .py(px(if full { 20. } else { 11. }))
+                    .bg(if user {
+                        p.accent.subtle
+                    } else {
+                        p.surface.subtle
+                    })
+            })
+            .text_size(px(15.))
+            .line_height(px(24.))
+            .gap_2();
+        if image {
+            bubble = self.attachments(bubble, e, cx);
+        }
+        if !text.is_empty() {
+            let key = match self.timeline.rows[ix].part {
+                Part::Chat { ordinal, .. } => format!("chat-{}-{ordinal}", e.id),
+                _ => "chat".into(),
+            };
+            bubble = bubble.child(self.markdown(ix, &key, text, cx));
+        }
+        let actions = self.chat_actions(ix, e, text, cx);
+        row()
+            .group("chat-row")
+            .min_w_0()
+            .w_full()
+            .gap_1()
+            .when(user, |d| d.flex_row_reverse())
+            .when(full, |d| d.flex_col().items_end())
+            .child(bubble)
+            .child(actions)
+    }
+
+    fn chat_actions(&self, ix: usize, e: &Entry, text: &str, cx: &Context<Self>) -> Div {
+        let mut actions = row()
+            .flex_shrink_0()
+            .invisible()
+            .group_hover("chat-row", |d| d.visible());
+        if !text.is_empty() {
+            let reply = quote(text);
+            actions = actions
+                .child(
+                    row()
+                        .id(("reply", ix))
+                        .size(px(27.))
+                        .justify_center()
+                        .cursor_pointer()
+                        .rounded_md()
+                        .text_color(cx.ink().foreground.secondary)
+                        .hover(|d| d.bg(cx.ink().interaction.hover))
+                        .child(glyph(I::Reply, 15.))
+                        .tooltip(|w, cx| {
+                            gpui_component::tooltip::Tooltip::new(tr("Quote reply")).build(w, cx)
+                        })
+                        .on_click(cx.listener(move |desk, _, win, cx| {
+                            if desk.editor.read(cx).is_composing() || desk.sending() {
+                                return;
+                            }
+                            desk.editor.update(cx, |editor, cx| {
+                                editor.set_selected_range(0..0, cx);
+                                editor.insert(reply.clone(), win, cx);
+                                editor.focus(win, cx);
+                            });
+                            desk.capture_reply(cx);
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    self.button(("copy", ix), I::Copy, "", Do::Copy(text.to_owned()), cx)
+                        .size(px(27.))
+                        .px_0(),
+                );
+        }
+        if e.id > 0 {
+            actions = actions.child(
+                self.button(
+                    ("fork", ix),
+                    I::GitFork,
+                    "",
+                    Do::Tree(tree::Action::Locate(e.id)),
+                    cx,
+                )
+                .size(px(27.))
+                .px_0(),
+            );
+        }
+        actions
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Local, quote, separator, wide};
+    use chrono::TimeZone;
+
+    #[test]
+    fn date_and_time_breaks_use_local_calendar_and_real_intervals() {
+        let t = Local
+            .with_ymd_and_hms(2026, 2, 1, 23, 30, 0)
+            .unwrap()
+            .timestamp_millis();
+        assert_eq!(separator(None, t).as_deref(), Some("2026-02-01   23:30"));
+        assert_eq!(separator(Some(t), t + 1000), None);
+        assert_eq!(separator(Some(t), t + 900_000).as_deref(), Some("23:45"));
+        assert_eq!(
+            separator(Some(t + 1_799_999), t + 1_800_000).as_deref(),
+            Some("2026-02-02   00:00")
+        );
+        assert_eq!(separator(None, 0), None);
+    }
+
+    #[test]
+    fn quote_is_editable_markdown_and_complex_content_can_use_the_full_column() {
+        assert_eq!(quote("hi\n!command"), "> hi !command\n\n");
+        assert!(quote(&"字".repeat(500)).len() < 200);
+        assert!(wide("a|b\n---|---\nx|y"));
+        assert!(wide("```rs\ncode\n```"));
+        assert!(!wide("hi `code`"));
+    }
+}

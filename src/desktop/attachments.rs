@@ -188,7 +188,10 @@ impl Desk {
     }
     fn append_images(&mut self, key: &Key, urls: Vec<String>) -> Result<()> {
         ensure!(!self.recalling.contains(key), "Recall in progress");
-        let blank = self.blanks.get_mut(&key.1);
+        let blank = self
+            .blanks
+            .get_mut(&key.1)
+            .filter(|d| d.on(&self.hosts[key.0]));
         let project = blank.is_some();
         let saved = match blank {
             Some(d) if d.sending => return Ok(()),
@@ -206,7 +209,11 @@ impl Desk {
             return;
         }
         self.attachments.revision += 1;
-        if let Some(d) = self.blanks.get_mut(&self.id) {
+        if let Some(d) = self
+            .blanks
+            .get_mut(&self.id)
+            .filter(|d| d.on(&self.hosts[self.host]))
+        {
             d.images.remove(index);
             self.persist_blanks();
         } else if let Some(saved) = self.images.get_mut(&(self.host, self.id.clone())) {

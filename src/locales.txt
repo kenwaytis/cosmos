@@ -655,3 +655,67 @@ Host transfer timed out|传输主机程序超时|傳輸主機程式逾時|ホス
 Update automatically when the Host is idle.|主机空闲时自动更新。|主機閒置時自動更新。|ホストが待機状態のときに自動で更新します。
 Notify me in the sidebar and wait for approval.|在侧栏提示，确认后再更新。|在側欄提示，確認後再更新。|サイドバーで通知し、承認を待ちます。
 Only show available updates here.|仅在这里显示可用更新。|僅在這裡顯示可用更新。|利用できる更新をここにだけ表示します。
+
+# Cosmos · personal conversations
+Cosmos|Cosmos|Cosmos|Cosmos
+Main conversation|主对话|主要對話|メインチャット
+Choose another main conversation first|请先指定另一个主对话|請先指定另一個主要對話|先に他のチャットをメインに設定してください
+Main conversation unavailable · choose another conversation|主对话不可用，请重新指定|主要對話無法使用，請重新指定|メインチャットを選び直してください
+Could not load personal-identity.json|无法读取 personal-identity.json|無法讀取 personal-identity.json|personal-identity.json を読み込めません
+Draft saved on another branch|草稿保存在另一条分支上|草稿已儲存於其他分支|別のブランチに下書きが保存されました
+Draft changed in another window|另一窗口修改了草稿，请重新加载|另一個視窗修改了草稿，請重新載入|別のウィンドウで下書きが変更されました
+Quote reply|引用回复|引用回覆|引用して返信
+Unread messages|以下是未读消息|以下是未讀訊息|ここから未読
+Working|正在处理|正在處理|作業中
+Typing…|正在输入…|正在輸入…|入力中…
+Activity|活动|活動|活動
+Chats|对话|對話|チャット
+Memory|记忆|記憶|メモリ
+Name and avatar|名字与形象|名字與形象|名前とアバター
+Search chats|搜索对话|搜尋對話|チャットを検索
+Earlier|更早|更早|それ以前
+New chat|新建对话|新增對話|新しいチャット
+No matching chats|没有匹配的对话|沒有符合的對話|該当するチャットはありません
+No messages yet|暂无消息|暫無訊息|まだメッセージはありません
+No project activity yet|还没有项目活动|尚無專案活動|プロジェクトの活動はまだありません
+Set as main chat|设为主对话|設為主要對話|メインに設定
+Today|今天|今天|今日
+View execution|查看执行过程|檢視執行過程|実行内容を表示
+Yesterday|昨天|昨天|昨日
+Delete memory|删除记忆|刪除記憶|メモリを削除
+Delete memory?|删除这条记忆？|刪除這條記憶？|このメモリを削除しますか？
+Deleting memory does not erase messages, summaries or backups.|删除记忆不会清除消息、摘要或备份。|刪除記憶不會清除訊息、摘要或備份。|メモリを削除しても会話・要約・バックアップは消えません。
+Edit memory|编辑记忆|編輯記憶|メモリを編集
+Loading…|正在加载…|正在載入…|読み込み中…
+Memory index|记忆索引|記憶索引|メモリ索引
+New memory|新增记忆|新增記憶|メモリを追加
+No saved memories yet|还没有保存的记忆|尚無儲存的記憶|メモリはまだありません
+Reload from disk|重新读取文件|重新讀取檔案|ファイルを再読込
+Shared across chats. These files are not chat history.|这些记忆由所有对话共享，与聊天记录分开保存。|記憶在對話間共用，與聊天記錄分開儲存。|チャット間で共有されるメモリです。会話履歴とは別に保存されます。
+Some files could not be shown.|部分文件无法显示。|部分檔案無法顯示。|一部のファイルを表示できません。
+Working notes|工作笔记|工作筆記|作業メモ
+Concise|简洁|簡潔|簡潔
+Detailed|详细|詳細|詳しく
+Follow conversation|跟随对话状态|跟隨對話狀態|会話に連動
+Identity|身份|身分|プロフィール
+Model|模型|模型|モデル
+Model and replies|模型与回复|模型與回覆|モデルと応答
+Natural|自然|自然|自然
+Preview avatar states|预览形象状态|預覽形象狀態|表情をプレビュー
+Reduce motion|减少动态效果|減少動態效果|動きを減らす
+Reply preference|回复偏好|回覆偏好|返信のスタイル
+Back to Cosmos|返回 Cosmos|返回 Cosmos|Cosmos に戻る
+Open Cosmos folder|打开 Cosmos 文件夹|開啟 Cosmos 資料夾|Cosmos フォルダーを開く
+Hi, I'm {name}.|嗨，我是 {name}。|嗨，我是 {name}。|こんにちは、{name} です。
+Tell me what's on your mind. I can also bring in the agents in your projects to help make things happen.|以后有什么想法都可以直接跟我聊。你也可以让我去找项目里的 Agent，一起把事情做出来。|以後有什麼想法都可以直接跟我聊。你也可以讓我去找專案裡的 Agent，一起把事情做出來。|思いついたことは何でも気軽に話してください。プロジェクトのエージェントと一緒に形にすることもできます。
+Message {name}…|发消息给 {name}…|傳訊息給 {name}…|{name} にメッセージ…
+Cosmos can automatically coordinate work on this Host.|Cosmos 可以自动协调此 Host 上的工作。|Cosmos 可以自動協調此 Host 上的工作。|Cosmos はこのホストで作業を自動的に調整できます。
+Personal memory is busy; retry after the current turn|记忆正在使用中，请等本轮结束后重试|記憶使用中，請在本輪結束後重試|メモリは使用中です。現在のターンの終了後に再試行してください
+invalid personal Markdown path|请填写 memory/、projects/ 或 notes/ 下的 Markdown 文件路径|請填寫 memory/、projects/ 或 notes/ 下的 Markdown 檔案路徑|memory/、projects/、notes/ 内の Markdown パスを指定してください
+no changes|没有改动|沒有變更|変更はありません
+Checking project results…|正在核对项目结果…|正在核對專案結果…|プロジェクトの結果を確認中…
+file changed; reload before editing|文件已变化，请重新读取后再编辑|檔案已變更，請重新讀取後編輯|ファイルが更新されました。再読み込みしてください
+oversized memory file|记忆文件过大|記憶檔案過大|メモリファイルが大きすぎます
+file already exists|文件已存在|檔案已存在|ファイルはすでに存在します
+the memory index can only be edited|记忆索引只支持编辑|記憶索引僅能編輯|メモリ索引は編集のみ可能です
+Could not load personal-replies.json|无法读取 personal-replies.json|無法讀取 personal-replies.json|personal-replies.json を読み込めません

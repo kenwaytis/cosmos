@@ -7,6 +7,8 @@ use std::{fs, path::PathBuf};
 pub mod ask;
 mod auth;
 pub use auth::quota;
+mod chat;
+pub use chat::chat_messages;
 mod context;
 pub mod i18n;
 pub mod peer;

@@ -35,7 +35,10 @@ impl Desk {
         Some(PathBuf::from(&self.current().filter(|s| !s.personal)?.path))
     }
     pub(super) fn tools_visible(&self) -> bool {
-        self.prefs.right_open && self.menu != Menu::Tree && self.tools.root.is_some()
+        !self.personal()
+            && self.prefs.right_open
+            && self.menu != Menu::Tree
+            && self.tools.root.is_some()
     }
     pub(super) fn composing_commit(&self, cx: &App) -> bool {
         self.tools_visible()
@@ -47,6 +50,12 @@ impl Desk {
                 .is_some_and(|input| input.read(cx).is_composing())
     }
     pub(super) fn sync_tools(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.personal() {
+            // Keep the project input, opened folders and selection while away.
+            self.tools.poll = None;
+            self.tools.loading = None;
+            return;
+        }
         let root = self.local_project();
         if root != self.tools.root {
             self.tools = Tools {

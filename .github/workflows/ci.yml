@@ -22,6 +22,18 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo test --locked --no-default-features
       - run: cargo test --locked --bin cosmos-desktop --test desktop_update
+      - name: Exercise native GPUI windows on an interactive Windows desktop
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          if (![Environment]::UserInteractive -or (Get-Process -Id $PID).SessionId -eq 0) {
+            Write-Host '::notice::No interactive Windows desktop; native probes require a separate interactive run.'
+            exit 0
+          }
+          cargo test --locked --bin cosmos-desktop native_windows_keep -- --ignored --test-threads=1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --bin cosmos-desktop native_scroll_into_long_answer -- --ignored --test-threads=1
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo build --locked --release
       - if: runner.os == 'Windows'
@@ -34,14 +46,14 @@ jobs:
         run: |
           test "$(uname -m)" = x86_64
           mkdir -p target/dist
-          tar czf target/dist/cosmos-linux-x86_64-gnu.tar.gz LICENSE docs/LICENSE-LUCIDE README.md RELEASE.md docs/runtime.md config.example.toml -C target/release cosmos cosmos-desktop
+          tar czf target/dist/cosmos-linux-x86_64-gnu.tar.gz LICENSE docs/LICENSE-LUCIDE assets/LICENSE-BLOBATAR README.md RELEASE.md docs/runtime.md config.example.toml -C target/release cosmos cosmos-desktop
       - if: runner.os == 'macOS'
         run: |
           test "$(uname -m)" = arm64
           version=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[0].version')
           test "$(target/release/cosmos --version)" = "cosmos $version"
           mkdir -p target/dist
-          tar czf target/dist/cosmos-macos-arm64.tar.gz LICENSE docs/LICENSE-LUCIDE README.md RELEASE.md docs/runtime.md config.example.toml -C target/release cosmos cosmos-desktop
+          tar czf target/dist/cosmos-macos-arm64.tar.gz LICENSE docs/LICENSE-LUCIDE assets/LICENSE-BLOBATAR README.md RELEASE.md docs/runtime.md config.example.toml -C target/release cosmos cosmos-desktop
       - uses: actions/upload-artifact@v4
         with:
           name: cosmos-${{ matrix.os }}
@@ -53,6 +65,7 @@ jobs:
             target/release/cosmos-desktop.exe
             LICENSE
             docs/LICENSE-LUCIDE
+            assets/LICENSE-BLOBATAR
             config.example.toml
   linux-host:
     strategy:

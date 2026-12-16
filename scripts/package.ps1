@@ -21,7 +21,7 @@ try {
     # Do not recursively include working directories: they can contain private files.
     $files = @(
         'config.example.toml','LICENSE','README.md','RELEASE.md','docs/metrics.png','docs/metrics-context.png','docs/metrics-performance.png','docs/metrics-usage.png','docs/metrics-dark.png','docs/messages-light.png','docs/messages-dark.png','docs/architecture.md','docs/guide.zh.md',
-        'docs/runtime.md','docs/personal-home.png','docs/runtime/agent-center.png','docs/runtime/conversation.png','docs/runtime/dark.png','docs/runtime/dark-links.png','docs/runtime/cove-links.png','scripts/runtime-smoke.py',
+        'docs/runtime.md','docs/personal-home.png','docs/cosmos-chat.png','docs/runtime/agent-center.png','docs/runtime/conversation.png','docs/runtime/dark.png','docs/runtime/dark-links.png','docs/runtime/cove-links.png','scripts/runtime-smoke.py',
         'docs/themes.md','docs/theme-v1.schema.json',
         'docs/themes/appearance.png','docs/themes/contrast.png','docs/themes/cosmos-dark.png','docs/themes/cosmos-light.png',
         'docs/themes/cove.png','docs/themes/dawn.png','docs/themes/diagnostic.png','docs/themes/fallback.png',
@@ -31,7 +31,7 @@ try {
         'docs/themes/plum.png','docs/themes/preview.png','docs/themes/question.png','docs/themes/repaired.png',
         'docs/themes/streaming.png','docs/themes/tidal.png','docs/themes/tool.png','docs/themes/tree.png',
         'docs/extensions.md','docs/verification.md','docs/LICENSE-LUCIDE','docs/session.png',
-        'docs/conversation-tree.png','docs/image-session.png','docs/timeline.png','docs/dispatch.png','docs/ssh-deploy.png','docs/ssh-session.png','docs/night.png','assets/cosmos.png',
+        'docs/conversation-tree.png','docs/image-session.png','docs/timeline.png','docs/dispatch.png','docs/ssh-deploy.png','docs/ssh-session.png','docs/night.png','assets/LICENSE-BLOBATAR','assets/cosmos.png',
         'assets/cosmos.svg','assets/cosmos.ico','assets/cosmos.rc','examples/brief.rs','.github/workflows/ci.yml'
     )
     foreach ($file in $files) { if (!(Test-Path $file -PathType Leaf)) { throw "Missing $file" } }

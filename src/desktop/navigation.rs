@@ -6,7 +6,7 @@ impl Desk {
     pub(super) fn navigation(&self, cx: &Context<Self>) -> Div {
         let users = &self.timeline.users;
         let count = users.len();
-        if count == 0 {
+        if self.personal() || count == 0 {
             return div();
         }
         let top = self.list.logical_scroll_top().item_ix;

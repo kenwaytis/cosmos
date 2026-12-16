@@ -1,3 +1,5 @@
+#[path = "personal_panel.rs"]
+pub(super) mod personal_panel;
 use super::*;
 #[path = "session_status.rs"]
 mod session_status;
@@ -29,14 +31,8 @@ const PAGE_INSET: f32 = 12.;
 const TOOLS_INSET: f32 = 5.;
 const PAGE_RADIUS: f32 = 20.;
 
-fn brand() -> Div {
-    row().gap_2().child(mark(25.)).child(
-        div()
-            .text_size(px(18.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child("Cosmos"),
-    )
-}
+#[path = "cosmos_view.rs"]
+mod cosmos_view;
 
 fn row() -> Div {
     div().flex().flex_row().items_center()
@@ -183,9 +179,9 @@ impl Desk {
     ) -> Stateful<Div> {
         let p = cx.ink();
         let tip = match icon {
-            I::House => "Home",
-            I::Plus | I::HousePlus if matches!(action, Do::NewPersonal) => "New personal chat",
-            I::Undo2 if matches!(action, Do::Select(..)) => "Back to personal chat",
+            I::House => "Cosmos",
+            I::Plus | I::HousePlus if matches!(action, Do::NewPersonal) => "New chat",
+            I::Undo2 if matches!(action, Do::Select(..)) => "Back to Cosmos",
             I::Plus if matches!(action, Do::Attach) => "Attach image",
             I::Plus if matches!(action, Do::Project(_)) => "Stage",
             I::Plus => "New session",
@@ -362,7 +358,7 @@ impl Desk {
                 .truncate()
                 .child(if let Some(d) = blank.filter(|_| item.personal) {
                     if d.text.trim().is_empty() {
-                        tr("New personal chat").to_owned()
+                        tr("New chat").to_owned()
                     } else {
                         clip(d.text.trim(), 70)
                     }
@@ -424,7 +420,8 @@ impl Desk {
             )
         })
     }
-    fn sidebar(&self, clock: &Sweep, cx: &Context<Self>) -> AnyElement {
+    fn sidebar(&self, clock: &Sweep, cx: &mut Context<Self>) -> AnyElement {
+        let logo = (!CUSTOM_TITLE_BAR).then(|| self.cosmos_brand(cx));
         let p = cx.ink();
         let mut tree = col()
             .id("tree")
@@ -433,31 +430,6 @@ impl Desk {
             .flex_1()
             .px_2()
             .gap_1();
-        let personal = self.machines[0].data.sessions.iter().filter(|s| s.personal);
-        let counts: Summary = personal.clone().map(|s| self.status(0, s)).collect();
-        tree = tree.child(
-            self.button(
-                "personal-history",
-                if self.prefs.hide_personal {
-                    I::ChevronRight
-                } else {
-                    I::ChevronDown
-                },
-                "Personal chats",
-                Do::TogglePersonal,
-                cx,
-            )
-            .justify_start()
-            .when_some(counts.badge(), |d, (state, count, key)| {
-                d.child(grow())
-                    .child(label(format!("{} {count}", tr(key)), state.color(p)).truncate())
-            }),
-        );
-        if !self.prefs.hide_personal {
-            for item in self.personal_drafts().chain(personal) {
-                tree = tree.child(self.session_row(0, item, clock, cx));
-            }
-        }
         for (n, m) in self.machines.iter().enumerate() {
             let host = &self.hosts[n];
             let counts: Summary = m
@@ -622,51 +594,52 @@ impl Desk {
             .size_full()
             .flex_shrink_0()
             .pt_2()
-            .when(!CUSTOM_TITLE_BAR, |d| d.child(brand().px_5().h(px(48.))))
+            .when_some(logo, |d, logo| d.child(row().pl_3().pb_2().child(logo)))
             .child(
                 row()
                     .px_3()
-                    .pb_2()
                     .gap_2()
                     .child(
-                        self.button("home", I::House, "Home", Do::Home, cx)
+                        self.button("new", I::Plus, "New session", Do::NewHere, cx)
                             .flex_1()
                             .justify_start()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .when(self.personal(), |d| {
-                                d.bg(p.interaction.selected)
-                                    .text_color(p.interaction.selected_foreground)
-                            }),
-                    )
-                    .child(self.button("new-personal", I::Plus, "", Do::NewPersonal, cx)),
-            )
-            .child(
-                row()
-                    .px_3()
-                    .gap_2()
-                    .child(
-                        self.primary("new", I::Plus, "New session", Do::NewHere, cx)
-                            .flex_1()
-                            .justify_center(),
-                    )
-                    .child(
-                        self.button("index", I::LayoutGrid, "", Do::Overview, cx)
+                            .h(px(37.))
+                            .bg(p.surface.elevated)
                             .border_1()
-                            .border_color(p.border.default),
-                    ),
+                            .border_color(p.border.default)
+                            .text_color(p.foreground.primary)
+                            .font_weight(FontWeight::MEDIUM)
+                            .rounded_lg(),
+                    )
+                    .child(self.button("index", I::LayoutGrid, "", Do::Overview, cx)),
             )
             .child(
-                row().px_3().py_2().child(
-                    self.button(
-                        "search",
-                        I::Search,
-                        "Find session",
-                        Do::Open(Menu::Find),
-                        cx,
+                col()
+                    .px_3()
+                    .py_2()
+                    .gap_1()
+                    .child(
+                        self.button(
+                            "sidebar-agents",
+                            I::Orbit,
+                            "Agent center",
+                            Do::Open(Menu::Agents),
+                            cx,
+                        )
+                        .justify_start()
+                        .h(px(34.)),
                     )
-                    .flex_1()
-                    .justify_start(),
-                ),
+                    .child(
+                        self.button(
+                            "search",
+                            I::Search,
+                            "Find session",
+                            Do::Open(Menu::Find),
+                            cx,
+                        )
+                        .justify_start()
+                        .h(px(34.)),
+                    ),
             )
             .child(tree)
             .child(row().p_3().child(self.settings_button(false, cx)))
@@ -682,6 +655,7 @@ impl Desk {
                 m.data
                     .sessions
                     .iter()
+                    .filter(|s| !s.personal)
                     .map(move |s| (n, s, self.status(n, s)))
             })
             .collect();
@@ -793,7 +767,7 @@ impl Desk {
                                         &self.hosts[n].name
                                     },
                                     if s.personal {
-                                        tr("Home").to_owned()
+                                        tr("Cosmos").to_owned()
                                     } else {
                                         leaf(&s.path)
                                     },

@@ -2,6 +2,8 @@ use super::*;
 use crate::media::Source;
 use crate::timeline::{Part, Phase, Tool, single_line};
 use serde_json::Value;
+#[path = "chat.rs"]
+mod chat;
 #[path = "question_view.rs"]
 mod question_view;
 #[path = "task_cards.rs"]
@@ -48,11 +50,15 @@ fn text_block(text: &str) -> Div {
 impl Desk {
     pub(super) fn timeline_item(&self, ix: usize, cx: &Context<Self>) -> AnyElement {
         let snap = self.data();
+        if self.personal() {
+            return self.chat_item(ix, cx);
+        }
         let item = column().overflow_hidden();
         let content = if let Some(r) = self.timeline.rows.get(ix) {
             let open = self.expanded(ix);
             let entry = r.entry(snap);
             match &r.part {
+                Part::Chat { .. } | Part::Work(_) => return div().into_any_element(),
                 Part::Body(range) => {
                     let e = entry.unwrap();
                     if let Some(changes) = task_cards::memory_changes(e) {
@@ -108,7 +114,7 @@ impl Desk {
                         tool.preview
                     };
                     item.child(self.activity_row(ix, icon, title(name, summary), tool.phase, cx))
-                        .when(open, |line| line.child(self.tool_details(ix, tool, cx)))
+                        .when(open, |line| line.child(self.tool_details(ix, r, tool, cx)))
                 }
                 Part::Pending => {
                     let live = &snap.live;
@@ -149,7 +155,13 @@ impl Desk {
             .into_any_element()
     }
 
-    fn tool_details(&self, ix: usize, tool: Tool<'_>, cx: &Context<Self>) -> Div {
+    fn tool_details(
+        &self,
+        ix: usize,
+        r: &timeline::Row,
+        tool: Tool<'_>,
+        cx: &Context<Self>,
+    ) -> Div {
         if tool.name == "ask_user"
             && let Some(details) = self.question_details(ix, &tool, cx)
         {
@@ -220,7 +232,7 @@ impl Desk {
         }
         if let Part::Tool {
             result: Some(n), ..
-        } = self.timeline.rows[ix].part
+        } = r.part
         {
             details = self.attachments(details, &self.data().entries[n], cx);
         }
@@ -520,7 +532,7 @@ impl Desk {
                     } else if kind == "peer" && e.data["source"]["personal"] == true {
                         format!(
                             "{} · {}",
-                            tr("Personal Agent"),
+                            tr("Cosmos"),
                             e.data["source"]["agent"].as_str().unwrap_or("Agent")
                         )
                     } else if kind == "peer" {
