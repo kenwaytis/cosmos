@@ -28,6 +28,7 @@ Find a session|查找会话|尋找對話|セッションを検索
 Dark theme|深色主题|深色主題|ダークテーマ
 Light theme|浅色主题|淺色主題|ライトテーマ
 All workspaces|全部工作区|全部工作區|すべてのワークスペース
+Show more|显示更多|顯示更多|さらに表示
 Session actions|会话操作|對話操作|セッションの操作
 Copy|复制|複製|コピー
 1 message|1条消息|1則訊息|1件のメッセージ

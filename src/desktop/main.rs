@@ -99,6 +99,7 @@ enum Do {
     Colors(ColorAction),
     ToggleBar,
     ToggleGroup(usize, String),
+    ShowMore(usize, String),
     ToggleTool(usize),
     Change(String, String),
     Cursor,
@@ -293,6 +294,7 @@ struct Desk {
     save_reply: Option<Task<()>>,
     save_draft: Option<Task<()>>,
     drafts: HashMap<(usize, String), String>,
+    project_pages: view::ProjectPages,
     collapsed: HashSet<(usize, String)>,
     other_collapsed: HashSet<(usize, String)>,
     completed_at: Option<(String, std::time::Instant)>,
@@ -534,6 +536,7 @@ impl Desk {
             blanks,
             save_draft: None,
             drafts: HashMap::new(),
+            project_pages: Default::default(),
             collapsed: HashSet::new(),
             other_collapsed: HashSet::new(),
             completed_at: None,
@@ -1655,6 +1658,7 @@ impl Desk {
             Do::Remote(n, a) => self.remote_action(n, a),
             Do::Upgrade(a) => self.upgrade(a, win, cx),
             Do::ToggleBar => self.setting(Setting::Sidebar, win, cx),
+            Do::ShowMore(n, path) => self.project_pages.more((n, path)),
             Do::ToggleGroup(n, p) => {
                 let k = (n, p);
                 if !self.collapsed.remove(&k) {

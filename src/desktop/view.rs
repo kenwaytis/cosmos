@@ -14,6 +14,28 @@ pub(super) use metrics_bar::Bar;
 pub(super) use right_bar::{ProjectAction, Tools};
 pub(super) use sidebars::SidebarResize;
 
+const PROJECT_PAGE: usize = 5;
+
+#[derive(Default)]
+pub(super) struct ProjectPages(HashMap<(usize, String), usize>);
+
+impl ProjectPages {
+    fn limit(&self, key: &(usize, String)) -> usize {
+        self.0.get(key).copied().unwrap_or(PROJECT_PAGE)
+    }
+
+    pub(super) fn more(&mut self, key: (usize, String)) {
+        *self.0.entry(key).or_insert(PROJECT_PAGE) += PROJECT_PAGE;
+    }
+
+    fn reveal(&mut self, key: (usize, String), index: usize) {
+        if index >= self.limit(&key) {
+            self.0
+                .insert(key, (index / PROJECT_PAGE + 1) * PROJECT_PAGE);
+        }
+    }
+}
+
 // Keep the session tree out of metric ticks and popover repaints.
 pub(super) struct Sidebar(pub(super) WeakEntity<Desk>, pub(super) Sweep);
 impl Render for Sidebar {
@@ -423,7 +445,20 @@ impl Desk {
             )
         })
     }
-    fn sidebar(&self, clock: &Sweep, cx: &mut Context<Self>) -> AnyElement {
+    fn sidebar(&mut self, clock: &Sweep, cx: &mut Context<Self>) -> AnyElement {
+        // Search, resume and snapshot reordering can select a row beyond the
+        // current page. Only grow the prefix; never undo a manual expansion.
+        if let Some(active) = self.current().filter(|s| !s.personal)
+            && let Some(index) = self
+                .data()
+                .sessions
+                .iter()
+                .filter(|s| !s.personal && s.path == active.path)
+                .position(|s| s.id == active.id)
+        {
+            self.project_pages
+                .reveal((self.host, active.path.clone()), index);
+        }
         let contact = self.cosmos_brand(cx).flex_1();
         let p = cx.ink();
         let mut tree = col()
@@ -529,7 +564,8 @@ impl Desk {
             }
             let blank = self.blank().filter(|_| n == self.host).map(|d| &d.session);
             for s in self.projects(n) {
-                let folded = self.collapsed.contains(&(n, s.path.clone()));
+                let project = (n, s.path.clone());
+                let folded = self.collapsed.contains(&project);
                 let sessions = m
                     .data
                     .sessions
@@ -584,12 +620,27 @@ impl Desk {
                 if folded {
                     continue;
                 }
-                for item in blank
+                let mut rows = blank
                     .into_iter()
                     .filter(|v| !v.personal && v.path == s.path)
-                    .chain(sessions)
-                {
+                    .chain(sessions);
+                for item in rows.by_ref().take(self.project_pages.limit(&project)) {
                     tree = tree.child(self.session_row(n, item, clock, cx));
+                }
+                if rows.next().is_some() {
+                    tree = tree.child(
+                        self.button(
+                            format!("more-{n}-{}", s.path),
+                            I::ChevronDown,
+                            "Show more",
+                            Do::ShowMore(n, project.1),
+                            cx,
+                        )
+                        .ml_3()
+                        .justify_start()
+                        .text_size(px(12.))
+                        .text_color(p.foreground.muted),
+                    );
                 }
             }
         }
@@ -866,5 +917,26 @@ fn agent_icon(id: &str) -> I {
         "codex" => I::Boxes,
         "claude" => I::Star,
         _ => I::Orbit,
+    }
+}
+
+#[cfg(test)]
+mod pagination_tests {
+    use super::ProjectPages;
+
+    #[test]
+    fn project_pages_grow_independently_and_keep_revealed_selections() {
+        let mut pages = ProjectPages::default();
+        let key = (0, String::from("app"));
+        assert_eq!(pages.limit(&key), 5);
+        pages.more(key.clone());
+        assert_eq!(pages.limit(&key), 10);
+        pages.more(key.clone());
+        assert_eq!(pages.limit(&key), 15);
+        pages.reveal(key.clone(), 15);
+        pages.reveal(key.clone(), 0);
+        assert_eq!(pages.limit(&key), 20);
+        assert_eq!(pages.limit(&(1, String::from("app"))), 5);
+        assert_eq!(pages.limit(&(0, String::from("lib"))), 5);
     }
 }
