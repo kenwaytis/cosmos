@@ -323,6 +323,18 @@ url="http://localhost/responses"
         let cap = &cat.metadata[&name];
         assert_eq!(cap.level(""), "low");
         assert_eq!(cap.level("high"), "high");
+        let mut m = p
+            .available(&cfg)
+            .1
+            .into_iter()
+            .find(|m| m.name == name)
+            .unwrap();
+        for (requested, expected) in [("", "low"), ("high", "high")] {
+            m.effort = cap.level(requested).into();
+            let payload = model::body(&m, "test", vec![], vec![]);
+            assert_eq!(payload["model"], "real");
+            assert_eq!(payload["reasoning"]["effort"], expected);
+        }
         assert!(!cap.supports_max_tokens);
         assert!(
             center::validate(

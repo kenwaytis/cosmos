@@ -518,3 +518,77 @@ fn contact_preview_follows_visible_branch_not_internal_activity() -> Result<()> 
     assert!(!store.contact()[0].incoming);
     Ok(())
 }
+
+#[test]
+fn personal_following_replays_and_explicit_route_parameters_take_precedence() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::at(dir.path())?;
+    let init = context::Initialization::personal(".", "");
+    let id = "personal";
+    let session = Session {
+        personal: true,
+        follow_personal: true,
+        id: id.into(),
+        model: "old".into(),
+        ..Default::default()
+    };
+    store.start(
+        session,
+        init,
+        Parameters::new(),
+        "key".into(),
+        Pending {
+            id: 1,
+            mode: "follow".into(),
+            text: "hello".into(),
+            ..Default::default()
+        },
+        vec![],
+    )?;
+    let choice = delegation::Choice {
+        agent: "cell".into(),
+        model: "profile:daily".into(),
+        route: "daily".into(),
+        effort: Some("high".into()),
+    };
+    store.save_default("cosmos".into(), Some(choice.clone()))?;
+    let cap = Capability {
+        route: "daily".into(),
+        levels: vec!["low".into(), "medium".into(), "high".into()],
+        default_level: "medium".into(),
+        preferences: ModelPreferences {
+            effort: Some("low".into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let effort = |store: &Store| -> Result<String> {
+        let mut s = store.get(id)?;
+        store.parameters(&mut s, &cap)?;
+        Ok(s.effort)
+    };
+    assert_eq!(effort(&store)?, "high");
+    store.configure(id, |s, p| {
+        s.follow_personal = false;
+        p.insert("daily".into(), (Some("medium".into()), None));
+        Ok(())
+    })?;
+    store.save_default(
+        "cosmos".into(),
+        Some(delegation::Choice {
+            model: "profile:deep".into(),
+            route: "deep".into(),
+            ..choice
+        }),
+    )?;
+    drop(store);
+    let mut store = Store::at(dir.path())?;
+    assert_eq!(store.get(id)?.model, "profile:daily");
+    assert_eq!(effort(&store)?, "medium");
+    store.configure(id, |_, p| {
+        p.clear();
+        Ok(())
+    })?;
+    assert_eq!(effort(&store)?, "low");
+    Ok(())
+}
