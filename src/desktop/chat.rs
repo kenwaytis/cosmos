@@ -576,22 +576,7 @@ impl Desk {
             .w_full()
             .relative()
             .when(user, |d| d.justify_end())
-            .child(
-                bubble.id(("chat-time", ix)).when_some(
-                    self.timeline
-                        .message_times(ix)
-                        .filter(|_| self.media.zoom.is_none() && self.menu == Menu::Closed)
-                        .and_then(|(_, at)| local(at)),
-                    |d, at| {
-                        d.tooltip(move |w, cx| {
-                            gpui_component::tooltip::Tooltip::new(
-                                at.format(tr("%b %-d, %Y %H:%M:%S %:z")).to_string(),
-                            )
-                            .build(w, cx)
-                        })
-                    },
-                ),
-            )
+            .child(bubble)
             // Invisible elements still take part in flex layout. Anchor the
             // toolbar to the opposite edge, even for full-width media/code.
             .child(
