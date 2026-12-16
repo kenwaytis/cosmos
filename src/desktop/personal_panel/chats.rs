@@ -278,7 +278,7 @@ impl Desk {
                 previous = heading;
             }
             let selected = self.id == s.id;
-            let actions = (!main || draft.is_none()) && self.machines[0].online;
+            let actions = !main && self.machines[0].online;
             let opened = actions && panel.actions.as_ref() == Some(&s.id);
             let menu_id = s.id.clone();
             let item = click(
@@ -397,53 +397,37 @@ impl Desk {
                             s.pa_panel.actions = None;
                             cx.notify();
                         }))
-                        .when(draft.is_none(), |d| {
-                            d.child(
-                                self.button(
-                                    "pa-tree",
-                                    I::GitFork,
-                                    "Conversation Tree",
-                                    PA(Action::Tree(s.id.clone())),
-                                    cx,
-                                )
-                                .justify_start(),
+                        .child(
+                            self.button(
+                                "pa-pin",
+                                I::Pin,
+                                "Set as main chat",
+                                PA(Action::Main(s.id.clone())),
+                                cx,
                             )
-                        })
-                        .when(!main, |d| {
-                            d.child(
-                                self.button(
-                                    "pa-pin",
-                                    I::Pin,
-                                    "Set as main chat",
-                                    PA(Action::Main(s.id.clone())),
-                                    cx,
-                                )
-                                .justify_start(),
+                            .justify_start(),
+                        )
+                        .child(
+                            self.button(
+                                "pa-rename",
+                                I::Pencil,
+                                "Rename",
+                                PA(Action::Manage(Menu::Rename(0, s.id.clone()))),
+                                cx,
                             )
-                        })
-                        .when(!main, |d| {
-                            d.child(
-                                self.button(
-                                    "pa-rename",
-                                    I::Pencil,
-                                    "Rename",
-                                    PA(Action::Manage(Menu::Rename(0, s.id.clone()))),
-                                    cx,
-                                )
-                                .justify_start(),
+                            .justify_start(),
+                        )
+                        .child(
+                            self.button(
+                                "pa-delete",
+                                I::Trash,
+                                "Delete",
+                                PA(Action::Manage(Menu::Delete(0, s.id.clone(), s.last))),
+                                cx,
                             )
-                            .child(
-                                self.button(
-                                    "pa-delete",
-                                    I::Trash,
-                                    "Delete",
-                                    PA(Action::Manage(Menu::Delete(0, s.id.clone(), s.last))),
-                                    cx,
-                                )
-                                .justify_start()
-                                .text_color(p.status.error),
-                            )
-                        }),
+                            .justify_start()
+                            .text_color(p.status.error),
+                        ),
                 )
             }
         }

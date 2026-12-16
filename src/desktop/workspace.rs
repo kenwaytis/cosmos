@@ -709,6 +709,9 @@ impl Desk {
                         tr("Filter titles and paths, or press Enter to search messages on this host."),
                         p.foreground.secondary,
                     ));
+                    if self.personal() && self.blank().is_none() && value.is_empty() {
+                        choices.push((I::Clock, tr("Chat history").into(), Do::Open(Menu::Tree)));
+                    }
                     for (id, e) in &self.hits {
                         choices.push((
                             I::Search,
@@ -910,7 +913,9 @@ impl Desk {
                         if self.accepts_images() {
                             choices.insert(0, (I::Plus, "Attach image".into(), Do::Attach));
                         }
-                        choices.retain(|(_, _, action)| !matches!(action, Do::Copy(_)));
+                        choices.retain(|(_, _, action)| {
+                            !matches!(action, Do::Copy(_) | Do::Open(Menu::Tree))
+                        });
                         if self.host == 0 {
                             choices.push((
                                 I::FolderOpen,
@@ -1244,7 +1249,7 @@ impl Render for Desk {
                         .truncate(),
                     )
                 })
-                .when(!blank, |d| {
+                .when(!blank && !s.personal, |d| {
                     d.child(self.button("tree-page", I::GitFork, "", Do::Open(Menu::Tree), cx))
                         .child(self.button("tail", I::ArrowDown, "", Do::Bottom, cx))
                 })
@@ -1569,7 +1574,7 @@ impl Render for Desk {
                         "n" => Some(Do::NewHere),
                         "b" => Some(Do::ToggleBar),
                         "k" => Some(Do::Open(Menu::Find)),
-                        "t" if s.blank().is_none() && s.current().is_some() => {
+                        "t" if !s.personal() && s.blank().is_none() && s.current().is_some() => {
                             Some(Do::Open(if s.menu == Menu::Tree {
                                 Menu::Closed
                             } else {

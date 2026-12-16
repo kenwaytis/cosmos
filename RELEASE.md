@@ -12,7 +12,7 @@
 - The panel stays in place while chat scrolls. Its number counts unfinished project sessions. Sending more instructions to one session does not create another row.
 - Sessions awaiting a reply come first. Select one to respond directly. A dot remains when the panel is collapsed. Opening the inspector folds the panel; narrow windows give the inspector the full chat area.
 - Finished work stays visible briefly, then only the sidebar switch remains. **Activity → Delivery details** retains the individual receipts. Check project results before treating completion as verification.
-- Use **+** for session actions and attachments, `Ctrl/⌘ + K` for search and `Ctrl/⌘ + T` for the conversation tree. The coding workspace keeps its existing controls.
+- Use **+** for session actions and attachments, `Ctrl/⌘ + K` for search and `Ctrl/⌘ + T` for the conversation tree in coding sessions only. The coding workspace keeps its existing controls.
 
 ## Upgrade
 

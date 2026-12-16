@@ -83,6 +83,10 @@ impl Desk {
             })
     }
     pub(crate) fn tree_action(&mut self, a: Action, win: &mut Window, cx: &mut Context<Self>) {
+        // Search can preview old paths, but must never change a personal chat's head.
+        if self.personal() && !a.read_only() {
+            return;
+        }
         if self.menu != Menu::Tree {
             if !matches!(a, Action::Locate(_)) {
                 return;
@@ -382,44 +386,46 @@ impl Desk {
                     cx,
                 ));
         }
-        bar = bar.child(grow()).child(self.button(
-            "tree-name",
-            I::Star,
-            if compact { "" } else { "Name node" },
-            action(Action::Compose(Mode::Name)),
-            cx,
-        ));
-        if self.can_change_path() && !t.busy {
-            if e.kind == "user" {
-                bar = bar.child(self.button(
-                    "tree-edit",
-                    I::Pencil,
-                    "Edit",
-                    action(Action::Compose(Mode::Edit)),
-                    cx,
-                ));
-            }
-            if node != t.head {
-                bar = bar.child(self.button(
-                    "tree-jump",
-                    I::Check,
-                    "Set as Head",
-                    action(Action::Jump),
-                    cx,
-                ));
-            }
-            bar = bar.child(self.primary(
-                "tree-branch",
-                I::GitFork,
-                "Branch from here",
-                action(Action::Compose(Mode::Branch)),
+        if !self.personal() {
+            bar = bar.child(grow()).child(self.button(
+                "tree-name",
+                I::Star,
+                if compact { "" } else { "Name node" },
+                action(Action::Compose(Mode::Name)),
                 cx,
             ));
-        } else if !t.busy {
-            bar = bar.child(label(
-                tr("Stop, resolve the queue and refresh to switch."),
-                p.foreground.secondary,
-            ));
+            if self.can_change_path() && !t.busy {
+                if e.kind == "user" {
+                    bar = bar.child(self.button(
+                        "tree-edit",
+                        I::Pencil,
+                        "Edit",
+                        action(Action::Compose(Mode::Edit)),
+                        cx,
+                    ));
+                }
+                if node != t.head {
+                    bar = bar.child(self.button(
+                        "tree-jump",
+                        I::Check,
+                        "Set as Head",
+                        action(Action::Jump),
+                        cx,
+                    ));
+                }
+                bar = bar.child(self.primary(
+                    "tree-branch",
+                    I::GitFork,
+                    "Branch from here",
+                    action(Action::Compose(Mode::Branch)),
+                    cx,
+                ));
+            } else if !t.busy {
+                bar = bar.child(label(
+                    tr("Stop, resolve the queue and refresh to switch."),
+                    p.foreground.secondary,
+                ));
+            }
         }
         let mut body = col()
             .id(("node-body", node as usize))
@@ -442,6 +448,9 @@ impl Desk {
                     .text_color(p.foreground.secondary)
                     .child(text.to_owned()),
             );
+        }
+        if self.personal() {
+            body = body.child(self.attachments(col(), e, cx));
         }
         body = body.child(div().child(e.text.clone()));
         area.child(bar).child(body).child(
@@ -468,11 +477,22 @@ impl Desk {
             .when(!CUSTOM_TITLE_BAR, |d| {
                 d.child(self.button("tree-bar", I::PanelLeft, "", Do::ToggleBar, cx))
             })
-            .child(glyph(I::GitFork, 16.))
+            .child(glyph(
+                if self.personal() {
+                    I::Clock
+                } else {
+                    I::GitFork
+                },
+                16.,
+            ))
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(tr("Conversation Tree")),
+                    .child(tr(if self.personal() {
+                        "Chat history"
+                    } else {
+                        "Conversation Tree"
+                    })),
             )
             .child(
                 grow()
@@ -480,16 +500,18 @@ impl Desk {
                     .text_color(p.foreground.secondary)
                     .child(title),
             )
-            .child(
-                self.button(
-                    "tree-head",
-                    I::GitBranch,
-                    &format!("Head #{}", t.head),
-                    action(Action::Locate(t.head)),
-                    cx,
+            .when(!self.personal(), |d| {
+                d.child(
+                    self.button(
+                        "tree-head",
+                        I::GitBranch,
+                        &format!("Head #{}", t.head),
+                        action(Action::Locate(t.head)),
+                        cx,
+                    )
+                    .text_color(p.accent.text),
                 )
-                .text_color(p.accent.text),
-            )
+            })
             .child(self.button(
                 "tree-close",
                 I::X,

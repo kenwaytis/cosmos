@@ -199,7 +199,7 @@ impl Desk {
             details = details
                 .child(
                     self.copy_header(ix, "args", "Arguments", raw, cx)
-                        .when_some(tool.call_node, |d, node| {
+                        .when_some(tool.call_node.filter(|_| !self.personal()), |d, node| {
                             d.child(self.button(
                                 ("preview-call", ix),
                                 I::GitFork,
@@ -217,7 +217,7 @@ impl Desk {
                 .when_some(tool.ms, |d, ms| {
                     d.child(label(format!("{ms} ms"), cx.ink().foreground.muted))
                 })
-                .when_some(tool.through, |d, seq| {
+                .when_some(tool.through.filter(|_| !self.personal()), |d, seq| {
                     d.child(self.button(
                         ("fork", ix),
                         I::GitFork,
@@ -325,7 +325,7 @@ impl Desk {
             .child(grow())
             .child(self.button((key, ix), I::Copy, "", Do::Copy(text.to_owned()), cx))
     }
-    fn attachments(&self, mut item: Div, e: &Entry, cx: &Context<Self>) -> Div {
+    pub(super) fn attachments(&self, mut item: Div, e: &Entry, cx: &Context<Self>) -> Div {
         let n = e.data["images"].as_array().map_or(0, Vec::len);
         for index in 0..n {
             let src = Source::Host(
@@ -611,7 +611,7 @@ impl Desk {
                         .px_1(),
                 )
             })
-            .when(e.id > 0, |d| {
+            .when(!self.personal() && e.id > 0, |d| {
                 d.child(
                     self.button(
                         ("fork", ix),

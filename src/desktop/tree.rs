@@ -52,6 +52,15 @@ pub enum Action {
     Jump,
 }
 
+impl Action {
+    pub fn read_only(&self) -> bool {
+        matches!(
+            self,
+            Self::Select(_) | Self::Locate(_) | Self::ToggleDetails | Self::Filter
+        )
+    }
+}
+
 #[derive(Default, Clone)]
 pub struct Rail {
     pub lane: usize,
@@ -228,6 +237,23 @@ impl Tree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn personal_history_can_inspect_but_not_change_paths() {
+        use Action::*;
+        for action in [Select(7), Locate(6), ToggleDetails, Filter] {
+            assert!(action.read_only());
+        }
+        for action in [
+            Compose(Mode::Branch),
+            Compose(Mode::Edit),
+            Compose(Mode::Name),
+            Commit,
+            Jump,
+        ] {
+            assert!(!action.read_only());
+        }
+    }
     fn node(id: i64, parent: i64, kind: &str) -> TreeNode {
         TreeNode {
             id,

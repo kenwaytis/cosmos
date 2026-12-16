@@ -53,6 +53,9 @@ impl Desk {
                     body = body.child(div().text_color(p.accent.text).child(a.custom.clone()));
                 }
             }
+            if self.personal() {
+                return Some(body);
+            }
             return Some(body.child(row().child(grow()).child(self.button(
                 ("ask-tree", ix),
                 I::GitFork,

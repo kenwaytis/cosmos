@@ -357,6 +357,7 @@ No key|无密钥|無金鑰|キーなし
 Search models or channels…|搜索模型或渠道…|搜尋模型或管道…|モデルまたはチャンネルを検索…
 After saving|保存后|儲存後|保存後
 Compression budget|压缩预算|壓縮預算|圧縮予算
+Chat history|聊天历史|聊天歷史|チャット履歴
 Conversation Tree|对话树|對話樹|会話ツリー
 Find a node|搜索节点|搜尋節點|ノードを検索
 Preview only. Missing results stay unknown. No tool replay or file rollback.|仅预览。缺失结果标记为未知，不重跑工具，不回滚文件。|僅預覽。缺失結果標記為未知，不重跑工具，不回滾檔案。|プレビューのみ。欠落した結果は不明とし、ツールの再実行やファイルの復元はしません。

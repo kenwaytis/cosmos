@@ -569,7 +569,7 @@ impl Desk {
             };
             bubble = bubble.child(self.markdown(ix, &key, text, cx));
         }
-        let actions = self.chat_actions(ix, e, text, cx);
+        let actions = self.chat_actions(ix, text, cx);
         row()
             .group("chat-row")
             .min_w_0()
@@ -589,7 +589,7 @@ impl Desk {
             )
     }
 
-    fn chat_actions(&self, ix: usize, e: &Entry, text: &str, cx: &Context<Self>) -> Div {
+    fn chat_actions(&self, ix: usize, text: &str, cx: &Context<Self>) -> Div {
         let mut actions = row()
             .flex_shrink_0()
             .invisible()
@@ -628,19 +628,6 @@ impl Desk {
                         .size(px(27.))
                         .px_0(),
                 );
-        }
-        if e.id > 0 {
-            actions = actions.child(
-                self.button(
-                    ("fork", ix),
-                    I::GitFork,
-                    "",
-                    Do::Tree(tree::Action::Locate(e.id)),
-                    cx,
-                )
-                .size(px(27.))
-                .px_0(),
-            );
         }
         actions
     }

@@ -25,7 +25,6 @@ pub(crate) enum Action {
     Menu(String),
     Receipts(String),
     Manage(Menu),
-    Tree(String),
     Main(String),
     Edit,
     Preset(usize),
@@ -160,20 +159,6 @@ impl Desk {
             Action::Manage(menu) => {
                 self.pa_panel.actions = None;
                 self.act(Do::Open(menu), win, cx);
-            }
-            Action::Tree(id) => {
-                self.pa_panel.actions = None;
-                if self.machines[0]
-                    .data
-                    .sessions
-                    .iter()
-                    .any(|s| s.personal && s.id == id)
-                {
-                    if self.id != id {
-                        self.act(Do::Select(0, id), win, cx);
-                    }
-                    self.act(Do::Open(Menu::Tree), win, cx);
-                }
             }
             Action::Main(id) => {
                 self.pa_panel.actions = None;

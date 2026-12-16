@@ -22,7 +22,7 @@ Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/r
 
 - Consecutive tools in personal chat update **one expandable label**, not a counter. Short descriptions explain the current action. The highlight stops when the work settles; messages and requests for input start new groups.
 - The floating **Active tasks** panel counts unfinished project sessions, not tool calls. Sessions needing a reply come first. Open one to respond, or collapse the panel and look for the waiting dot. Follow-up instructions don't create duplicate rows.
-- The sidebar switch stays in place. Find delivery history under **Activity** and session actions under **+**. `Ctrl/⌘ + K` opens search and `Ctrl/⌘ + T` toggles the conversation tree.
+- The sidebar switch stays in place. Find delivery history under **Activity** and session actions under **+**. `Ctrl/⌘ + K` opens search, including read-only **Chat history** for older paths. `Ctrl/⌘ + T` toggles the conversation tree in coding sessions only.
 
 See [release notes and recovery instructions](RELEASE.md) and [verification scope](docs/verification.md).
 
