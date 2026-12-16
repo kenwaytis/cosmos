@@ -11,6 +11,18 @@ use std::{
 
 #[test]
 fn interrupted_install_and_repair() {
+    exercise_bootstrap(false);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn nixos_without_login_path() {
+    exercise_bootstrap(true);
+}
+
+fn exercise_bootstrap(nixos: bool) {
+    #[cfg(windows)]
+    let _ = nixos;
     // The Windows runner's shared temp directory need not have a private ACL.
     #[cfg(windows)]
     let temp = tempfile::tempdir_in(dirs::home_dir().unwrap()).unwrap();
@@ -31,6 +43,40 @@ fn interrupted_install_and_repair() {
     } else {
         "cosmos"
     });
+    #[cfg(target_os = "linux")]
+    let (script, path) = {
+        let script = include_str!("../src/transport/bootstrap.sh");
+        // Model a system profile with coreutils but no FHS directories on PATH.
+        let system = temp.path().join("current system/bin");
+        if nixos {
+            fs::create_dir_all(&system).unwrap();
+            let path = std::env::var_os("PATH").unwrap();
+            for tool in [
+                "uname",
+                "mkdir",
+                "stat",
+                "id",
+                "sha256sum",
+                "mktemp",
+                "rm",
+                "head",
+                "chmod",
+                "mv",
+            ] {
+                let src = std::env::split_paths(&path)
+                    .map(|p| p.join(tool))
+                    .find(|p| p.is_file())
+                    .unwrap();
+                std::os::unix::fs::symlink(src, system.join(tool)).unwrap();
+            }
+            (
+                script.replace("/run/current-system/sw/bin", system.to_str().unwrap()),
+                "",
+            )
+        } else {
+            (script.to_owned(), "/usr/bin:/bin")
+        }
+    };
     let start = |mode: &str| {
         #[cfg(windows)]
         let mut cmd = Command::new("powershell.exe");
@@ -39,9 +85,9 @@ fn interrupted_install_and_repair() {
         #[cfg(not(windows))]
         let mut cmd = Command::new("/bin/sh");
         #[cfg(not(windows))]
-        cmd.args(["-c", include_str!("../src/transport/bootstrap.sh")])
+        cmd.args(["-c", &script])
             .env("HOME", temp.path())
-            .env("PATH", "/usr/bin:/bin");
+            .env("PATH", path);
         let mut child = cmd
             .env("COSMOS_HOME", &profile)
             .stdin(Stdio::piped())

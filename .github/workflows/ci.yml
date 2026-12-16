@@ -99,6 +99,13 @@ jobs:
           tar czf "$archive" LICENSE docs/architecture.md docs/guide.zh.md docs/runtime.md config.example.toml -C "target/$TARGET/release" cosmos
           mkdir smoke
           tar xzf "$archive" -C smoke
+          # A working binary on Ubuntu can still require an absent FHS loader on NixOS.
+          readelf -lW smoke/cosmos > program-headers.txt
+          readelf -dW smoke/cosmos > dynamic.txt
+          if grep -w INTERP program-headers.txt || grep -w NEEDED dynamic.txt; then
+            echo "Expected a static musl Host" >&2
+            exit 1
+          fi
           test "$(smoke/cosmos --version)" = "cosmos $version"
           smoke/cosmos __host-info
           export COSMOS_HOME=$(mktemp -d)

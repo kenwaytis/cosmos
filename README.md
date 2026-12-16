@@ -16,6 +16,8 @@
 | Linux ARM64 | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.9.0/cosmos-linux-aarch64-musl.tar.gz) | CLI and headless host (musl) |
 | macOS Apple silicon | [tar.gz](https://github.com/kenwaytis/cosmos/releases/download/v0.9.0/cosmos-macos-arm64.tar.gz) | Desktop, CLI and host (not notarized) |
 
+**NixOS:** use the static musl CLI/SSH Host or build the native Desktop with Nix. See [NixOS setup and limits](docs/nixos.md).
+
 Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/download/v0.9.0/SHA256SUMS) using PowerShell `Get-FileHash` or Linux `sha256sum`. The packages are unsigned. Desktop checks GitHub Releases at startup and every 24 hours by default. Turn this off or check manually under **Settings → General → Version & updates**. A green dot beside Settings links directly there. **Update now** downloads and verifies the package against `SHA256SUMS`; **Restart and update** upgrades the local Desktop and CLI/Host. Save drafts before restarting. Running local tasks require confirmation before cancellation. A local update does not replace remote daemons. See [SSH](#ssh) for per-Host update policies. Use the manual download link if the install directory is not writable.
 
 ## What changes in v0.9.0

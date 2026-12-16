@@ -1,6 +1,19 @@
 # Executed by /bin/sh -c. Stdin is the upload and then the NDJSON stream;
 # never source login files or evaluate input. Each write waits for an ack.
 set -eu
+# sshd need not load NixOS profiles. Preserve existing tool precedence, avoid
+# adding an empty PATH element, and pass the same PATH to the daemon and jobs.
+if [ -x "/run/current-system/sw/bin/uname" ]; then
+    PATH=${PATH:+"$PATH:"}"/run/current-system/sw/bin"
+    case ${HOME:-} in
+        /*) PATH=$PATH:$HOME/.nix-profile/bin:$HOME/.local/state/nix/profile/bin ;;
+    esac
+    # Home Manager with useUserPackages installs here rather than ~/.nix-profile.
+    if [ -d /etc/profiles/per-user ]; then
+        PATH=$PATH:/etc/profiles/per-user/$(id -un)/bin
+    fi
+    export PATH
+fi
 old_mask=$(umask)
 umask 077
 echo cosmos-ssh-1

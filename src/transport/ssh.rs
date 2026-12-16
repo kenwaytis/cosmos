@@ -46,10 +46,14 @@ async fn read_prefix(mut stream: impl AsyncRead + Unpin) -> String {
     diagnostic(&bytes)
 }
 
+// A non-interactive NixOS shell may have neither a login PATH nor /usr/bin/uname.
+// Keep the common probe first; cmd.exe also understands || and fails both commands.
+const PLATFORM_PROBE: &str = "uname -sm || /run/current-system/sw/bin/uname -sm";
+
 async fn windows_shell(h: &Host) -> Result<bool> {
     // A missing uname is a hint, not proof: bootstrap must still report Windows AMD64.
     let mut child = ssh(h)
-        .arg("uname -sm")
+        .arg(PLATFORM_PROBE)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -289,6 +293,24 @@ impl Client {
 #[cfg(all(test, any(target_os = "linux", windows)))]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn probe_without_login_path_selects_musl() {
+        for arch in ["x86_64", "aarch64"] {
+            let probe = PLATFORM_PROBE.replace(
+                "/run/current-system/sw/bin/uname -sm",
+                &format!("echo Linux {arch}"),
+            );
+            let out = std::process::Command::new("/bin/sh")
+                .args(["-c", &probe])
+                .env("PATH", "/nonexistent")
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            let target = platform(&diagnostic(&out.stdout)).unwrap();
+            assert_eq!(target.archive(), format!("cosmos-linux-{arch}-musl.tar.gz"));
+        }
+    }
     #[test]
     fn ssh_diagnostics_preserve_utf8_and_decode_chinese_windows_errors() {
         assert_eq!(diagnostic("错误\r\n".as_bytes()), "错误");
