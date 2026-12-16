@@ -5,6 +5,9 @@ use std::path::Path;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Page {
+    Cosmos,
+    Memory,
+    Delegation,
     General,
     Appearance,
     Models,
@@ -13,16 +16,32 @@ pub(crate) enum Page {
     Keys,
 }
 impl Page {
-    pub const ALL: [Self; 6] = [
-        Self::General,
-        Self::Appearance,
+    pub const ALL: [Self; 9] = [
+        Self::Cosmos,
+        Self::Memory,
+        Self::Delegation,
         Self::Models,
         Self::Agents,
         Self::Hosts,
+        Self::Appearance,
+        Self::General,
         Self::Keys,
     ];
+    pub fn personal(self) -> bool {
+        matches!(self, Self::Cosmos | Self::Memory | Self::Delegation)
+    }
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|&p| p == self).unwrap()
+    }
+    pub fn adjacent(self, reverse: bool) -> Self {
+        let n = Self::ALL.len();
+        Self::ALL[(self.index() + if reverse { n - 1 } else { 1 }) % n]
+    }
     pub fn title(self) -> &'static str {
         match self {
+            Self::Cosmos => "Cosmos",
+            Self::Memory => "Memory",
+            Self::Delegation => "Delegation policy",
             Self::General => "General",
             Self::Appearance => "Appearance",
             Self::Agents => "Agent management",
@@ -53,6 +72,10 @@ pub(crate) enum Sheet {
     RemoveKey,
     Channel(String),
     RemoveChannel(String, String),
+    Catalog(String),
+    CopyProfile(String),
+    RemoveProfile(String),
+    TestModel(String),
 }
 #[derive(Clone)]
 pub(crate) enum Setting {
@@ -65,8 +88,12 @@ pub(crate) enum Setting {
     FoldProvider(String),
     ChannelFilter(String),
     Visibility(usize),
-    SaveChannel(String),
-    SaveModel(String),
+    SaveChannel(usize, String),
+    PickCatalog(String),
+    AddModels(usize, String),
+    CopyProfile(usize, String),
+    ModelRequest(usize, &'static str, String),
+    SaveModel(usize, String),
     ModelState(u8),
     DefaultEffort(Option<String>),
     Fast,
@@ -80,7 +107,8 @@ pub(crate) enum Setting {
     SendTiming(SendTiming),
     Theme(Mode),
     Search,
-    Clear,
+    Categories,
+    Escape,
     Back,
     Sheet(Sheet),
     SaveHost,
@@ -88,6 +116,9 @@ pub(crate) enum Setting {
     Reload(usize),
 }
 pub(crate) struct Settings {
+    pub modal: FocusHandle,
+    pub categories: bool,
+    pub nav_scroll: ScrollHandle,
     pub query: Entity<InputState>,
     pub accent: Entity<InputState>,
     pub theme_message: String,
@@ -103,6 +134,17 @@ pub(crate) struct Settings {
     pub selected_model: String,
     pub folded: HashSet<String>,
     pub tokens: Entity<InputState>,
+    pub profile_name: Entity<InputState>,
+    pub copy_name: Entity<InputState>,
+    pub output_tokens: Entity<InputState>,
+    pub model_search: Entity<InputState>,
+    pub catalog_search: Entity<InputState>,
+    pub manual_id: Entity<InputState>,
+    pub catalog_ids: std::collections::BTreeSet<String>,
+    pub model_notice: &'static str,
+    pub delegated: HashSet<String>,
+    policy_scope: Option<usize>,
+    new_model: String,
     pub channel_key: Entity<InputState>,
     pub channel_name: Entity<InputState>,
     pub base: Entity<InputState>,
@@ -121,6 +163,7 @@ impl Settings {
         let query = cx.new(|cx| InputState::new(win, cx).placeholder(tr("Search all settings…")));
         cx.subscribe_in(&query, win, |desk, _, event, _, cx| {
             if matches!(event, InputEvent::Change) {
+                desk.settings.categories = false;
                 desk.settings.top();
                 cx.notify();
             }
@@ -135,6 +178,18 @@ impl Settings {
         })
         .detach();
         let accent = cx.new(|cx| InputState::new(win, cx).placeholder("#RRGGBB"));
+        let model_search = cx.new(|cx| InputState::new(win, cx).placeholder(tr("Search models")));
+        let catalog_search = cx.new(|cx| InputState::new(win, cx));
+        let output_tokens = cx.new(|cx| InputState::new(win, cx));
+        for field in [&model_search, &catalog_search, &output_tokens] {
+            cx.subscribe(field, |desk, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    desk.settings.message.clear();
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         cx.subscribe(&accent, |d, _, event, cx| {
             if matches!(event, InputEvent::Change) {
                 d.accent_changed(cx)
@@ -142,6 +197,9 @@ impl Settings {
         })
         .detach();
         Self {
+            modal: cx.focus_handle(),
+            categories: false,
+            nav_scroll: ScrollHandle::new(),
             query,
             accent,
             theme_message: String::new(),
@@ -159,6 +217,17 @@ impl Settings {
             selected_model: String::new(),
             folded: HashSet::new(),
             tokens,
+            profile_name: cx.new(|cx| InputState::new(win, cx)),
+            copy_name: cx.new(|cx| InputState::new(win, cx)),
+            output_tokens,
+            model_search,
+            catalog_search,
+            manual_id: cx.new(|cx| InputState::new(win, cx)),
+            catalog_ids: Default::default(),
+            model_notice: "",
+            delegated: Default::default(),
+            policy_scope: None,
+            new_model: String::new(),
             channel_key: cx.new(|cx| {
                 InputState::new(win, cx)
                     .masked(true)
@@ -178,6 +247,11 @@ impl Settings {
         }
     }
     pub fn reset_directory(&mut self) {
+        self.policy_scope = None;
+        self.delegated.clear();
+        self.model_notice = "";
+        self.new_model.clear();
+        self.catalog_ids.clear();
         self.selected_model.clear();
         self.selected_agent.clear();
         self.uninstall_version.clear();
@@ -185,8 +259,56 @@ impl Settings {
         self.folded.clear();
         self.message.clear();
     }
-    pub fn includes(&self, c: &cosmos_agent::Capability) -> bool {
-        (self.filter.is_empty() || self.filter == c.provider)
+    // A masked input still has undo state. Drop the entity on every exit or retarget.
+    fn clear_channel_key(&mut self, w: &mut Window, cx: &mut Context<Desk>) {
+        self.channel_key = cx.new(|cx| {
+            InputState::new(w, cx)
+                .masked(true)
+                .placeholder(tr("Optional API key"))
+        });
+    }
+    pub fn reset_model_inputs(&mut self, w: &mut Window, cx: &mut Context<Desk>) {
+        self.sheet = None;
+        self.clear_channel_key(w, cx);
+        for input in [
+            &self.model_search,
+            &self.catalog_search,
+            &self.manual_id,
+            &self.profile_name,
+            &self.copy_name,
+            &self.output_tokens,
+            &self.channel_name,
+            &self.base,
+        ] {
+            input.update(cx, |i, cx| i.set_value("", w, cx));
+        }
+    }
+    pub fn provider_done(&mut self, n: usize, action: &str, id: &str) {
+        if self.scope != n {
+            return;
+        }
+        self.model_notice = match action {
+            "test_model" => "Model call succeeded",
+            "test_channel" => "Catalog reachable · no model call made",
+            "refresh_channel" => "Catalog updated · no model call made",
+            "save_channel" => "Provider saved. Fetch its catalog or enter a model ID.",
+            "remove_profile" | "remove_channel" => "Removed",
+            "profile" | "add_models" => {
+                if !id.is_empty() {
+                    self.new_model = id.to_owned();
+                }
+                "Saved on host"
+            }
+            "refresh" => "Refresh completed · check provider status",
+            _ => "Saved on host",
+        };
+    }
+    pub fn includes(&self, c: &cosmos_agent::Capability, search: &str) -> bool {
+        (search.is_empty()
+            || [&c.display, &c.id, &c.provider]
+                .iter()
+                .any(|s| s.to_lowercase().contains(search)))
+            && (self.filter.is_empty() || self.filter == c.provider)
             && match self.visibility {
                 1 => c.preferences.favorite,
                 2 => c.visible(),
@@ -204,6 +326,12 @@ impl Settings {
             &self.query,
             &self.accent,
             &self.tokens,
+            &self.profile_name,
+            &self.copy_name,
+            &self.output_tokens,
+            &self.model_search,
+            &self.catalog_search,
+            &self.manual_id,
             &self.agent_path,
             &self.channel_key,
             &self.channel_name,
@@ -227,8 +355,9 @@ impl Settings {
         }
     }
     pub fn clear(&mut self, w: &mut Window, cx: &mut Context<Desk>) {
+        self.categories = false;
         self.query.update(cx, |i, cx| i.set_value("", w, cx));
-        self.channel_key.update(cx, |i, cx| i.set_value("", w, cx));
+        self.reset_model_inputs(w, cx);
         self.channels = false;
         self.reset_directory();
         self.filter.clear();
@@ -237,6 +366,17 @@ impl Settings {
         self.sheet = None;
         self.message.clear();
     }
+}
+
+fn delegation_models(host: &Host) -> anyhow::Result<HashSet<String>> {
+    use cosmos_agent::delegation::{Mode, Policy};
+    let policy = Policy::load(&home(), host)?;
+    let active = match policy.mode {
+        Mode::Default => &[][..],
+        Mode::Fixed => std::slice::from_ref(&policy.fixed),
+        Mode::Auto => &policy.tiers[..],
+    };
+    Ok(active.iter().map(|c| c.model.clone()).collect())
 }
 
 fn editor_selection<'a>(
@@ -273,10 +413,42 @@ impl Desk {
     // Never reuse another route's draft, or overwrite typing on ordinary redraws.
     pub fn sync_model_editor(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let settings = &mut self.settings;
-        if self.menu != Menu::Settings(Page::Models)
-            || settings.channels
-            || !settings.query.read(cx).value().trim().is_empty()
+        if self.menu != Menu::Settings(Page::Models) {
+            return;
+        }
+        let n = settings.scope;
+        if settings.policy_scope != Some(n) {
+            settings.policy_scope = Some(n);
+            settings.delegated = delegation_models(&self.hosts[n]).unwrap_or_default();
+        }
+        if !settings.new_model.is_empty()
+            && settings.sheet.is_none()
+            && let Some(c) = self.machines[n]
+                .data
+                .catalog
+                .metadata
+                .get(&settings.new_model)
         {
+            let route = c.route.clone();
+            settings.new_model.clear();
+            // An edit reply can precede the next catalog. Keep the live draft rather
+            // than reloading stale metadata or interrupting the next keystroke.
+            if settings.selected_model == route {
+                return;
+            }
+            settings.selected_model.clear();
+            settings.channels = false;
+            settings.filter.clear();
+            settings.visibility = 0;
+            settings.folded.remove(&c.provider);
+            settings
+                .model_search
+                .update(cx, |i, cx| i.set_value("", w, cx));
+            settings.top();
+            self.load_model(&route, w, cx);
+            return;
+        }
+        if settings.channels || !settings.query.read(cx).value().trim().is_empty() {
             return;
         }
         self.load_model("", w, cx);
@@ -289,7 +461,8 @@ impl Desk {
         } else {
             requested
         };
-        let Some(c) = editor_selection(data, selected, |c| settings.includes(c)) else {
+        let search = settings.model_search.read(cx).value().trim().to_lowercase();
+        let Some(c) = editor_selection(data, selected, |c| settings.includes(c, &search)) else {
             settings.selected_model.clear();
             return;
         };
@@ -299,6 +472,19 @@ impl Desk {
         settings.selected_model.clone_from(&c.route);
         settings.message.clear();
         settings.model = c.preferences.clone();
+        settings
+            .profile_name
+            .update(cx, |i, cx| i.set_value(c.display.clone(), w, cx));
+        settings.output_tokens.update(cx, |i, cx| {
+            i.set_value(
+                c.preferences
+                    .max_tokens
+                    .map(|n| n.to_string())
+                    .unwrap_or_default(),
+                w,
+                cx,
+            )
+        });
         settings.model.fast &= c.priority;
         settings.model.effort = settings
             .model
@@ -316,6 +502,7 @@ impl Desk {
     pub fn setting(&mut self, action: Setting, w: &mut Window, cx: &mut Context<Self>) {
         match action {
             Setting::SelectAgent(id) => {
+                self.pa_panel.close_picker();
                 if !matches!(self.menu, Menu::Settings(_)) {
                     self.settings.scope = self.host;
                     self.settings.refresh_hosts();
@@ -394,6 +581,7 @@ impl Desk {
                 return;
             }
             Setting::SelectModel(route) => {
+                self.settings.model_notice = "";
                 if !self.settings.query.read(cx).value().trim().is_empty() {
                     self.settings.clear(w, cx);
                     self.menu = Menu::Settings(Page::Models);
@@ -416,6 +604,7 @@ impl Desk {
                 return;
             }
             Setting::Tab(channels) => {
+                self.settings.model_notice = "";
                 self.settings.visibility = 0;
                 self.settings.channels = channels;
                 self.settings.filter.clear();
@@ -423,6 +612,16 @@ impl Desk {
                 return;
             }
             Setting::ChannelFilter(id) => {
+                if !self.settings.query.read(cx).value().is_empty() {
+                    self.settings.clear(w, cx);
+                    self.menu = Menu::Settings(Page::Models);
+                }
+                if self.settings.channels {
+                    self.settings
+                        .model_search
+                        .update(cx, |i, cx| i.set_value("", w, cx));
+                    self.settings.visibility = 0;
+                }
                 self.settings.channels = false;
                 self.settings.folded.remove(&id);
                 self.settings.filter = id;
@@ -459,6 +658,9 @@ impl Desk {
                 return;
             }
             Setting::Auto => {
+                self.settings
+                    .output_tokens
+                    .update(cx, |i, cx| i.set_value("", w, cx));
                 self.settings.model.effort = None;
                 self.settings.model.fast = false;
                 self.settings
@@ -467,18 +669,165 @@ impl Desk {
                 self.settings.message.clear();
                 return;
             }
-            Setting::SaveModel(route) => {
-                if route != self.settings.selected_model {
+            Setting::PickCatalog(id) => {
+                if !self.settings.catalog_ids.remove(&id) {
+                    self.settings.catalog_ids.insert(id);
+                }
+                self.settings.message.clear();
+                return;
+            }
+            Setting::AddModels(n, channel) => {
+                if n != self.settings.scope
+                    || !matches!(&self.settings.sheet,Some(Sheet::Catalog(id)) if *id == channel)
+                {
+                    return;
+                }
+                let mut ids = self.settings.catalog_ids.clone();
+                let manual = self.settings.manual_id.read(cx).value();
+                if !manual.trim().is_empty() {
+                    ids.insert(manual.trim().to_string());
+                }
+                if ids.is_empty() {
+                    self.settings.message = tr("Select models or enter a model ID").into();
+                    return;
+                }
+                let value = serde_json::json!({"channel":channel,"ids":ids});
+                self.setting(
+                    Setting::ModelRequest(n, "add_models", value.to_string()),
+                    w,
+                    cx,
+                );
+                return;
+            }
+            Setting::CopyProfile(n, source) => {
+                if n != self.settings.scope
+                    || !matches!(&self.settings.sheet,Some(Sheet::CopyProfile(id)) if *id == source)
+                {
+                    return;
+                }
+                let Some(c) = self.machines[n].data.catalog.metadata.get(&source) else {
+                    return;
+                };
+                let display = self.settings.copy_name.read(cx).value();
+                if display.trim().is_empty() {
+                    self.settings.message = tr("Enter a profile name").into();
+                    return;
+                }
+                let value = serde_json::json!({"source":source,"display":display.trim(),"preferences":c.preferences});
+                self.setting(
+                    Setting::ModelRequest(n, "profile", value.to_string()),
+                    w,
+                    cx,
+                );
+                return;
+            }
+            Setting::ModelRequest(n, action, value) => {
+                if n != self.settings.scope
+                    || !matches!(self.menu, Menu::Settings(_))
+                    || (n != 0
+                        && !self
+                            .settings
+                            .configured
+                            .iter()
+                            .any(|h| same_host(h, &self.hosts[n])))
+                {
+                    return;
+                }
+                let cat = &self.machines[n].data.catalog;
+                if !cat.profiles_supported
+                    && !matches!(
+                        action,
+                        "preferences"
+                            | "channel"
+                            | "remove_channel"
+                            | "refresh_channel"
+                            | "default"
+                    )
+                {
+                    self.settings.message = tr("Update this Host to manage model profiles").into();
+                    return;
+                }
+                // Delegation policy belongs to this desktop, even for an SSH target.
+                // Recheck at confirmation; the Host checks its own references too.
+                let changing_channel = matches!(action, "save_channel" | "channel")
+                    && matches!(&self.settings.sheet,Some(Sheet::Channel(id)) if cat.channels.iter().any(|c| &c.id==id && c.url != self.settings.base.read(cx).value().trim().trim_end_matches('/')));
+                if matches!(action, "remove_profile" | "remove_channel") || changing_channel {
+                    let Ok(pinned) = delegation_models(&self.hosts[n]) else {
+                        self.settings.message =
+                            tr("Policy unreadable or Host changed. Save to replace.").into();
+                        return;
+                    };
+                    let channel = match &self.settings.sheet {
+                        Some(Sheet::Channel(id)) => id,
+                        _ => &value,
+                    };
+                    let referenced = |name: &str| {
+                        if action == "remove_profile" {
+                            name == value
+                        } else {
+                            name.split_once('/')
+                                .is_some_and(|(prefix, _)| prefix == channel)
+                                || cat
+                                    .metadata
+                                    .get(name)
+                                    .is_some_and(|c| &c.channel == channel)
+                        }
+                    };
+                    if !cat.profiles_supported
+                        && (self.machines[n]
+                            .data
+                            .sessions
+                            .iter()
+                            .any(|s| referenced(&s.model))
+                            || self.machines[n]
+                                .data
+                                .models
+                                .first()
+                                .is_some_and(|name| referenced(name))
+                            || cat
+                                .title_models()
+                                .any(|(name, c)| c.route == cat.title_route && referenced(name)))
+                    {
+                        self.settings.message = tr("Switch these references first").into();
+                        return;
+                    }
+                    if self
+                        .blank_projects(n)
+                        .chain(self.personal_drafts().filter(|_| n == 0))
+                        .any(|s| referenced(&s.model))
+                    {
+                        self.settings.message = tr("Switch the draft model first").into();
+                        return;
+                    }
+                    if pinned.iter().any(|name| referenced(name)) {
+                        self.settings.message = tr("Choose another delegation model first").into();
+                        return;
+                    }
+                }
+                self.settings.model_notice = "";
+                if matches!(action, "add_models" | "profile")
+                    && !self.settings.query.read(cx).value().trim().is_empty()
+                {
+                    self.settings
+                        .query
+                        .update(cx, |i, cx| i.set_value("", w, cx));
+                    self.menu = Menu::Settings(Page::Models);
+                }
+                self.act(Do::Manage(action.into(), value), w, cx);
+                return;
+            }
+            Setting::SaveModel(n, route) => {
+                if n != self.settings.scope || route != self.settings.selected_model {
                     return;
                 }
                 self.settings.message.clear();
                 let raw = self.settings.tokens.read(cx).value();
-                let Some(c) = self.machines[self.settings.scope]
+                let Some((name, c)) = self.machines[n]
                     .data
                     .catalog
                     .metadata
-                    .values()
-                    .find(|c| c.route == route)
+                    .iter()
+                    .find(|(_, c)| c.route == route)
                 else {
                     self.settings.message = tr("model not found").into();
                     return;
@@ -492,28 +841,54 @@ impl Desk {
                     self.settings.message = tr("Invalid context length").into();
                     return;
                 };
-                self.act(
-                    Do::Manage(
-                        "preferences".into(),
-                        serde_json::json!([route, prefs]).to_string(),
-                    ),
-                    w,
-                    cx,
-                );
+                let output = self.settings.output_tokens.read(cx).value();
+                prefs.max_tokens = if !c.supports_max_tokens || output.trim().is_empty() {
+                    None
+                } else if let Some(n) = tokens(&output)
+                    .filter(|n| *n <= u32::MAX as u64 && c.output.is_none_or(|max| *n <= max))
+                {
+                    Some(n)
+                } else {
+                    self.settings.message = tr("Invalid output token limit").into();
+                    return;
+                };
+                let (action, value) = if c.profile {
+                    let display = self.settings.profile_name.read(cx).value();
+                    if display.trim().is_empty() {
+                        self.settings.message = tr("Enter a profile name").into();
+                        return;
+                    }
+                    (
+                        "profile",
+                        serde_json::json!({"source":name,"name":name,"display":display.trim(),"preferences":prefs}),
+                    )
+                } else {
+                    ("preferences", serde_json::json!([route, prefs]))
+                };
+                self.setting(Setting::ModelRequest(n, action, value.to_string()), w, cx);
                 return;
             }
-            Setting::SaveChannel(id) => {
+            Setting::SaveChannel(n, id) => {
+                if n != self.settings.scope
+                    || !matches!(&self.settings.sheet,Some(Sheet::Channel(current)) if current==&id)
+                {
+                    return;
+                }
                 let name = self.settings.channel_name.read(cx).value();
                 let url = self.settings.base.read(cx).value();
-                if name.trim().is_empty() || url.trim().is_empty() {
+                if name.trim().is_empty() || url.trim().is_empty() || url.contains(['?', '#', '@'])
+                {
                     self.settings.message = tr("Invalid channel").into();
                     return;
                 }
                 let value = serde_json::json!({"id":id,"name":name.trim(),"url":url.trim(),"key":self.settings.channel_key.read(cx).value().trim()});
-                self.settings
-                    .channel_key
-                    .update(cx, |i, cx| i.set_value("", w, cx));
-                self.act(Do::Manage("channel".into(), value.to_string()), w, cx);
+                self.settings.clear_channel_key(w, cx);
+                let action = if self.machines[n].data.catalog.profiles_supported {
+                    "save_channel"
+                } else {
+                    "channel"
+                };
+                self.setting(Setting::ModelRequest(n, action, value.to_string()), w, cx);
                 return;
             }
             Setting::SendTiming(timing) => self.prefs.send_timing = timing,
@@ -553,27 +928,81 @@ impl Desk {
                 self.prefs.theme.mode = mode;
                 theme::commit(&self.prefs.theme, cx);
             }
-            Setting::Search => {
-                self.settings.query.update(cx, |i, cx| i.focus(w, cx));
-                return;
-            }
-            Setting::Clear => {
-                self.settings.clear(w, cx);
+            Setting::Categories => {
+                self.settings.categories = !self.settings.categories;
                 self.focus.focus(w, cx);
                 return;
             }
+            Setting::Search => {
+                self.settings.categories = false;
+                self.settings.query.update(cx, |i, cx| i.focus(w, cx));
+                return;
+            }
+            Setting::Escape => {
+                let Menu::Settings(page) = self.menu else {
+                    return;
+                };
+                if self.settings.picker.take().is_some() {
+                    self.focus.focus(w, cx);
+                } else if self.settings.categories {
+                    self.setting(Setting::Categories, w, cx);
+                } else if self.settings.sheet.is_some() {
+                    self.setting(Setting::Back, w, cx);
+                } else if !self.settings.query.read(cx).value().is_empty() {
+                    // Search is transient. Do not reset a covered editor's draft.
+                    self.settings
+                        .query
+                        .update(cx, |i, cx| i.set_value("", w, cx));
+                    self.focus.focus(w, cx);
+                } else if self.route_picker_open() {
+                    self.back_personal_settings(w, cx);
+                } else if page == Page::Agents && !self.settings.selected_agent.is_empty() {
+                    if self.settings.confirm_install || !self.settings.uninstall_version.is_empty()
+                    {
+                        self.settings.confirm_install = false;
+                        self.settings.uninstall_version.clear();
+                    } else {
+                        self.setting(Setting::SelectAgent(String::new()), w, cx);
+                    }
+                } else if !page.personal() || !self.back_personal_settings(w, cx) {
+                    self.act(Do::Open(Menu::Closed), w, cx);
+                }
+                return;
+            }
             Setting::Back => {
-                self.settings
-                    .channel_key
-                    .update(cx, |i, cx| i.set_value("", w, cx));
+                self.settings.clear_channel_key(w, cx);
                 self.settings.sheet = None;
                 self.settings.message.clear();
                 self.focus.focus(w, cx);
                 return;
             }
             Setting::Sheet(sheet) => {
+                self.settings.top();
                 self.settings.message.clear();
                 self.focus.focus(w, cx);
+                if let Sheet::Catalog(_) = sheet {
+                    self.settings.catalog_ids.clear();
+                    self.settings
+                        .manual_id
+                        .update(cx, |i, cx| i.set_value("", w, cx));
+                    self.settings
+                        .catalog_search
+                        .update(cx, |i, cx| i.set_value("", w, cx));
+                }
+                if let Sheet::CopyProfile(ref name) = sheet {
+                    let Some(c) = self.machines[self.settings.scope]
+                        .data
+                        .catalog
+                        .metadata
+                        .get(name)
+                    else {
+                        return;
+                    };
+                    let display = format!("{} · {}", c.display, tr("Copy"));
+                    self.settings
+                        .copy_name
+                        .update(cx, |i, cx| i.set_value(display, w, cx));
+                }
                 if let Sheet::Channel(ref id) = sheet {
                     let c = self.machines[self.settings.scope]
                         .data
@@ -589,9 +1018,7 @@ impl Desk {
                     self.settings
                         .base
                         .update(cx, |i, cx| i.set_value(c.url, w, cx));
-                    self.settings
-                        .channel_key
-                        .update(cx, |i, cx| i.set_value("", w, cx));
+                    self.settings.clear_channel_key(w, cx);
                 }
                 if let Sheet::EditHost(index) = sheet {
                     let host = index

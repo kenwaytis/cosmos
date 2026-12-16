@@ -20,13 +20,14 @@ impl Desk {
         } else {
             &self.hosts[n].name
         };
-        let mut directory = Group::new(Page::Models, "Models", q);
-        let mut channels = Group::new(Page::Models, "Channels", q);
+        let mut directory = Group::new(Page::Models, "My models", q);
+        let mut channels = Group::new(Page::Models, "Providers", q);
         let search = !q.is_empty();
         let show_channels = search || self.settings.channels;
         let show_models = search || !self.settings.channels;
         let model_match = defaults.matches(&[
             "Default model",
+            "Host default",
             "Refresh models",
             "Providers & models",
             "Session title model",
@@ -38,13 +39,22 @@ impl Desk {
                 &m.provider,
                 &m.id,
                 "Context length",
+                "Profile name",
+                "Output token limit",
                 "Fast mode",
                 "Reasoning",
                 "Favorites",
             ])
         }) || data.models.iter().any(|m| defaults.matches(&[m]));
-        let channels_match = channels.matches(&["Add channel", "Base URL", "API Key"])
-            || cat.channels.iter().any(|c| channels.matches(&[&c.name]));
+        let channels_match = channels.matches(&[
+            "Add channel",
+            "Add provider",
+            "Test connection",
+            "Fetch catalog",
+            "Add models",
+            "Base URL",
+            "API Key",
+        ]) || cat.channels.iter().any(|c| channels.matches(&[&c.name]));
         let chat_match = chat.matches(&[
             "Continue with OpenAI",
             "Switch",
@@ -75,7 +85,7 @@ impl Desk {
         {
             return vec![];
         }
-        let mut scope = Group::new(Page::Models, "Host", q);
+        let mut scope = Group::new(Page::Models, if search { "Host" } else { "" }, q);
         let mut panels = Vec::new();
         let host_picker = picker(Picker::Host, host, p, cx);
         if search {
@@ -92,7 +102,7 @@ impl Desk {
             );
         } else {
             let mut tabs = row().rounded_lg().p_0p5().bg(p.surface.subtle);
-            for (i, title) in ["Models", "Channels & accounts"].into_iter().enumerate() {
+            for (i, title) in ["My models", "Providers"].into_iter().enumerate() {
                 tabs = tabs.child(
                     action(
                         ("model-tab", i),
@@ -112,13 +122,8 @@ impl Desk {
             panels.push(
                 line()
                     .gap_2()
-                    .child(
-                        text(tr("Model center"))
-                            .text_size(px(17.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .flex_1()
-                            .truncate(),
-                    )
+                    .child(text(tr("Host")).flex_1().truncate())
+                    .flex_wrap()
                     .child(host_picker)
                     .child(tabs),
             );
@@ -151,6 +156,17 @@ impl Desk {
             panels.extend(scope.render(p));
             return panels;
         }
+        if !cat.profiles_supported {
+            scope.push(label(
+                tr("Update this Host to manage model profiles"),
+                p.status.warning,
+            ));
+        }
+        if machine.pending {
+            scope.push(label(tr("Waiting for Host…"), p.status.running));
+        } else if !self.settings.model_notice.is_empty() {
+            scope.push(label(tr(self.settings.model_notice), p.status.success));
+        }
         if !cat.status.is_empty() {
             scope.push(label(diagnostic(&cat.status), p.status.error));
         }
@@ -167,14 +183,17 @@ impl Desk {
                     )
                     .child(self.refresh_models(machine.pending, cx)),
             );
+            if cat.profiles_supported {
+                panels.push(label(tr("Connection tests and catalogs use /models only. Test a saved model to verify calls."),p.foreground.secondary));
+            }
         }
         if show_models && model_match {
             if search {
-                if let Some(model) = data.models.first() {
+                if let Some(model) = data.models.first().filter(|m| cat.directory.contains(m)) {
                     defaults.push(
                         line()
                             .min_h(px(46.))
-                            .child(text(tr("Default model")).flex_1())
+                            .child(text(tr("Host default")).flex_1())
                             .child(picker(Picker::Model, &model_title(data, model), p, cx)),
                     );
                 }
@@ -183,14 +202,19 @@ impl Desk {
                 }
                 self.directory_rows(&mut directory, data, cx);
             } else {
-                if let Some(model) = data.models.first() {
+                if let Some(model) = data.models.first().filter(|m| cat.directory.contains(m)) {
                     panels.push(self.default_card(data, model, cx));
                 }
-                if !cat.directory.is_empty() {
-                    panels.push(self.title_settings(data, cx));
-                }
-                panels.push(self.model_filters(machine.pending, cx));
+                panels.push(self.model_filters(cx));
                 panels.push(self.model_directory(data, cx));
+                if !cat.directory.is_empty() {
+                    defaults.push(self.title_settings(data, cx));
+                }
+                defaults.push(
+                    line()
+                        .justify_end()
+                        .child(self.refresh_models(machine.pending, cx)),
+                );
             }
         }
         if show_channels && channels_match {
@@ -469,7 +493,72 @@ impl Desk {
     pub(super) fn sheet(&self, sheet: &Sheet, cx: &Context<Self>) -> Div {
         let p = cx.ink();
         let mut content = stack().gap_2();
+        let n = self.settings.scope;
+        let data = &self.machines[n].data;
+        let supported = data.catalog.profiles_supported;
         let (title, confirm, action) = match sheet {
+            Sheet::Catalog(id) => {
+                content = self.catalog_form(id, cx);
+                (
+                    "Add models",
+                    "Add models",
+                    Do::Setting(Setting::AddModels(n, id.clone())),
+                )
+            }
+            Sheet::CopyProfile(name) | Sheet::TestModel(name) | Sheet::RemoveProfile(name) => {
+                let Some(c) = data.catalog.metadata.get(name) else {
+                    return stack()
+                        .gap_3()
+                        .child(text(tr("Model unavailable")))
+                        .child(command(
+                            "sheet-back",
+                            "Back",
+                            Do::Setting(Setting::Back),
+                            p,
+                            cx,
+                        ));
+                };
+                content = content.child(text(c.display.clone()).truncate()).child(
+                    label(format!("{} · {}", c.provider, c.id), p.foreground.secondary).truncate(),
+                );
+                if matches!(sheet, Sheet::CopyProfile(_)) {
+                    content = content
+                        .child(label(tr("Profile name"), p.foreground.secondary))
+                        .child(Input::new(&self.settings.copy_name).bg(p.surface.input))
+                        .child(label(
+                            tr("Copies saved settings and shares provider credentials."),
+                            p.foreground.secondary,
+                        ));
+                    (
+                        "Copy as new profile",
+                        "Create",
+                        Do::Setting(Setting::CopyProfile(n, name.clone())),
+                    )
+                } else if matches!(sheet, Sheet::TestModel(_)) {
+                    content=content.child(label(tr("Makes a real request with saved settings. Charges may apply. No chat history is sent."),p.foreground.secondary));
+                    (
+                        "Test model",
+                        "Test model",
+                        self.model_request("test_model", name),
+                    )
+                } else {
+                    let uses = self.profile_uses(data, name);
+                    if !uses.is_empty() {
+                        content = content.child(label(
+                            format!("{}: {uses}", tr("Switch these references first")),
+                            p.status.warning,
+                        ));
+                        ("Remove profile", "Back", Do::Setting(Setting::Back))
+                    } else {
+                        content=content.child(label(tr("Removes this profile only. The provider and other profiles are kept."),p.foreground.secondary));
+                        (
+                            "Remove profile",
+                            "Remove",
+                            self.model_request("remove_profile", name),
+                        )
+                    }
+                }
+            }
             Sheet::Channel(id) => {
                 content = content
                     .child(label(tr("Channel name"), p.foreground.secondary))
@@ -486,28 +575,32 @@ impl Desk {
                     ))
                     .child(Input::new(&self.settings.channel_key).bg(p.surface.input))
                     .child(label(
-                        tr("Requires /models and /chat/completions"),
+                        tr(if supported {
+                            "Chat Completions · /models is optional for manual IDs"
+                        } else {
+                            "Requires /models and /chat/completions"
+                        }),
                         p.foreground.secondary,
                     ));
                 (
                     if id.is_empty() {
-                        "Add channel"
+                        "Add provider"
                     } else {
                         "Edit channel"
                     },
-                    "Verify & save",
-                    Do::Setting(Setting::SaveChannel(id.clone())),
+                    if supported { "Save" } else { "Verify & save" },
+                    Do::Setting(Setting::SaveChannel(n, id.clone())),
                 )
             }
             Sheet::RemoveChannel(id, name) => {
                 content = content.child(text(name.clone()).truncate()).child(label(
-                    tr("Existing sessions keep their history."),
+                    tr("Remove its profiles and switch any references first. Saved credentials will be removed."),
                     p.foreground.secondary,
                 ));
                 (
                     "Remove channel",
                     "Remove",
-                    Do::Manage("remove_channel".into(), id.clone()),
+                    self.model_request("remove_channel", id),
                 )
             }
             Sheet::EditHost(index) => {
@@ -564,42 +657,34 @@ impl Desk {
                 )
             }
         };
-        row()
-            .absolute()
-            .inset_0()
-            .occlude()
-            .justify_center()
-            .bg(p.overlay.scrim)
+        stack()
+            .gap_4()
             .child(
-                stack()
-                    .id("settings-sheet")
-                    .overflow_y_scroll()
-                    .max_h(relative(0.94))
-                    .w(px(448.))
-                    .p_5()
-                    .gap_4()
-                    .bg(p.surface.elevated)
-                    .rounded_xl()
-                    .shadow_lg()
-                    .border_1()
-                    .border_color(p.border.default)
-                    .child(text(tr(title)).font_weight(FontWeight::SEMIBOLD))
-                    .child(content)
-                    .when(!self.settings.message.is_empty(), |s| {
-                        s.child(label(clip(&self.settings.message, 180), p.status.error))
-                    })
-                    .child(
-                        line()
-                            .child(grow())
-                            .child(command(
-                                "cancel-setting",
-                                "Cancel",
-                                Do::Setting(Setting::Back),
-                                p,
-                                cx,
-                            ))
-                            .child(self.primary("confirm-setting", I::Check, confirm, action, cx)),
-                    ),
+                line()
+                    .child(self.button(
+                        "sheet-back",
+                        I::ChevronLeft,
+                        "Back",
+                        Do::Setting(Setting::Back),
+                        cx,
+                    ))
+                    .child(text(tr(title)).font_weight(FontWeight::SEMIBOLD)),
+            )
+            .child(content)
+            .when(!self.settings.message.is_empty(), |s| {
+                s.child(label(clip(&self.settings.message, 180), p.status.error))
+            })
+            .child(
+                line()
+                    .child(grow())
+                    .child(command(
+                        "cancel-setting",
+                        "Cancel",
+                        Do::Setting(Setting::Back),
+                        p,
+                        cx,
+                    ))
+                    .child(self.primary("confirm-setting", I::Check, confirm, action, cx)),
             )
     }
 }

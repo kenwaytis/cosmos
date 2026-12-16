@@ -865,8 +865,9 @@ impl Desk {
                         self.recalling.remove(&key);
                         self.restore_input(key, reply.text, reply.recalled_images, win, cx);
                     }
-                    Request::Provider { .. } => {
+                    Request::Provider { action, .. } => {
                         self.machines[n].pending = false;
+                        self.settings.provider_done(n, &action, &reply.id);
                     }
                     Request::Extension { name, input, .. }
                         if n == self.host && self.id == reply.id =>
@@ -1107,7 +1108,9 @@ impl Desk {
                 self.list.remeasure();
             }
             Do::ProviderHost(n) => {
+                self.pa_panel.close_picker();
                 self.reset_key(win, cx);
+                self.settings.reset_model_inputs(win, cx);
                 self.settings.scope = n;
                 self.settings.reset_directory();
                 self.settings.visibility = 0;
@@ -1175,6 +1178,9 @@ impl Desk {
                 self.machines[n].pending = self.links[n]
                     .try_send(Intent::Call(Request::Provider { action, value }))
                     .is_ok();
+                if !self.machines[n].pending {
+                    self.error = tr("Request not sent").into();
+                }
             }
             Do::Attach => {
                 if self.sending() {
@@ -1401,6 +1407,7 @@ impl Desk {
                 let was_settings = matches!(self.menu, Menu::Settings(_));
                 if was_settings {
                     self.reset_key(win, cx);
+                    self.pa_panel.close_picker();
                 }
                 if let Menu::Settings(page) = menu {
                     if !was_settings {
@@ -1654,7 +1661,11 @@ impl Desk {
             Do::Parameter(field, value) => {
                 if self.blank().is_some() {
                     self.set_blank(field, value);
-                } else if field != "model" || self.current().is_none_or(|s| s.model != value) {
+                } else if field != "model"
+                    || self
+                        .current()
+                        .is_none_or(|s| s.model != value || s.follow_personal)
+                {
                     self.request(Request::Change {
                         id: self.id.clone(),
                         field: field.into(),

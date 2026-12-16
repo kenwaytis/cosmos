@@ -186,7 +186,9 @@ impl<'a> Group<'a> {
         if self.rows.is_empty() {
             return None;
         }
-        let mut group = stack().child(heading(self.title, p).mb_1());
+        let mut group = stack().when(!self.title.is_empty(), |g| {
+            g.child(heading(self.title, p).mb_1())
+        });
         for (n, r) in self.rows.into_iter().enumerate() {
             group = group.child(
                 div()
@@ -198,6 +200,44 @@ impl<'a> Group<'a> {
         }
         Some(group)
     }
+}
+fn personal_match(page: Page, q: &str) -> bool {
+    let labels: &[&str] = match page {
+        Page::Cosmos => &[
+            "Identity",
+            "Personalization",
+            "Name and avatar",
+            "Blobatar",
+            "Default model",
+            "Reasoning",
+            "Reply preference",
+            "Natural",
+            "Concise",
+            "Detailed",
+            "Reduce motion",
+            "Preview avatar states",
+        ],
+        Page::Memory => &[
+            "Memory index",
+            "Working notes",
+            "Edit memory",
+            "Delete memory",
+            "Memory changes",
+        ],
+        Page::Delegation => &[
+            "Host",
+            "Choose route",
+            "Reasoning",
+            "Inherit",
+            "Fixed",
+            "Auto",
+            "Lightweight",
+            "Regular",
+            "Complex",
+        ],
+        _ => return false,
+    };
+    Group::new(page, "Personal Agent", q).matches(labels)
 }
 impl Desk {
     fn version_group<'a>(&self, q: &'a str, cx: &Context<Self>) -> Group<'a> {
@@ -436,6 +476,7 @@ impl Desk {
             ("Switch spaces", "Ctrl Shift E"),
             ("Settings", "Ctrl ,"),
             ("Search all settings…", "Ctrl F"),
+            ("Next settings category", "Ctrl Tab"),
             ("Dismiss", "Esc"),
             ("Send", "Enter"),
             ("New line", "Shift Enter"),
@@ -451,7 +492,7 @@ impl Desk {
                 group.push(line().min_h(px(44.)).child(text(tr(key)).flex_1()).child(
                     row().gap_1().children(chord.split_whitespace().map(|part| {
                         label(
-                            if cfg!(target_os = "macos") && part == "Ctrl" {
+                            if cfg!(target_os = "macos") && part == "Ctrl" && chord != "Ctrl Tab" {
                                 "⌘"
                             } else {
                                 part
@@ -472,36 +513,22 @@ impl Desk {
             .filter_map(|g| g.render(p))
             .collect()
     }
-    pub(super) fn settings_window(&self, page: Page, cx: &Context<Self>) -> AnyElement {
+    fn settings_nav(&self, page: Page, selected: bool, cx: &Context<Self>) -> impl IntoElement {
         let p = cx.ink();
-        if let Some(preview) = theme::current_preview(cx) {
-            return self.theme_preview(preview, cx).into_any_element();
-        }
-        let q = self.settings.query.read(cx).value().trim().to_lowercase();
-        let search = !q.is_empty();
         let mut nav = col()
             .id("settings-nav")
+            .track_scroll(&self.settings.nav_scroll)
             .overflow_y_scroll()
             .min_h_0()
-            .h_full()
-            .w(px(206.))
-            .flex_shrink_0()
-            .border_r_1()
-            .border_color(p.border.default)
-            .rounded_bl_xl()
-            .bg(p.surface.canvas)
-            .p_2()
+            .flex_1()
+            .px_3()
+            .pb_3()
             .gap_1();
-        let mut body = stack()
-            .w_full()
-            .max_w(px(560.))
-            .px_4()
-            .pt_4()
-            .pb_5()
-            .gap_4();
-        let mut found = false;
         for category in Page::ALL {
             let ic = match category {
+                Page::Cosmos => I::Atom,
+                Page::Memory => I::Brain,
+                Page::Delegation => I::GitFork,
                 Page::General => I::SlidersHorizontal,
                 Page::Appearance => I::Palette,
                 Page::Models => I::Boxes,
@@ -509,66 +536,136 @@ impl Desk {
                 Page::Hosts => I::Server,
                 Page::Keys => I::Keyboard,
             };
-            let selected = !search && page == category;
+            let active = selected && page == category;
             nav = nav.child(
-                click(
-                    ("category", category as usize),
-                    Do::Open(Menu::Settings(category)),
-                    cx,
-                )
-                .gap_2()
-                .px_3()
-                .py_2()
-                .rounded_lg()
-                .flex_shrink_0()
-                .when(selected, |d| {
-                    d.bg(p.interaction.selected)
-                        .text_color(p.interaction.selected_foreground)
-                })
-                .when(!selected, |d| d.hover(move |s| s.bg(p.interaction.hover)))
-                .child(
-                    div()
-                        .text_color(if selected {
-                            p.interaction.selected_foreground
-                        } else {
-                            p.foreground.secondary
+                stack()
+                    .when(matches!(category, Page::Models | Page::Appearance), |d| {
+                        d.mt_2().pt_3().border_t_1().border_color(p.border.default)
+                    })
+                    .child(
+                        click(
+                            ("category", category as usize),
+                            Do::Open(Menu::Settings(category)),
+                            cx,
+                        )
+                        .gap_3()
+                        .px_3()
+                        .py_2()
+                        .rounded_lg()
+                        .flex_shrink_0()
+                        .when(active, |d| {
+                            d.bg(p.interaction.selected)
+                                .text_color(p.interaction.selected_foreground)
+                                .font_weight(FontWeight::MEDIUM)
                         })
-                        .child(glyph(ic, 16.)),
-                )
-                .child(text(tr(category.title())).flex_1()),
+                        .when(!active, |d| d.hover(move |s| s.bg(p.interaction.hover)))
+                        .child(
+                            div()
+                                .text_color(if active {
+                                    p.interaction.selected_foreground
+                                } else {
+                                    p.foreground.secondary
+                                })
+                                .child(glyph(ic, 16.)),
+                        )
+                        .child(text(tr(category.title())).flex_1()),
+                    ),
             );
-            if !search && category != page {
-                continue;
-            }
-            let groups = match category {
-                Page::General => self.general(&q, cx),
-                Page::Appearance => self.appearance(&q, cx),
-                Page::Models => self.models(&q, cx),
-                Page::Agents => self.agents(&q, cx),
-                Page::Hosts => self.connections(&q, cx),
-                Page::Keys => self.shortcuts(&q, cx),
-            };
-            if groups.is_empty() {
-                continue;
-            }
+        }
+        nav
+    }
+    pub(super) fn settings_window(
+        &self,
+        page: Page,
+        win: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if let Some(preview) = theme::current_preview(cx) {
+            return div()
+                .absolute()
+                .inset_0()
+                .track_focus(&self.settings.modal)
+                .tab_group()
+                .child(self.theme_preview(preview, cx))
+                .into_any_element();
+        }
+        let q = self.settings.query.read(cx).value().trim().to_lowercase();
+        let search = !q.is_empty();
+        let sheet = self.settings.sheet.as_ref();
+        let compact = win.viewport_size().width < px(840.);
+        let categories = compact && self.settings.categories;
+        let personal = (page.personal() && !search && sheet.is_none())
+            .then(|| self.personal_settings(page, cx));
+        let p = cx.ink();
+        let mut body = stack()
+            .w_full()
+            .px_6()
+            .pt_4()
+            .pb_6()
+            .gap_4()
+            .when(compact, |d| d.px_3());
+        let mut found = false;
+        if let Some(sheet) = sheet {
+            body = body.child(self.sheet(sheet, cx));
             found = true;
-            if category == Page::Models && !search {
-                body = body.gap_3().children(groups);
-                continue;
+        } else if let Some(personal) = personal {
+            body = body.child(personal);
+            found = true;
+        } else {
+            for category in Page::ALL {
+                if !search && category != page {
+                    continue;
+                }
+                let groups = match category {
+                    Page::General => self.general(&q, cx),
+                    Page::Appearance => self.appearance(&q, cx),
+                    Page::Models => self.models(&q, cx),
+                    Page::Agents => self.agents(&q, cx),
+                    Page::Hosts => self.connections(&q, cx),
+                    Page::Keys => self.shortcuts(&q, cx),
+                    Page::Cosmos | Page::Memory | Page::Delegation => {
+                        if !personal_match(category, &q) {
+                            continue;
+                        }
+                        // Search links to the real editor, never a second copy of its inputs.
+                        vec![]
+                    }
+                };
+                if groups.is_empty() && !category.personal() {
+                    continue;
+                }
+                found = true;
+                if search {
+                    body = body.child(
+                        click(
+                            ("setting-result", category as usize),
+                            Do::Open(Menu::Settings(category)),
+                            cx,
+                        )
+                        .py_2()
+                        .px_3()
+                        .gap_2()
+                        .rounded_lg()
+                        .bg(p.surface.subtle)
+                        .hover(move |s| s.bg(p.interaction.hover))
+                        .child(
+                            text(tr(category.title()))
+                                .flex_1()
+                                .font_weight(FontWeight::SEMIBOLD),
+                        )
+                        .child(glyph(I::ChevronRight, 16.)),
+                    );
+                }
+                body = body
+                    .when(category == Page::Models && !search, |d| d.gap_3())
+                    .when(category == Page::Hosts, |d| {
+                        d.child(label(
+                            tr("Cosmos can automatically coordinate work on this Host."),
+                            p.foreground.secondary,
+                        ))
+                    })
+                    .children(groups);
             }
-            body = body
-                .child(
-                    text(tr(category.title()))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(17.)),
-                )
-                .when(category == Page::Hosts, |d| {
-                    d.child(label(
-                        tr("Cosmos can automatically coordinate work on this Host."),
-                        p.foreground.secondary,
-                    ))
-                })
-                .children(groups);
         }
         if !found {
             body = body.child(
@@ -577,66 +674,93 @@ impl Desk {
                     .mt_6(),
             );
         }
-        let header = row()
-            .pl_4()
-            .pr_2()
-            .h(px(68.))
-            .gap_2()
-            .flex_shrink_0()
+        let query = || {
+            row()
+                .min_w_0()
+                .gap_2()
+                .px_2()
+                .h(px(38.))
+                .flex_shrink_0()
+                .rounded_lg()
+                .border_1()
+                .border_color(if self.settings.query.focus_handle(cx).is_focused(win) {
+                    p.border.focus
+                } else {
+                    p.border.default
+                })
+                .bg(p.surface.input)
+                .child(
+                    div()
+                        .text_color(p.foreground.secondary)
+                        .child(glyph(I::Search, 15.)),
+                )
+                .child(
+                    grow().child(
+                        Input::new(&self.settings.query)
+                            .disabled(sheet.is_some())
+                            .bg(p.surface.input)
+                            .cleanable(true)
+                            .appearance(false)
+                            .bordered(false),
+                    ),
+                )
+        };
+        let header = line()
+            .h(px(60.))
+            .pl_6()
+            .pr_3()
             .border_b_1()
             .border_color(p.border.default)
-            .child(
-                grow()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(16.))
-                    .child(tr("Settings")),
-            )
-            .child(
-                row()
-                    .gap_2()
-                    .px_2()
-                    .w(px(318.))
-                    .h(px(41.))
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(p.border.default)
-                    .bg(p.surface.input)
-                    .child(
-                        div()
-                            .text_color(p.foreground.secondary)
-                            .child(glyph(I::Search, 15.)),
-                    )
-                    .child(
-                        grow().child(
-                            Input::new(&self.settings.query)
-                                .bg(p.surface.input)
-                                .cleanable(true)
-                                .appearance(false)
-                                .bordered(false),
-                        ),
-                    ),
-            )
+            .when(compact, |d| {
+                d.pl_2()
+                    .gap_1()
+                    .child(self.button(
+                        "settings-categories",
+                        I::LayoutGrid,
+                        "",
+                        Do::Setting(Setting::Categories),
+                        cx,
+                    ))
+                    .child(grow().child(query()))
+            })
+            .when(!compact, |d| {
+                d.child(
+                    grow()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(18.))
+                        .child(tr(if search {
+                            "Search results"
+                        } else {
+                            page.title()
+                        })),
+                )
+            })
             .child(self.button("close-settings", I::X, "", Do::Open(Menu::Closed), cx));
         let content = col()
             .id("settings-content")
             .track_scroll(&self.settings.scroll)
             .overflow_y_scroll()
-            .items_center()
             .min_h_0()
             .min_w_0()
+            .flex_1()
+            .when(compact, |d| {
+                d.child(
+                    text(tr(if search {
+                        "Search results"
+                    } else {
+                        page.title()
+                    }))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(17.))
+                    .px_3()
+                    .pt_3(),
+                )
+            })
+            .child(body);
+        let pane = col()
             .h_full()
             .flex_1()
-            .child(body);
-        let surface = col()
-            .w(px(768.))
-            .h(px(678.))
-            .max_w(relative(0.95))
-            .max_h(relative(0.90))
-            .rounded_xl()
-            .bg(p.surface.elevated)
-            .border_1()
-            .border_color(p.border.default)
-            .shadow_lg()
+            .min_w_0()
             .child(header)
             .when(!self.error.is_empty(), |s| {
                 s.child(
@@ -647,7 +771,45 @@ impl Desk {
                         .child(self.button("dismiss-settings-error", I::X, "", Do::CloseError, cx)),
                 )
             })
-            .child(row().flex_1().min_h_0().w_full().child(nav).child(content));
+            .when(categories, |d| {
+                d.child(self.settings_nav(page, !search, cx))
+            })
+            .when(!categories, |d| d.child(content));
+        let surface = row()
+            .track_focus(&self.settings.modal)
+            .tab_group()
+            .w(px(960.))
+            .h(px(680.))
+            .max_w(relative(if compact { 0.98 } else { 0.95 }))
+            .max_h(relative(0.95))
+            .rounded_xl()
+            .bg(p.surface.elevated)
+            .border_1()
+            .border_color(p.border.default)
+            .shadow_lg()
+            .overflow_hidden()
+            .when(!compact, |s| {
+                s.child(
+                    col()
+                        .h_full()
+                        .w(px(236.))
+                        .flex_shrink_0()
+                        .border_r_1()
+                        .border_color(p.border.default)
+                        .bg(p.surface.canvas)
+                        .child(
+                            line()
+                                .px_5()
+                                .h(px(60.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(18.))
+                                .child(tr("Settings")),
+                        )
+                        .child(stack().px_3().pb_3().child(query()))
+                        .child(self.settings_nav(page, !search, cx)),
+                )
+            })
+            .child(pane);
         row()
             .absolute()
             .inset_0()
@@ -657,9 +819,6 @@ impl Desk {
             .child(surface)
             .when_some(self.settings.picker, |s, (kind, b)| {
                 s.child(self.options(kind, b, cx))
-            })
-            .when_some(self.settings.sheet.as_ref(), |s, sheet| {
-                s.child(self.sheet(sheet, cx))
             })
             .into_any_element()
     }
@@ -749,7 +908,7 @@ impl Desk {
                     .map(|c| &c.provider)
                     .collect::<std::collections::BTreeSet<_>>();
                 let mut options = vec![(
-                    tr("All channels").into(),
+                    tr("All providers").into(),
                     self.settings.filter.is_empty(),
                     Do::Setting(Setting::ChannelFilter(String::new())),
                 )];
@@ -818,6 +977,12 @@ impl Desk {
                 .data
                 .models
                 .iter()
+                .filter(|name| {
+                    self.machines[selected]
+                        .data
+                        .agent(name)
+                        .is_none_or(|a| a.id == "cell")
+                })
                 .enumerate()
                 .map(|(i, name)| {
                     (
@@ -854,7 +1019,7 @@ impl Desk {
             .occlude()
             .child(dismiss_layer(
                 "dismiss-picker",
-                Do::Setting(Setting::Back),
+                Do::Setting(Setting::Escape),
                 cx,
             ))
             .child(
@@ -870,7 +1035,26 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
-    use super::{Group, Page};
+    use super::{Group, Page, personal_match};
+
+    #[test]
+    fn personal_results_link_by_public_labels_only() {
+        assert!(personal_match(Page::Cosmos, "blobatar"));
+        assert!(personal_match(Page::Cosmos, "reply detailed"));
+        assert!(personal_match(Page::Memory, "working notes"));
+        assert!(personal_match(Page::Delegation, "host fixed"));
+        assert!(!personal_match(Page::Memory, "host fixed"));
+    }
+
+    #[test]
+    fn keyboard_order_tracks_the_category_list() {
+        assert!(Page::ALL[0] == Page::Cosmos);
+        assert!(Page::Cosmos.adjacent(true) == Page::Keys);
+        for (index, page) in Page::ALL.into_iter().enumerate() {
+            assert_eq!(page.index(), index);
+            assert!(page.adjacent(false).adjacent(true) == page);
+        }
+    }
     #[test]
     fn search_combines_section_labels_and_aliases() {
         let matches = |q| {

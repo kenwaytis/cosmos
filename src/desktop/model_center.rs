@@ -115,7 +115,7 @@ impl Desk {
             stack()
                 .flex_1()
                 .gap_1()
-                .child(label(tr("New session default"), p.accent.text))
+                .child(label(tr("Host default"), p.accent.text))
                 .child(
                     line()
                         .gap_2()
@@ -784,14 +784,14 @@ impl Desk {
                     .bg(p.accent.subtle)
                     .text_color(p.accent.text)
                     .child(glyph(I::Check, 14.))
-                    .child(label(tr("New session default"), p.accent.text)),
+                    .child(label(tr("Host default"), p.accent.text)),
             );
         } else if c.visible() {
             body = body.child(
                 self.button(
                     "set-default",
                     I::Plus,
-                    "Set as default",
+                    "Set as Host default",
                     self.model_request("default", name),
                     cx,
                 )
