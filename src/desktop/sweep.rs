@@ -41,6 +41,30 @@ impl Sweep {
     }
 
     pub(super) fn label(&self, text: String, running: bool) -> impl IntoElement {
+        self.paint_label(text, running, false)
+            .flex_1()
+            .min_w_0()
+            .h(px(26.))
+    }
+
+    pub(super) fn purpose(&self, text: String) -> Div {
+        // Let GPUI measure the real label. Only its ink is animated, so a
+        // moving highlight never causes wrapping or changes row geometry.
+        div()
+            .relative()
+            .min_w_0()
+            .overflow_hidden()
+            .h(px(20.))
+            .child(div().whitespace_nowrap().invisible().child(text.clone()))
+            .child(self.paint_label(text, true, true).absolute().inset_0())
+    }
+
+    fn paint_label(
+        &self,
+        text: String,
+        running: bool,
+        purpose: bool,
+    ) -> impl IntoElement + Styled + 'static {
         let sweep = self.clone();
         canvas(
             |_, _, _| (),
@@ -66,7 +90,63 @@ impl Sweep {
                         format!("{}…", &line.text[..line.text.floor_char_boundary(cut)]).into(),
                     );
                 }
-                if running && !cx.reduce_motion() && !line.text.is_empty() {
+                if purpose
+                    && !cx.reduce_motion()
+                    && win.is_visible()
+                    && win.is_window_active()
+                    && !line.text.is_empty()
+                {
+                    // Clip the same shaped line in device-space bands. A narrow
+                    // glint travels *through* even a single wide glyph; no
+                    // background rectangle, glyph-index jumps or layout ticks.
+                    let width = f32::from(line.width());
+                    let radius = (width * 0.29).clamp(18., 68.);
+                    let t = (sweep.phase(win, cx) / 1.85).fract();
+                    let center = (width + 2. * radius) * t - radius;
+                    let mut left = 0.;
+                    let scale = win.scale_factor();
+                    for i in -6_i32..=6 {
+                        let right = if i == 6 {
+                            width
+                        } else {
+                            ((center + (i as f32 + 0.5) * radius / 6.) * scale).round() / scale
+                        };
+                        let right = right.clamp(0., width);
+                        if right <= left {
+                            continue;
+                        }
+                        let strength = (1. - (i as f32 / 6.).powi(2)).powi(2);
+                        let mut tint = run.clone();
+                        tint.len = line.len();
+                        tint.color = shade.blend(tint_color.alpha(strength));
+                        if i.abs() <= 1 {
+                            tint.color =
+                                tint.color.blend(cx.ink().accent.on_fill.alpha(if i == 0 {
+                                    0.84
+                                } else {
+                                    0.42
+                                }));
+                        }
+                        let part = system.shape_line(line.text.clone(), px(13.), &[tint], None);
+                        let mask = Bounds::new(
+                            bounds.origin + point(px(left), px(0.)),
+                            size(px(right - left), bounds.size.height),
+                        );
+                        win.with_content_mask(Some(ContentMask { bounds: mask }), |win| {
+                            let _ = part.paint(
+                                bounds.origin,
+                                bounds.size.height,
+                                TextAlign::Left,
+                                None,
+                                win,
+                                cx,
+                            );
+                        });
+                        left = right;
+                    }
+                    return;
+                }
+                if running && !purpose && !cx.reduce_motion() && !line.text.is_empty() {
                     sweep.tick(win, cx);
                     // Move in shaped pixels (not byte/character offsets), so fallback
                     // fonts, CJK and ligatures share the same smooth wavefront.
@@ -109,8 +189,5 @@ impl Sweep {
                 });
             },
         )
-        .flex_1()
-        .min_w_0()
-        .h(px(26.))
     }
 }

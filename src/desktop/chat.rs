@@ -228,10 +228,10 @@ impl Desk {
             _ => r.phase(s),
         };
         let active = running
+            && s.live.question.is_none()
             && group
                 .iter()
                 .any(|r| matches!(phase(r), Phase::Active | Phase::Waiting));
-        let failed = group.iter().any(|r| phase(r) == Phase::Failed);
         if active
             && group.iter().all(|r| {
                 matches!(r.part, Part::Tool { result: None, .. })
@@ -240,36 +240,53 @@ impl Desk {
         {
             return item.child(self.typing(cx));
         }
-        let mut summary = tr(if active {
-            "Working"
-        } else if failed {
-            "Failed"
-        } else if group.iter().any(|r| phase(r) == Phase::Cancelled) {
-            "Cancelled"
-        } else if group.iter().any(|r| phase(r) == Phase::Unknown) {
-            "Result unknown"
-        } else if group.iter().any(|r| matches!(r.part, Part::Body(_))) {
-            "Context summary"
-        } else {
-            "Activity"
-        })
-        .to_owned();
-        if let Some(r) = group
+        // Pair an exceptional status with the actual failing call, not
+        // an unrelated later success in the same disclosure.
+        let focus = group
             .iter()
-            .rev()
-            .find(|r| matches!(r.part, Part::Tool { .. }))
-        {
-            let name = self.timeline.row_tool(r, s, running).name;
-            if matches!(
-                name,
-                "shell" | "read" | "write" | "edit" | "web_search" | "web_fetch"
-            ) {
-                summary = title(&summary, tool_name(name).1);
-            }
-        }
-        if group.len() > 1 {
-            summary.push_str(&format!(" · {}", group.len()));
-        }
+            .filter(|r| matches!(r.part, Part::Tool { .. }))
+            .max_by_key(|r| match phase(r) {
+                Phase::Active if active => 5,
+                Phase::Waiting if active => 4,
+                Phase::Failed => 3,
+                Phase::Cancelled => 2,
+                Phase::Done => 0,
+                _ => 1,
+            });
+        let purpose = focus
+            .map(|r| {
+                let tool = self.timeline.row_tool(r, s, running);
+                if !tool.preview.is_empty() {
+                    tool.preview
+                } else {
+                    match tool.name {
+                        "discover" | "list_sessions" => tr("Check workspaces"),
+                        "read_session" => tr("Read session"),
+                        "start_session" => tr("Delegate work"),
+                        "send_message" => tr("Coordinate work"),
+                        "emit_chat" => tr("Send"),
+                        name => tool_name(name).1,
+                    }
+                }
+            })
+            .unwrap_or_else(|| {
+                tr(if group.iter().any(|r| matches!(r.part, Part::Body(_))) {
+                    "Context summary"
+                } else {
+                    "Thinking"
+                })
+            });
+        let (icon, color, status) = if active {
+            (I::Orbit, p.accent.text, "")
+        } else if group.iter().any(|r| phase(r) == Phase::Failed) {
+            (I::CircleAlert, p.status.error, "Failed")
+        } else if group.iter().any(|r| phase(r) == Phase::Cancelled) {
+            (I::Square, p.foreground.muted, "Cancelled")
+        } else if group.iter().any(|r| phase(r) != Phase::Done) {
+            (I::CircleQuestionMark, p.foreground.muted, "Result unknown")
+        } else {
+            (I::CircleCheck, p.foreground.secondary, "Completed")
+        };
         let pill = click(("work", ix), Do::ToggleTool(ix), cx)
             .min_w_0()
             .max_w_full()
@@ -280,26 +297,15 @@ impl Desk {
             .border_1()
             .border_color(p.border.default)
             .text_size(px(13.))
-            .text_color(if failed {
-                p.status.error
-            } else {
-                p.accent.text
-            })
+            .line_height(px(20.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(color)
             .hover(move |d| d.bg(p.interaction.hover))
-            .child(glyph(
-                if active {
-                    I::Orbit
-                } else if failed {
-                    I::CircleAlert
-                } else {
-                    I::Activity
-                },
-                14.,
-            ))
+            .child(glyph(icon, 15.))
             .when_else(
                 active,
-                |d| d.w(px(176.)).child(self.sweep.label(summary.clone(), true)),
-                |d| d.child(summary.clone()),
+                |d| d.child(self.sweep.purpose(purpose.to_owned())),
+                |d| d.child(div().min_w_0().truncate().child(title(tr(status), purpose))),
             )
             .child(glyph(
                 if open {
@@ -333,7 +339,18 @@ impl Desk {
                         .min_w_0()
                         .child(
                             label(
-                                title(name, tool.preview),
+                                title(
+                                    tr(match tool.phase {
+                                        Phase::Done => "Completed",
+                                        Phase::Cancelled => "Cancelled",
+                                        Phase::Failed => "Failed",
+                                        Phase::Active => "running",
+                                        Phase::Waiting => "Waiting",
+                                        Phase::Asking => "Awaiting reply",
+                                        Phase::Unknown => "Result unknown",
+                                    }),
+                                    &title(name, tool.preview),
+                                ),
                                 if tool.phase == Phase::Failed {
                                     p.status.error
                                 } else {

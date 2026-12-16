@@ -14,9 +14,23 @@ const CAP: usize = 48000;
 pub fn definitions(cfg: &Config) -> Vec<Value> {
     scoped(cfg, false)
 }
+pub(crate) fn purpose_schema() -> Value {
+    json!({"type":"string", "maxLength":64,
+        "description":"Short action phrase in the user's language for the chat activity label. Describe the purpose, not arguments, progress counts or results."})
+}
+
 pub fn scoped(cfg: &Config, personal: bool) -> Vec<Value> {
     let mut list = vec![];
     let mut add = |name: &str, description: &str, schema: Value| {
+        let mut schema = schema;
+        if personal
+            && matches!(
+                name,
+                "read" | "write" | "edit" | "shell" | "web_search" | "web_fetch"
+            )
+        {
+            schema["properties"]["description"] = purpose_schema();
+        }
         list.push(json!({"type":"function","function":{"name":name,"description":description,"parameters":schema}}))
     };
     let string = json!({"type":"string"});

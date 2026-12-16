@@ -49,6 +49,7 @@ pub fn scoped(personal: bool) -> Vec<Value> {
     let number = json!({"type":"integer","minimum":0});
     let tool = |name: &str, description: &str, mut props: Value, required: &[&str]| {
         props["host"] = string.clone();
+        props["description"] = crate::tools::purpose_schema();
         json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":props,"required":required,"additionalProperties":false}})
     };
     let filters = json!({"workspace":string,"active":boolean,"since":string,"until":string,"offset":number,"limit":number});

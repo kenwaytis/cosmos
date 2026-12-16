@@ -83,7 +83,8 @@ impl Row {
     pub fn matches(&self, s: &Snapshot, seq: i64) -> bool {
         self.entry(s).is_some_and(|e| e.id == seq)
             || matches!(self.part, Part::Chat { .. } if s.entries[self.source].id == seq)
-            || matches!(&self.part, Part::Work(rows) if rows.iter().any(|row| row.matches(s, seq)))
+            || matches!(&self.part, Part::Work(rows) if rows.iter().any(|row| row.matches(s, seq)
+                || matches!(row.part, Part::Tool {slot,..} if row.entry(s).is_some_and(|e|e.data["calls"][slot]["nodeId"] == seq))))
             || matches!(self.part,
             Part::Tool { result:Some(n), .. } if s.entries[n].id == seq)
     }
@@ -113,13 +114,22 @@ pub fn single_line(text: &str) -> String {
 // Only inspect completed top-level JSON strings. A path/description usually
 // precedes a much larger command or file; do not parse that payload on each tick.
 fn preview(raw: &str) -> String {
+    extract(raw, false)
+}
+
+// Never fall back to a path, command, prompt, or URL in a personal pill.
+fn purpose(raw: &str) -> String {
+    extract(raw, true).chars().take(64).collect()
+}
+
+fn extract(raw: &str, purpose_only: bool) -> String {
     fn string(input: &mut &str) -> Option<String> {
         let mut parser = serde_json::Deserializer::from_str(input).into_iter::<String>();
         let value = parser.next()?.ok()?;
         *input = input[parser.byte_offset()..].trim_start();
         Some(value)
     }
-    let Some(mut rest) = raw.trim_start().strip_prefix('{') else {
+    let Some(mut rest) = raw.trim_start().strip_prefix('{').map(str::trim_start) else {
         return String::new();
     };
     let mut summary = String::new();
@@ -128,10 +138,9 @@ fn preview(raw: &str) -> String {
             break;
         };
         rest = value.trim_start();
-        if matches!(
-            key.as_str(),
-            "description" | "path" | "query" | "url" | "command"
-        ) {
+        if key == "description"
+            || (!purpose_only && matches!(key.as_str(), "path" | "query" | "url" | "command"))
+        {
             let Some(text) = string(&mut rest) else { break };
             let line = single_line(&text);
             if !line.is_empty() {
@@ -214,9 +223,10 @@ impl Timeline {
             .unwrap_or(first)
     }
 
-    // Fold only after call/result pairing. A group never spans sources, so a
-    // draft or tool-result update can still be spliced by journal ordinal.
-    fn project_chat(&mut self, s: &Snapshot, first: usize) {
+    // Pair calls before folding. Keep the first source as the disclosure's
+    // anchor and each member's source for result lookup and tail retraction.
+    fn project_chat(&mut self, s: &Snapshot, first: usize) -> usize {
+        let mut dirty = first;
         let tail = self.rows.split_off(first);
         for row in tail {
             let source = row.source;
@@ -247,13 +257,16 @@ impl Timeline {
                 _ => false,
             };
             if work {
-                if let Some(Row {
-                    source: prev,
-                    part: Part::Work(group),
-                }) = self.rows.last_mut()
-                    && *prev == source
+                let index = self.rows.len();
+                if !matches!(row.part, Part::Body(_))
+                    && let Some(Row {
+                        part: Part::Work(group),
+                        ..
+                    }) = self.rows.last_mut()
+                    && !matches!(group[0].part, Part::Body(_))
                 {
                     group.push(row);
+                    dirty = dirty.min(index - 1);
                 } else {
                     self.rows.push(Row {
                         source,
@@ -285,10 +298,14 @@ impl Timeline {
             {
                 self.unread = self.rows.iter().position(|r| match r.part {
                     Part::Chat { result, .. } => result > pos,
+                    Part::Work(ref group) => group
+                        .iter()
+                        .any(|item| item.source > pos && item.source < s.entries.len()),
                     _ => r.source > pos && r.source < s.entries.len(),
                 });
             }
         }
+        dirty
     }
 
     #[cfg(test)]
@@ -333,6 +350,21 @@ impl Timeline {
         }
         let first = self.rows.partition_point(|r| r.source < start);
         self.rows.truncate(first);
+        let mut dirty = first;
+        // The retained prefix may end halfway through a multi-response
+        // group. Remove only the mutable suffix, including the old draft.
+        if chat
+            && let Some(Row {
+                part: Part::Work(group),
+                ..
+            }) = self.rows.last_mut()
+        {
+            let keep = group.partition_point(|r| r.source < start);
+            if keep != group.len() {
+                group.truncate(keep);
+                dirty -= 1;
+            }
+        }
         self.users
             .truncate(self.users.partition_point(|&ix| ix < first));
         self.committed = s.entries.len();
@@ -368,7 +400,11 @@ impl Timeline {
                         part: Part::Tool {
                             slot: 0,
                             result: Some(source),
-                            preview: preview(e.data["args"].as_str().unwrap_or_default()),
+                            preview: if chat {
+                                purpose(e.data["args"].as_str().unwrap_or_default())
+                            } else {
+                                preview(e.data["args"].as_str().unwrap_or_default())
+                            },
                         },
                     });
                 }
@@ -384,7 +420,11 @@ impl Timeline {
                     part: Part::Tool {
                         slot: 0,
                         result: None,
-                        preview: single_line(&e.text),
+                        preview: if chat {
+                            String::new()
+                        } else {
+                            single_line(&e.text)
+                        },
                     },
                 });
                 continue;
@@ -421,6 +461,8 @@ impl Timeline {
                                         })
                                         .map(|input| single_line(&input.questions[0].question))
                                         .unwrap_or_default()
+                                } else if chat {
+                                    purpose(call["arguments"].as_str().unwrap_or_default())
                                 } else {
                                     preview(call["arguments"].as_str().unwrap_or_default())
                                 },
@@ -453,18 +495,21 @@ impl Timeline {
         }
         let mut first = first;
         if chat {
-            self.project_chat(s, first);
+            first = dirty.min(self.project_chat(s, first));
             // The old tail loses its bottom inset on append. Its bubble can
             // also gain or lose a connected corner as its neighbour changes.
             if self.rows.len() != old_len {
-                first = first.saturating_sub(1);
+                first = first.min(dirty.saturating_sub(1));
             }
         }
         let first = self.update_cards(s, first);
         if !s.live.tools.is_empty()
             && let Some(tail) = self.tail
         {
-            return first.min(self.rows.partition_point(|r| r.source < tail));
+            return first.min(self.rows.partition_point(|r| match &r.part {
+                Part::Work(group) => group.last().is_some_and(|m| m.source < tail),
+                _ => r.source < tail,
+            }));
         }
         first
     }
@@ -880,6 +925,84 @@ mod tests {
             ssh.rows
                 .iter()
                 .all(|r| !matches!(r.part, Part::Chat { .. } | Part::Work(_)))
+        );
+    }
+
+    #[test]
+    fn work_spans_responses_without_duplicating_the_replaced_tail() {
+        let mut s = personal();
+        let call = |id, name: &str| Entry {
+            id,
+            kind: "assistant".into(),
+            data: json!({"blocks":[Block::Call(0)],"calls":[{"name":name,"nodeId":id+1,"id":"again","arguments":json!({"description":format!("action {id}")}).to_string()}]}),
+            ..Default::default()
+        };
+        let result = |id| Entry {
+            id,
+            kind: "tool".into(),
+            data: json!({"id":"again","failed":id==7}),
+            ..Default::default()
+        };
+        let mut t = Timeline::default();
+        s.entries.extend([call(2, "read"), result(4)]);
+        t.update(&s);
+        for _ in 0..3 {
+            s.live.draft = Some(call(5, "discover"));
+            assert_eq!(t.update(&s), 1);
+            assert!(
+                matches!(&t.rows[1].part,Part::Work(g) if g.len()==2 && t.row_tool(&g[1],&s,true).preview=="action 5")
+            );
+        }
+        s.entries.push(s.live.draft.take().unwrap());
+        t.update(&s);
+        s.entries.push(result(7));
+        t.update(&s);
+        let Part::Work(group) = &t.rows[1].part else {
+            panic!()
+        };
+        assert_eq!(group.len(), 2);
+        assert_eq!(t.row_tool(&group[1], &s, false).phase, Phase::Failed);
+        assert!(t.rows[1].matches(&s, 7));
+        assert!(t.rows[1].matches(&s, 6));
+        s.entries.extend([
+            call(8, "ask_user"),
+            result(10),
+            call(11, "read"),
+            result(13),
+            Entry {
+                id: 14,
+                kind: "assistant".into(),
+                text: "message".into(),
+                ..Default::default()
+            },
+            call(15, "read"),
+            result(17),
+        ]);
+        t.update(&s);
+        assert_eq!(t.question_row(&s, 9), Some(2));
+        assert!(matches!(&t.rows[3].part,Part::Work(g) if g.len()==1));
+        assert!(matches!(t.rows[4].part, Part::Body(_)));
+        assert!(matches!(&t.rows[5].part,Part::Work(g) if g.len()==1));
+        let mut replay = Timeline::default();
+        replay.update(&s);
+        assert_eq!(t.rows, replay.rows);
+    }
+
+    #[test]
+    fn purpose_is_short_top_level_and_never_uses_command_text() {
+        assert_eq!(
+            purpose(r#"{ "path":"p", "description":"检查\n范围", "content":""#),
+            "检查 范围"
+        );
+        assert_eq!(
+            purpose(r#"{"command":"sensitive","nested":{"description":"wrong"}}"#),
+            ""
+        );
+        assert_eq!(
+            purpose(&json!({"description":"界".repeat(128)}).to_string())
+                .chars()
+                .count(),
+            64
         );
     }
 

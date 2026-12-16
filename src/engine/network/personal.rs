@@ -304,7 +304,11 @@ impl Engine {
         name: &str,
         mut args: Value,
     ) -> Result<Reply> {
-        ensure!(args.is_object(), "Invalid parameters");
+        // Purpose belongs to the local call record, never to the forwarded
+        // delegation, its idempotency signature or another agent's input.
+        args.as_object_mut()
+            .context("Invalid parameters")?
+            .remove("description");
         let mut packet = Coordination {
             name: name.into(),
             args: args.clone(),

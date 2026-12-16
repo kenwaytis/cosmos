@@ -1544,6 +1544,15 @@ fn personal_chat_commits_once_and_replays_only_on_selected_path() {
     let messages = ["消息A\n\n完整段落", "消息B"];
     let initial = personal_step(&listener, |b| {
         assert!(b["tools"].to_string().contains("emit_chat"));
+        for tool in b["tools"].as_array().unwrap() {
+            let f = &tool["function"];
+            let desc = &f["parameters"]["properties"]["description"];
+            if matches!(f["name"].as_str(), Some("emit_chat" | "ask_user")) {
+                assert!(desc.is_null());
+            } else {
+                assert_eq!(desc["maxLength"], 64, "{}", f["name"]);
+            }
+        }
         assert!(
             b["messages"][0]
                 .to_string()
@@ -1704,8 +1713,7 @@ fn personal_delegation_is_one_way_and_freezes_at_first_idle() {
         assert!(!b["messages"][0].to_string().contains("sample"));
         json!({"tool_calls":[tool_call(0,"discover",json!({}))]})
     });
-    let start =
-        json!({"workspace":"sample","agent":"cell","message":"Develop","key":"job1","wake":"none"});
+    let start = json!({"workspace":"sample","agent":"cell","message":"Develop","key":"job1","wake":"none","description":"local-only-purpose"});
     personal_step(&listener, |b| {
         assert_eq!(initial["messages"][0], b["messages"][0]);
         assert!(b["messages"].to_string().contains("sample"));
@@ -1717,6 +1725,8 @@ fn personal_delegation_is_one_way_and_freezes_at_first_idle() {
                 json!({"content":"launched"})
             } else {
                 assert!(!b["messages"].to_string().contains("MEMORY.md"));
+                assert!(!b["messages"].to_string().contains("local-only-purpose"));
+                assert!(b["tools"].as_array().unwrap().iter().filter(|t| t["function"]["name"]=="read").all(|t|t["function"]["parameters"]["properties"]["description"].is_null()));
                 json!({"tool_calls":[question_call(0,json!([{"question":"pick"}]))]})
             }
         });

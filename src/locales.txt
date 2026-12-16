@@ -719,3 +719,7 @@ oversized memory file|记忆文件过大|記憶檔案過大|メモリファイ�
 file already exists|文件已存在|檔案已存在|ファイルはすでに存在します
 the memory index can only be edited|记忆索引只支持编辑|記憶索引僅能編輯|メモリ索引は編集のみ可能です
 Could not load personal-replies.json|无法读取 personal-replies.json|無法讀取 personal-replies.json|personal-replies.json を読み込めません
+Check workspaces|查看工作区|檢視工作區|ワークスペースを確認
+Read session|查看会话|檢視工作階段|セッションを確認
+Delegate work|委派任务|委派工作|作業を依頼
+Coordinate work|协调任务|協調工作|作業を調整
