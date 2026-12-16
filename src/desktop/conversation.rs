@@ -3,7 +3,7 @@ use crate::media::Source;
 use crate::timeline::{Part, Phase, Tool, single_line};
 use serde_json::Value;
 #[path = "chat.rs"]
-mod chat;
+pub(super) mod chat;
 #[path = "question_view.rs"]
 mod question_view;
 #[path = "task_cards.rs"]
@@ -50,9 +50,6 @@ fn text_block(text: &str) -> Div {
 impl Desk {
     pub(super) fn timeline_item(&self, ix: usize, cx: &Context<Self>) -> AnyElement {
         let snap = self.data();
-        if self.personal() {
-            return self.chat_item(ix, cx);
-        }
         let item = column().overflow_hidden();
         let content = if let Some(r) = self.timeline.rows.get(ix) {
             let open = self.expanded(ix);

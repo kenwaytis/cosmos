@@ -177,6 +177,8 @@ pub struct Timeline {
     pub unread: Option<usize>,
     // Ordered by projected row, not by timestamp or tool invocation ID.
     messages: Vec<(usize, i64)>,
+    // Unlike timestamp separators, counts include live text and undated bubbles.
+    message_rows: Vec<usize>,
     chat: bool,
     committed: usize,
     tail: Option<usize>,
@@ -238,20 +240,35 @@ impl Timeline {
         ))
     }
 
+    pub fn messages_from(&self, first: usize) -> usize {
+        self.message_rows.len() - self.message_rows.partition_point(|&row| row < first)
+    }
+
     fn index_messages(&mut self, s: &Snapshot, first: usize) {
+        self.message_rows
+            .truncate(self.message_rows.partition_point(|&row| row < first));
         self.messages
             .truncate(self.messages.partition_point(|&(row, _)| row < first));
+        // Reprojection starts at a source boundary (or its preceding work group).
+        let mut last_body = None;
         for (ix, row) in self.rows.iter().enumerate().skip(first) {
-            let entry = match &row.part {
-                Part::Chat { result, .. } => s.entries.get(*result),
-                Part::Body(range) => s
-                    .entries
-                    .get(row.source)
-                    .filter(|e| e.kind == "user" || (e.kind == "assistant" && !range.is_empty())),
-                _ => None,
-            };
-            if let Some(e) = entry
-                .filter(|e| e.at > 0 && chrono::DateTime::from_timestamp_millis(e.at).is_some())
+            let Some(e) = row.entry(s) else { continue };
+            match &row.part {
+                Part::Chat { .. } => self.message_rows.push(ix),
+                Part::Body(range)
+                    if e.kind == "user" || (e.kind == "assistant" && !range.is_empty()) =>
+                {
+                    // One reply may have several text blocks around tool calls.
+                    if last_body != Some(row.source) {
+                        last_body = Some(row.source);
+                        self.message_rows.push(ix);
+                    }
+                }
+                _ => continue,
+            }
+            if row.source < self.committed
+                && e.at > 0
+                && chrono::DateTime::from_timestamp_millis(e.at).is_some()
             {
                 self.messages.push((ix, e.at));
             }
@@ -360,6 +377,7 @@ impl Timeline {
         if self.chat != chat {
             self.chat = chat;
             self.messages.clear();
+            self.message_rows.clear();
             self.committed = 0;
             self.tail = None;
             self.unread = None;
@@ -935,11 +953,31 @@ mod tests {
             }
             t.update(&s);
             let at = 1_000 + (page * 500 + 1) * 600_000;
+            assert_eq!(t.messages_from(start), 500);
+            assert_eq!(t.messages_from(1), s.entries.len() - 1);
             assert_eq!(t.message_times(start), Some((Some(at - 600_000), at)));
         }
         let mut replay = Timeline::default();
         replay.update(&s);
         assert_eq!(t.messages, replay.messages);
+    }
+
+    #[test]
+    fn count_one_reply_across_text_blocks_work_and_commit() {
+        let mut s = personal();
+        let mut t = Timeline::default();
+        s.live.draft = Some(Entry {
+            kind: "assistant".into(),
+            text: "ab".into(),
+            data: json!({"reasoning":"x", "blocks":[Block::Text(0..1), Block::Thought(0..1), Block::Text(1..2)]}),
+            ..Default::default()
+        });
+        t.update(&s);
+        assert_eq!(t.messages_from(1), 1);
+        assert_eq!(t.messages_from(2), 0);
+        s.entries.push(s.live.draft.take().unwrap());
+        t.update(&s);
+        assert_eq!(t.message_rows, [0, 1]);
     }
 
     #[test]
@@ -969,14 +1007,23 @@ mod tests {
         });
         t.update(&s);
         assert_eq!(t.message_times(2), None);
+        assert_eq!(t.messages_from(0), 2);
+        for _ in 0..5 {
+            s.live.draft.as_mut().unwrap().text.push('!');
+            t.update(&s);
+            assert_eq!(t.messages_from(1), 1);
+            assert_eq!(t.messages_from(3), 0);
+        }
         s.entries.push(s.live.draft.take().unwrap());
         t.update(&s);
+        assert_eq!(t.messages_from(1), 1);
         assert_eq!(t.message_times(2), Some((Some(1_000), 601_000)));
         let mut replay = Timeline::default();
         replay.update(&s);
         assert_eq!(replay.messages, t.messages);
         t.update_for_host(&s, false);
         assert!(t.messages.is_empty());
+        assert_eq!(t.messages_from(0), 0);
     }
 
     #[test]
@@ -1017,6 +1064,9 @@ mod tests {
         s.entries.push(result.clone());
         t.update(&s);
         assert_eq!(t.rows.len(), 3);
+        assert_eq!(t.messages_from(0), 3);
+        assert_eq!(t.messages_from(1), 2);
+        assert_eq!(t.messages_from(2), 1);
         assert_eq!(t.message_times(1), Some((None, 42_000)));
         assert_eq!(t.message_times(2), Some((Some(42_000), 42_000)));
         for (ordinal, expected) in ["one", "two"].into_iter().enumerate() {
@@ -1114,6 +1164,8 @@ mod tests {
             result(17),
         ]);
         t.update(&s);
+        assert_eq!(t.messages_from(0), 2);
+        assert_eq!(t.messages_from(5), 0);
         assert_eq!(t.question_row(&s, 9), Some(2));
         assert!(matches!(&t.rows[3].part,Part::Work(g) if g.len()==1));
         assert!(matches!(t.rows[4].part, Part::Body(_)));

@@ -5,6 +5,11 @@ use crate::timeline::Row;
 use chrono::{DateTime, Datelike, Local, NaiveDate};
 use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
 
+// Frame-local: the virtual list prepaints visible rows in order before the
+// overlay. Track the content start, not the spacer or timestamp above it.
+#[derive(Clone, Default)]
+pub(in crate::view) struct Viewport(std::rc::Rc<std::cell::Cell<Option<(usize, Pixels)>>>);
+
 fn local(ms: i64) -> Option<DateTime<Local>> {
     DateTime::from_timestamp_millis(ms)
         .filter(|_| ms > 0)
@@ -162,7 +167,81 @@ fn spacing(previous: &Row, current: &Row, s: &Snapshot) -> f32 {
 }
 
 impl Desk {
-    pub(super) fn chat_item(&self, ix: usize, cx: &Context<Self>) -> AnyElement {
+    pub(in crate::view) fn chat_jump(
+        &self,
+        viewport: Viewport,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        canvas(
+            cx.processor(move |desk, bounds: Bounds<Pixels>, win, cx| {
+                let (last, top) = viewport.0.get()?;
+                if desk.list.is_following_tail()
+                    || bounds.size.height < px(48.)
+                    || (last + 1 == desk.timeline.rows.len()
+                        && desk
+                            .list
+                            .bounds_for_item(last)
+                            .is_some_and(|b| b.bottom() <= bounds.bottom() + px(1.)))
+                {
+                    return None;
+                }
+                let count = desk
+                    .timeline
+                    .messages_from(last + usize::from(top < bounds.bottom()));
+                let p = cx.ink();
+                let mut button = action_row("chat-bottom", Do::Bottom, cx)
+                    .cursor_pointer()
+                    .justify_center()
+                    .h(px(32.))
+                    .min_w(px(32.))
+                    .rounded_full()
+                    .bg(p.accent.fill)
+                    .text_color(p.accent.on_fill)
+                    .when(count > 0, |d| {
+                        let text = if count == 1 {
+                            tr("1 message").to_owned()
+                        } else {
+                            tr("{count} messages").replace("{count}", &count.to_string())
+                        };
+                        d.px(px(13.)).gap(px(4.)).text_size(px(12.)).child(text)
+                    })
+                    .child(glyph(I::ArrowDown, 14.))
+                    .tooltip(|w, cx| {
+                        gpui_component::tooltip::Tooltip::new(tr("Jump to latest")).build(w, cx)
+                    })
+                    .into_any_element();
+                let size = button.layout_as_root(
+                    size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
+                    win,
+                    cx,
+                );
+                button.prepaint_at(
+                    point(
+                        bounds.center().x - size.width / 2.,
+                        bounds.bottom() - px(16.) - size.height,
+                    ),
+                    win,
+                    cx,
+                );
+                Some(button)
+            }),
+            |_, button, win, cx| {
+                if let Some(mut button) = button {
+                    button.paint(win, cx);
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
+        .size_full()
+    }
+
+    pub(in crate::view) fn chat_item(
+        &self,
+        ix: usize,
+        viewport: Viewport,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let s = self.data();
         let rows = &self.timeline.rows;
         let Some(r) = rows.get(ix) else {
@@ -260,7 +339,11 @@ impl Desk {
             .min_w_0()
             .justify_center()
             .overflow_hidden()
-            .child(item)
+            .child(item.on_children_prepainted(move |children, _, _| {
+                if let Some(content) = children.last() {
+                    viewport.0.set(Some((ix, content.top())));
+                }
+            }))
             .into_any_element()
     }
 

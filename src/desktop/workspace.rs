@@ -1311,18 +1311,26 @@ impl Render for Desk {
                     .flex_basis(px((brand_height + 40. - suggestions_height) * remaining));
                 if self.data().id == self.id {
                     let timeline = self.list.clone();
+                    let viewport = chat.then(conversation::chat::Viewport::default);
+                    let rows = viewport.clone();
                     let old_width = timeline.viewport_bounds().size.width;
                     messages = messages
                         .child(
                             list(
                                 self.list.clone(),
-                                cx.processor(|desk, i, _, cx| desk.timeline_item(i, cx)),
+                                cx.processor(move |desk, i, _, cx| match &rows {
+                                    Some(viewport) => desk.chat_item(i, viewport.clone(), cx),
+                                    None => desk.timeline_item(i, cx),
+                                }),
                             )
                             .flex_1()
                             .w_full()
                             .min_h_0()
                             .when(!chat, |d| d.px(navigation::RAIL_INSET)),
                         )
+                        .when_some(viewport, |d, viewport| {
+                            d.child(self.chat_jump(viewport, cx))
+                        })
                         .child(self.navigation(cx))
                         .child(Scrollbar::vertical(&self.list).mode(ScrollbarMode::Scrolling))
                         .on_children_prepainted(move |_, window, _| {

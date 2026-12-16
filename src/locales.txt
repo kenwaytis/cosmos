@@ -30,6 +30,8 @@ Light theme|浅色主题|淺色主題|ライトテーマ
 All workspaces|全部工作区|全部工作區|すべてのワークスペース
 Session actions|会话操作|對話操作|セッションの操作
 Copy|复制|複製|コピー
+1 message|1条消息|1則訊息|1件のメッセージ
+{count} messages|{count}条消息|{count}則訊息|{count}件のメッセージ
 Jump to latest|跳至最新消息|跳至最新訊息|最新のメッセージへ
 Reload host configuration|重新加载主机配置|重新載入主機設定|ホスト設定を再読み込み
 Dismiss|关闭|關閉|閉じる
