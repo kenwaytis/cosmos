@@ -86,7 +86,7 @@ impl Dock {
         self.folded = !self.folded;
     }
 
-    fn update(&mut self, source: &str, branch: i64, tasks: &[Receipt], side: bool) {
+    fn update(&mut self, source: &str, branch: i64, tasks: &[Receipt], fold_new: bool) {
         if self.source != source || self.branch != branch {
             self.clear();
             self.source = source.to_owned();
@@ -102,7 +102,7 @@ impl Dock {
         if let Some(first) = live {
             if self.since.is_none() || self.active == 0 {
                 self.expiry = None;
-                self.folded = side;
+                self.folded = fold_new;
                 self.scroll = ScrollHandle::default();
                 // Include siblings which finished before the first sync, but
                 // don't replay old completed work on attach or branch change.
@@ -140,17 +140,11 @@ impl Dock {
         self.expiry = None;
     }
 
-    pub(super) fn geometry(&self, width: Pixels, height: Pixels, side: bool) -> Geometry {
+    // Relative to the chat viewport, not the window or the inspector.
+    pub(super) fn geometry(&self, width: Pixels, height: Pixels) -> Geometry {
         let compact = width < px(1320.);
-        let phone = width < px(740.);
         let top = px(if compact { 14. } else { 23. });
-        let right = px(if phone {
-            10.
-        } else if compact {
-            14.
-        } else {
-            38.
-        });
+        let right = px(if width < px(590.) { 10. } else { 24. });
         let list = if self.expanded() {
             px(ENTRY * self.rows.len() as f32 + 6.)
                 .min(px(245.))
@@ -164,7 +158,7 @@ impl Dock {
             right,
             list,
             reserve,
-            inset: compact && !side && self.expanded(),
+            inset: compact && self.expanded(),
             hide_face: !self.rows.is_empty() && width < px(590.),
         }
     }
@@ -180,7 +174,7 @@ pub(super) struct Geometry {
 }
 
 impl Desk {
-    pub(crate) fn sync_dock(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn sync_dock(&mut self, win: &Window, cx: &mut Context<Self>) {
         if !self.personal() {
             return;
         }
@@ -189,7 +183,7 @@ impl Desk {
             &self.id,
             branch,
             &self.machines[0].data.tasks,
-            self.prefs.right_open,
+            self.prefs.right_open && win.viewport_size().width < px(740.),
         );
         if self.dock.active == 0 && !self.dock.rows.is_empty() && self.dock.expiry.is_none() {
             // Only dwell on a real terminal transition. Repeated snapshots
@@ -508,6 +502,24 @@ mod tests {
     }
 
     #[test]
+    fn split_view_keeps_the_whole_dock_left_of_the_inspector() {
+        let mut dock = Dock::default();
+        let tasks = [task(1, "work", "running")];
+        dock.update("main", 2, &tasks, false);
+        let viewport = px(1660.);
+        let divider = viewport - px(341.);
+        for left in [px(0.), px(254.)] {
+            let g = dock.geometry(divider - left, px(720.));
+            assert_eq!(divider - g.right, px(1295.));
+            assert_eq!(divider - g.right - px(super::WIDTH), px(1097.));
+            assert!(g.list > px(0.));
+        }
+        dock.fold();
+        dock.update("main", 2, &tasks, false);
+        assert_eq!(dock.geometry(divider, px(720.)).list, px(0.));
+    }
+
+    #[test]
     fn dock_is_bounded_and_sidebar_button_stays_put() {
         let mut dock = Dock::default();
         let tasks: Vec<_> = (0..20)
@@ -515,18 +527,16 @@ mod tests {
             .collect();
         dock.update("main", 2, &tasks, false);
         for w in [320., 390., 850., 1280., 1339.] {
-            let g = dock.geometry(px(w), px(796.), false);
+            let g = dock.geometry(px(w), px(796.));
             assert_eq!(g.inset, w < 1320.);
             assert_eq!(g.list, px(245.));
-            let side = dock.geometry(px(w), px(796.), true);
-            assert!(!side.inset);
-            assert_eq!(side.reserve, g.reserve);
+            assert_eq!(g.right, px(if w < 590. { 10. } else { 24. }));
             dock.fold();
-            let folded = dock.geometry(px(w), px(796.), false);
+            let folded = dock.geometry(px(w), px(796.));
             assert_eq!((g.top, g.right), (folded.top, folded.right));
             assert_eq!(folded.list, px(0.));
             dock.toggle();
         }
-        assert_eq!(dock.geometry(px(700.), px(500.), false).list, px(125.));
+        assert_eq!(dock.geometry(px(700.), px(500.)).list, px(125.));
     }
 }

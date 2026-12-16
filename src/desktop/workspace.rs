@@ -1142,11 +1142,15 @@ impl Render for Desk {
         let brand = self.cosmos_brand(cx);
         let compact_brand =
             (!CUSTOM_TITLE_BAR && layout.left.is_none()).then(|| self.cosmos_brand(cx));
-        let dock = self.dock.geometry(
-            win.viewport_size().width - layout.left.unwrap_or_default(),
-            win.viewport_size().height,
-            layout.right.is_some(),
-        );
+        let full_inspector = chat && phone && layout.right.is_some();
+        let chat_width = win.viewport_size().width
+            - layout.left.unwrap_or_default()
+            - if full_inspector {
+                px(0.)
+            } else {
+                layout.right.unwrap_or_default()
+            };
+        let dock = self.dock.geometry(chat_width, win.viewport_size().height);
         if self.dock.inset != (chat && dock.inset) {
             self.dock.inset = chat && dock.inset;
             if chat && self.list.item_count() > 0 {
@@ -1158,7 +1162,7 @@ impl Render for Desk {
         let panel = layout
             .right
             .filter(|_| chat)
-            .map(|w| self.personal_panel(w, dock.reserve, cx));
+            .map(|w| self.personal_panel(w, cx));
         let width = layout.page;
         self.bar
             .update(cx, |bar, cx| bar.configure(self, width, cx));
@@ -1387,8 +1391,9 @@ impl Render for Desk {
                 main.relative()
                     .when(dock.inset, |d| d.pt(dock.reserve))
                     .child(body)
-                    .when(!(phone && layout.right.is_some()), |d| {
+                    .when(!full_inspector, |d| {
                         d.child(self.chat_header(s, face, width, cx))
+                            .child(self.task_dock(&dock, cx))
                     })
             } else {
                 main.child(header).child(body)
@@ -1592,7 +1597,7 @@ impl Render for Desk {
             );
         }
         // Keep overlays on the full workspace, outside the clipped page.
-        if !(chat && phone && layout.right.is_some()) {
+        if !full_inspector {
             root = root.child(
                 grow()
                     .h_full()
@@ -1609,19 +1614,30 @@ impl Render for Desk {
             root = root.child(self.resize_handle(Side::Left, left, cx));
         }
         if let Some(right) = layout.right {
-            if chat && phone {
-                root = root.child(panel.unwrap().occlude());
-                if let Some(s) = self.current() {
-                    root = root.child(self.chat_header(s, None, width, cx));
-                }
+            if full_inspector {
+                // There is no adjacent chat column at phone widths. Keep the
+                // chat controls in a separate strip above the full-width pane.
+                let strip = div()
+                    .relative()
+                    .h(dock.reserve)
+                    .flex_shrink_0()
+                    .when_some(self.current(), |d, s| {
+                        d.child(self.chat_header(s, None, width, cx))
+                    })
+                    .child(self.task_dock(&dock, cx));
+                root = root.child(
+                    col()
+                        .size_full()
+                        .occlude()
+                        .bg(p.surface.canvas)
+                        .child(strip)
+                        .child(grow().min_h_0().child(panel.unwrap())),
+                );
             } else {
                 root = root
                     .child(panel.unwrap_or_else(|| self.right_bar(right, cx)))
                     .child(self.resize_handle(Side::Right, right, cx));
             }
-        }
-        if chat {
-            root = root.child(self.task_dock(&dock, cx));
         }
         if !matches!(self.menu, Menu::Closed | Menu::Tree) {
             root = root.child(self.popup(win, cx));

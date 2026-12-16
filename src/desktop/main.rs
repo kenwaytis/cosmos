@@ -741,7 +741,7 @@ impl Desk {
                 }
                 self.reconcile(n, win, cx);
                 if n == 0 {
-                    self.sync_dock(cx);
+                    self.sync_dock(win, cx);
                 }
                 if refresh_tree {
                     self.request(Request::Tree {
@@ -1198,7 +1198,7 @@ impl Desk {
                 }));
                 if self.personal() {
                     self.prefs.personal_session = self.id.clone();
-                    self.sync_dock(cx);
+                    self.sync_dock(win, cx);
                 } else if let Some(s) = self.current().filter(|s| !s.personal) {
                     self.prefs.recent_project = Some((self.hosts[n].name.clone(), s.path.clone()));
                 }
@@ -1281,8 +1281,8 @@ impl Desk {
                 }
                 self.prefs.right_open = !self.prefs.right_open;
                 if self.prefs.right_open {
-                    self.dock.fold();
                     if win.viewport_size().width < px(740.) {
+                        self.dock.fold();
                         self.focus.focus(win, cx);
                     }
                 } else {
@@ -1308,8 +1308,8 @@ impl Desk {
                 self.save_prefs();
             }
             Do::PersonalChats => {
-                self.dock.fold();
                 if win.viewport_size().width < px(740.) {
+                    self.dock.fold();
                     self.focus.focus(win, cx);
                 }
                 self.prefs.right_open = true;
