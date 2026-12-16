@@ -248,9 +248,10 @@ impl Timeline {
                 continue;
             }
             let entry = row.entry(s);
+            let wake = entry.is_some_and(|e| e.kind == "wake");
             let work = match row.part {
                 Part::Thought(_) => true,
-                Part::Body(_) => entry.is_some_and(|e| e.kind == "summary"),
+                Part::Body(_) => wake || entry.is_some_and(|e| e.kind == "summary"),
                 Part::Tool { slot, .. } => {
                     entry.is_some_and(|e| e.data["calls"][slot]["name"] != "ask_user")
                 }
@@ -258,12 +259,16 @@ impl Timeline {
             };
             if work {
                 let index = self.rows.len();
-                if !matches!(row.part, Part::Body(_))
-                    && let Some(Row {
-                        part: Part::Work(group),
-                        ..
-                    }) = self.rows.last_mut()
-                    && !matches!(group[0].part, Part::Body(_))
+                if let Some(Row {
+                    part: Part::Work(group),
+                    ..
+                }) = self.rows.last_mut()
+                    && (if wake {
+                        group[0].entry(s).is_some_and(|e| e.kind == "wake")
+                    } else {
+                        !matches!(row.part, Part::Body(_))
+                            && !matches!(group[0].part, Part::Body(_))
+                    })
                 {
                     group.push(row);
                     dirty = dirty.min(index - 1);
@@ -605,6 +610,35 @@ impl Timeline {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn consecutive_wakes_have_their_own_disclosure() {
+        let mut t = Timeline::default();
+        let mut s = Snapshot {
+            id: "pa".into(),
+            sessions: vec![cosmos_agent::Session {
+                id: "pa".into(),
+                personal: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        for (i, kind) in ["wake", "wake", "summary", "wake", "user", "wake"]
+            .into_iter()
+            .enumerate()
+        {
+            s.entries.push(Entry {
+                id: i as i64 + 1,
+                kind: kind.into(),
+                text: "notice".into(),
+                ..Default::default()
+            });
+            t.update(&s);
+        }
+        assert_eq!(t.rows.len(), 5);
+        assert!(matches!(&t.rows[0].part,Part::Work(g) if g.len()==2));
+        assert_eq!(t.users, [3]);
+    }
 
     #[test]
     fn cards_follow_personal_inputs_and_invalidate_only_changed_layouts() {

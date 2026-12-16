@@ -44,6 +44,64 @@ fn side(row: &Row, s: &Snapshot) -> Option<bool> {
     }
 }
 
+#[derive(Default)]
+struct Report {
+    state: String,
+    title: String,
+}
+
+// Summarize recorded outcomes, never the current (possibly newer) session state.
+fn report_summary<'a>(texts: impl Iterator<Item = &'a str>) -> Report {
+    let mut sessions = std::collections::HashSet::new();
+    let mut report = Report::default();
+    let mut missing = 0;
+    for text in texts {
+        let v = serde_json::from_str::<Value>(text).unwrap_or_default();
+        let Some(outcomes) = v["outcomes"].as_array().filter(|a| !a.is_empty()) else {
+            missing += 1;
+            continue;
+        };
+        // The host includes at most twelve previews per batch.
+        missing += v["tasks"]
+            .as_array()
+            .map_or(0, Vec::len)
+            .saturating_sub(outcomes.len());
+        for o in outcomes {
+            let state = o["state"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("unknown");
+            if report.state.is_empty() {
+                report.state = state.into()
+            } else if report.state != state {
+                report.state = "mixed".into()
+            }
+            let session = o["session"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .or_else(|| o["task"].as_str());
+            if let Some(id) = session {
+                sessions.insert((
+                    o["host"].as_str().unwrap_or_default().to_owned(),
+                    id.to_owned(),
+                ));
+            } else {
+                missing += 1;
+            }
+            if report.title.is_empty() {
+                report.title = clip(&single_line(o["title"].as_str().unwrap_or_default()), 66);
+            }
+        }
+    }
+    if missing > 0 {
+        report.state.clear();
+    }
+    if sessions.len() + missing > 1 {
+        report.title = format!("{} · {}", sessions.len() + missing, report.title);
+    }
+    report
+}
+
 impl Desk {
     fn connected(&self, ix: usize) -> bool {
         let s = self.data();
@@ -208,10 +266,89 @@ impl Desk {
             .child(label(tr("Typing…"), cx.ink().foreground.muted))
     }
 
+    fn disclosure(&self, ix: usize, cx: &Context<Self>) -> Stateful<Div> {
+        let p = cx.ink();
+        click(("work", ix), Do::ToggleTool(ix), cx)
+            .min_w_0()
+            .max_w_full()
+            .gap_2()
+            .rounded_full()
+            .px(px(13.))
+            .py(px(7.))
+            .border_1()
+            .border_color(p.border.default)
+            .text_size(px(13.))
+            .line_height(px(20.))
+            .font_weight(FontWeight::MEDIUM)
+    }
+
+    fn report(&self, item: Div, ix: usize, group: &[Row], cx: &Context<Self>) -> Div {
+        let p = cx.ink();
+        let open = self.expanded(ix);
+        let entries = group.iter().filter_map(|r| r.entry(self.data()));
+        let report = report_summary(entries.clone().map(|e| e.text.as_str()));
+        let (state, color) = if report.state == "mixed" {
+            ("Mixed outcomes", p.status.warning)
+        } else {
+            task_cards::task_status(&report.state, p)
+        };
+        let time = entries
+            .clone()
+            .last()
+            .map(|e| clock(e.at))
+            .unwrap_or_default();
+        let pill = self
+            .disclosure(ix, cx)
+            .text_color(p.foreground.secondary)
+            .hover(move |d| d.bg(p.interaction.hover))
+            .child(glyph(I::Clock, 15.))
+            .child(div().flex_shrink_0().child(tr("Task report")))
+            .child(label(tr(state), color).flex_shrink_0())
+            .child(div().min_w_0().truncate().child(report.title))
+            .child(label(time, p.foreground.muted).flex_shrink_0())
+            .child(glyph(
+                if open {
+                    I::ChevronDown
+                } else {
+                    I::ChevronRight
+                },
+                14.,
+            ));
+        let mut item = item.child(row().min_w_0().child(pill));
+        if open {
+            for e in entries {
+                let mut detail = self
+                    .details(cx)
+                    .child(self.copy_header(e.id as usize, "report", "Task report", &e.text, cx))
+                    .child(clock(e.at));
+                let data = serde_json::from_str::<Value>(&e.text).unwrap_or_default();
+                if let Some(outcomes) = data["outcomes"].as_array().filter(|v| !v.is_empty()) {
+                    for o in outcomes {
+                        let (state, color) =
+                            task_cards::task_status(o["state"].as_str().unwrap_or_default(), p);
+                        detail = detail.child(label(tr(state), color).mt_2());
+                        for key in ["title", "result"] {
+                            if let Some(text) = o[key].as_str() {
+                                detail = detail.child(div().min_w_0().child(text.to_owned()));
+                            }
+                        }
+                    }
+                } else {
+                    detail = detail.child(e.text.clone());
+                }
+                item = item.child(detail);
+            }
+        }
+        item
+    }
+
     fn work(&self, item: Div, ix: usize, group: &[Row], cx: &Context<Self>) -> Div {
         let s = self.data();
         let p = cx.ink();
         let open = self.expanded(ix);
+        if group[0].entry(s).is_some_and(|e| e.kind == "wake") {
+            return self.report(item, ix, group, cx);
+        }
         let running = self.running_chat();
         let phase = |r: &Row| match r.part {
             Part::Tool { .. } => self.timeline.row_tool(r, s, running).phase,
@@ -286,18 +423,8 @@ impl Desk {
         } else {
             (I::CircleCheck, p.foreground.secondary, "Completed")
         };
-        let pill = click(("work", ix), Do::ToggleTool(ix), cx)
-            .min_w_0()
-            .max_w_full()
-            .gap_2()
-            .rounded_full()
-            .px(px(13.))
-            .py(px(7.))
-            .border_1()
-            .border_color(p.border.default)
-            .text_size(px(13.))
-            .line_height(px(20.))
-            .font_weight(FontWeight::MEDIUM)
+        let pill = self
+            .disclosure(ix, cx)
             .text_color(color)
             .hover(move |d| d.bg(p.interaction.hover))
             .child(glyph(icon, 15.))
@@ -481,6 +608,17 @@ impl Desk {
 mod tests {
     use super::{Local, quote, separator, wide};
     use chrono::TimeZone;
+
+    #[test]
+    fn reports_keep_mixed_and_incomplete_results_honest() {
+        let a = r#"{"outcomes":[{"session":"x","title":"first","state":"idle"},{"session":"x","title":"second","state":"failed"}]}"#;
+        let r = super::report_summary([a, a].into_iter());
+        assert_eq!((r.title.as_str(), r.state.as_str()), ("first", "mixed"));
+        let b = r#"{"tasks":[1,2],"outcomes":[{"session":"y","state":"idle"}]}"#;
+        for v in [b, "bad json"] {
+            assert!(super::report_summary([v].into_iter()).state.is_empty());
+        }
+    }
 
     #[test]
     fn date_and_time_breaks_use_local_calendar_and_real_intervals() {

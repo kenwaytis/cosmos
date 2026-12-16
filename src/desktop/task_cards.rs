@@ -33,22 +33,26 @@ pub(super) fn memory_changes(e: &Entry) -> Option<&[Value]> {
     .then_some(changes)
 }
 
+pub(super) fn task_status(state: &str, p: &Ink) -> (&'static str, Hsla) {
+    match state {
+        "waiting" => ("Waiting for your answer", p.status.waiting),
+        "running" => ("running", p.status.running),
+        "queued" => ("Queued", p.status.info),
+        "idle" => ("Completed", p.status.success),
+        "failed" => ("Failed", p.status.error),
+        "interrupted" => ("interrupted", p.status.warning),
+        "stopped" => ("stopped", p.status.warning),
+        "cancelled" => ("Cancelled", p.foreground.muted),
+        "offline" => ("Offline", p.foreground.muted),
+        _ => ("Result unknown", p.foreground.muted),
+    }
+}
+
 impl Desk {
     pub(in crate::view) fn task_card(&self, task: &Task, cx: &Context<Self>) -> Stateful<Div> {
         let p = cx.ink();
         let target = self.task_target(task);
-        let (state, color) = match task.state.as_str() {
-            "waiting" => ("Waiting for your answer", p.status.waiting),
-            "running" => ("running", p.status.running),
-            "queued" => ("Queued", p.status.info),
-            "idle" => ("Completed", p.status.success),
-            "failed" => ("Failed", p.status.error),
-            "interrupted" => ("interrupted", p.status.warning),
-            "stopped" => ("stopped", p.status.warning),
-            "cancelled" => ("Cancelled", p.foreground.muted),
-            "offline" => ("Offline", p.foreground.muted),
-            _ => ("Result unknown", p.foreground.muted),
-        };
+        let (state, color) = task_status(&task.state, p);
         let id = format!("task-{}", task.id);
         let card = if let Some(n) = target {
             click(id, Do::Select(n, task.session.clone()), cx)

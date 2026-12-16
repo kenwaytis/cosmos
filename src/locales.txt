@@ -614,6 +614,8 @@ Uncommitted changes|有未提交的更改|有未提交的變更|未コミット�
 Queued|排队中|排隊中|キュー待ち
 Memory changes|记忆变更|記憶變更|メモリの変更
 Undo|撤销|復原|元に戻す
+Task report|任务回报|任務回報|タスク報告
+Mixed outcomes|多种状态|多種狀態|複数の状態
 Wake notification|唤醒通知|喚醒通知|起動通知
 Personal Agent|个人 Agent|個人 Agent|パーソナルエージェント
 Open personal workspace|打开个人工作区|開啟個人工作區|個人ワークスペースを開く
