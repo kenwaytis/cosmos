@@ -11,13 +11,18 @@ use std::{
     time::Duration,
 };
 mod center;
+mod profiles;
 pub(crate) use center::Channel;
 pub use center::{ChannelInfo, ModelPreferences};
+pub(crate) use profiles::Profile;
 const CHAT: &str = "https://api.openai.com/v1/responses";
 const DEEP: &str = "https://api.deepseek.com/chat/completions";
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Capability {
+    pub profile: bool,
+    pub channel: String,
+    pub supports_max_tokens: bool,
     pub provider: String,
     pub id: String,
     pub display: String,
@@ -52,6 +57,7 @@ pub struct AccountInfo {
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Catalog {
+    pub profiles_supported: bool,
     /// Known unusable for new policy selections. Keep the ordinary catalog
     /// intact: manual sessions can still select a route to configure it.
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -166,6 +172,7 @@ fn parse(raw: Value, chat: bool) -> Result<Vec<Capability>> {
                 && row["service_tiers"]
                     .as_array()
                     .is_some_and(|a| a.iter().any(|t| t["id"] == "priority")),
+            ..Default::default()
         });
     }
     Ok(out)
@@ -228,6 +235,7 @@ impl Providers {
         let state = self.lock();
         let v = &state.vault;
         let mut cat = Catalog {
+            profiles_supported: true,
             deepseek: v.key().is_some(),
             from_env: v.key.is_empty() && v.key().is_some(),
             preferred: v.preferred.clone(),
@@ -310,6 +318,7 @@ impl Providers {
             }
         }
         center::populate(&mut cat, &mut models, v);
+        profiles::populate(&mut cat, &mut models, v);
         for m in &models {
             let missing = match m.api.as_str() {
                 "deepseek" => !cat.deepseek,
@@ -571,7 +580,8 @@ impl Providers {
                     self.change(|v| v.preferred = value)?;
                     return Ok(Reply::default());
                 }
-                "channel" | "remove_channel" | "refresh_channel" => {
+                "channel" | "save_channel" | "remove_channel" | "refresh_channel"
+                | "test_channel" => {
                     return self.manage_channel(&action, &value).await;
                 }
                 "refresh" => {

@@ -6,6 +6,7 @@ use ring::digest::{SHA256, digest};
 #[serde(default)]
 pub struct ModelPreferences {
     pub context: Option<u64>,
+    pub max_tokens: Option<u64>,
     pub effort: Option<String>,
     pub fast: bool,
     pub hidden: bool,
@@ -75,11 +76,18 @@ pub struct ChannelInfo {
     pub url: String,
     pub authenticated: bool,
     pub count: usize,
+    #[serde(default = "legacy_channel")]
+    pub legacy: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub directory: Vec<Capability>,
+}
+fn legacy_channel() -> bool {
+    true
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Channel {
     #[serde(flatten)]
-    info: ChannelInfo,
+    pub(super) info: ChannelInfo,
     #[serde(default)]
     key: String,
     #[serde(default)]
@@ -93,35 +101,80 @@ fn route(m: &Model) -> String {
         .map(|b| format!("{b:02x}"))
         .collect()
 }
-pub(super) fn populate(cat: &mut Catalog, models: &mut Vec<Model>, v: &Vault) {
-    for ch in &v.channels {
-        cat.channels.push(ch.info.clone());
-        for c in &ch.models {
-            let name = format!("{}/{}", ch.info.id, c.id);
-            if models.iter().any(|m| m.name == name) {
-                continue;
-            }
-            let mut capabilities = c.clone();
-            capabilities.provider = ch.info.name.clone();
-            models.push(Model {
-                legacy_sample: false,
-                vision: c.vision,
-                capabilities,
-                account: String::new(),
-                effort: String::new(),
-                fast: false,
-                name,
-                id: c.id.clone(),
-                url: format!("{}/chat/completions", ch.info.url),
-                api: "openai".into(),
-                key_env: None,
-                channel_key: (!ch.key.is_empty()).then(|| ch.key.clone()),
-                headers: Default::default(),
-                extra: Value::Null,
-                context_chars: None,
-                stream_usage: true,
+impl Channel {
+    fn ensure_unused(&self, v: &Vault) -> Result<()> {
+        ensure!(
+            !v.profiles.iter().any(|p| p.uses_channel(&self.info.id)),
+            "Remove this channel's model profiles first"
+        );
+        ensure!(
+            !v.preferred.starts_with(&format!("{}/", self.info.id)),
+            "Choose another default model first"
+        );
+        ensure!(
+            v.title_route.is_empty()
+                || v.title_route == "off"
+                || !self
+                    .models
+                    .iter()
+                    .any(|c| route(&self.model_for(c.clone())) == v.title_route),
+            "Choose another title model first"
+        );
+        Ok(())
+    }
+
+    pub(super) fn model(&self, id: &str) -> Model {
+        let capabilities = self
+            .models
+            .iter()
+            .find(|c| c.id == id)
+            .cloned()
+            .unwrap_or_else(|| Capability {
+                id: id.into(),
+                display: id.into(),
+                ..Default::default()
             });
+        self.model_for(capabilities)
+    }
+    fn model_for(&self, mut capabilities: Capability) -> Model {
+        let id = capabilities.id.clone();
+        capabilities.provider = self.info.name.clone();
+        capabilities.channel = self.info.id.clone();
+        capabilities.supports_max_tokens = true;
+        Model {
+            legacy_sample: false,
+            vision: capabilities.vision,
+            capabilities,
+            account: String::new(),
+            effort: String::new(),
+            fast: false,
+            name: format!("{}/{}", self.info.id, id),
+            id,
+            url: format!("{}/chat/completions", self.info.url),
+            api: "openai".into(),
+            key_env: None,
+            channel_key: (!self.key.is_empty()).then(|| self.key.clone()),
+            headers: Default::default(),
+            extra: Value::Null,
+            context_chars: None,
+            stream_usage: true,
         }
+    }
+}
+pub(super) fn populate(cat: &mut Catalog, models: &mut Vec<Model>, v: &Vault) {
+    let mut names: std::collections::HashSet<_> = models.iter().map(|m| m.name.clone()).collect();
+    for ch in &v.channels {
+        let mut info = ch.info.clone();
+        info.directory = ch.models.clone();
+        for c in &mut info.directory {
+            c.provider.clone_from(&info.name);
+            c.channel.clone_from(&info.id);
+            c.supports_max_tokens = true;
+            if info.legacy && names.insert(format!("{}/{}", info.id, c.id)) {
+                models.push(ch.model_for(c.clone()));
+            }
+        }
+        cat.channels.push(info);
     }
     for m in models.iter_mut() {
         let key = route(m);
@@ -138,6 +191,8 @@ pub(super) fn populate(cat: &mut Catalog, models: &mut Vec<Model>, v: &Vault) {
             .into();
         }
         c.context_chars = m.context_chars;
+        c.supports_max_tokens = matches!(m.api.as_str(), "" | "openai" | "deepseek" | "anthropic")
+            && m.extra.get("max_completion_tokens").is_none();
         c.priority &= matches!(m.api.as_str(), "chatgpt" | "responses");
         if m.api == "chatgpt" {
             c.provider = "OpenAI".into();
@@ -225,6 +280,36 @@ impl Catalog {
         levels
     }
 }
+pub(super) fn validate(
+    cat: &Catalog,
+    name: &str,
+    c: &Capability,
+    p: &ModelPreferences,
+) -> Result<()> {
+    ensure!(
+        p.max_tokens.is_none_or(|n| c.supports_max_tokens
+            && n > 0
+            && n <= u32::MAX as u64
+            && c.output.is_none_or(|max| n <= max)),
+        "Invalid output token limit"
+    );
+    ensure!(
+        p.context.is_none_or(|n| c.valid_window(n)),
+        "Invalid context length"
+    );
+    ensure!(
+        p.effort.as_ref().is_none_or(|l| c.levels.contains(l)),
+        "Unsupported reasoning effort"
+    );
+    ensure!(!p.fast || c.priority, "Priority not available");
+    ensure!(
+        !p.hidden && !p.disabled
+            || (cat.preferred != name
+                && cat.metadata.iter().any(|(k, v)| k != name && v.visible())),
+        "Choose another default model first"
+    );
+    Ok(())
+}
 impl Providers {
     pub async fn save_title(&self, cfg: &Config, action: &str, value: &str) -> Result<Reply> {
         let _guard = self.gate.lock().await;
@@ -289,21 +374,7 @@ impl Providers {
             .iter()
             .find(|(_, c)| c.route == key)
             .context("model not found")?;
-        ensure!(
-            p.context.is_none_or(|n| c.valid_window(n)),
-            "Invalid context length"
-        );
-        ensure!(
-            p.effort.as_ref().is_none_or(|l| c.levels.contains(l)),
-            "Unsupported reasoning effort"
-        );
-        ensure!(!p.fast || c.priority, "Priority not available");
-        ensure!(
-            !p.hidden && !p.disabled
-                || (cat.preferred != *name
-                    && cat.metadata.iter().any(|(k, v)| k != name && v.visible())),
-            "Choose another default model first"
-        );
+        validate(&cat, name, c, &p)?;
         self.change(|v| {
             if p == ModelPreferences::default()
                 && !cfg
@@ -318,22 +389,86 @@ impl Providers {
         })?;
         Ok(Reply::default())
     }
+    async fn directory(&self, ch: &Channel) -> Result<Vec<Capability>> {
+        let mut req = self
+            .http
+            .get(format!("{}/models", ch.info.url))
+            .timeout(Duration::from_secs(24));
+        if !ch.key.is_empty() {
+            req = req.bearer_auth(&ch.key);
+        }
+        let mut response = req
+            .send()
+            .await
+            .map_err(|_| anyhow::anyhow!("Cannot connect to model catalog"))?;
+        ensure!(
+            response.status().is_success(),
+            "Model catalog: HTTP {}",
+            response.status().as_u16()
+        );
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| anyhow::anyhow!("Cannot read model catalog"))?
+        {
+            ensure!(
+                bytes.len() + chunk.len() <= 8 * 1024 * 1024,
+                "Invalid model catalog"
+            );
+            bytes.extend_from_slice(&chunk);
+        }
+        let raw =
+            serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("Invalid model catalog"))?;
+        let mut rows = parse(raw, false)?;
+        ensure!(!rows.is_empty(), "No models found");
+        for row in &mut rows {
+            // Never publish credentials reflected by an endpoint in a name or ID.
+            ensure!(
+                ch.key.is_empty() || (!row.id.contains(&ch.key) && !row.display.contains(&ch.key)),
+                "Invalid model catalog"
+            );
+            // Generic Chat Completions cannot assume DeepSeek thinking or Responses tiers.
+            row.levels.clear();
+            row.default_level.clear();
+            row.priority = false;
+        }
+        Ok(rows)
+    }
     // Called under the provider gate. Only use a key supplied for this endpoint;
     // changing the origin or path must never redirect a previously saved key.
     pub(super) async fn manage_channel(&self, action: &str, value: &str) -> Result<Reply> {
         let old_id;
-        let mut ch = if action == "channel" {
-            let mut next: Channel =
+        let mut ch = if matches!(action, "channel" | "save_channel") {
+            #[derive(Deserialize)]
+            struct Input {
+                #[serde(default)]
+                id: String,
+                name: String,
+                url: String,
+                #[serde(default)]
+                key: String,
+            }
+            let input: Input =
                 serde_json::from_str(value).map_err(|_| anyhow::anyhow!("Invalid channel"))?;
-            old_id = next.info.id.clone();
-            next.info.name = next.info.name.trim().to_owned();
+            old_id = input.id;
+            let mut next = Channel {
+                info: ChannelInfo {
+                    id: old_id.clone(),
+                    name: input.name.trim().into(),
+                    url: input.url.trim().trim_end_matches('/').into(),
+                    legacy: action == "channel",
+                    ..Default::default()
+                },
+                key: input.key,
+                models: Vec::new(),
+            };
             ensure!(
                 !next.info.name.is_empty()
                     && next.info.name.len() <= 120
                     && !next.info.name.chars().any(char::is_control),
                 "Invalid channel"
             );
-            next.info.url = next.info.url.trim().trim_end_matches('/').to_string();
             let url = reqwest::Url::parse(&next.info.url).context("invalid model URL")?;
             ensure!(
                 matches!(url.scheme(), "http" | "https")
@@ -347,7 +482,7 @@ impl Providers {
             ensure!(
                 next.key.is_ascii()
                     && next.key.len() < 4096
-                    && !next.key.chars().any(char::is_whitespace),
+                    && next.key.bytes().all(|b| b.is_ascii_graphic()),
                 "Invalid API key"
             );
             ensure!(
@@ -375,14 +510,23 @@ impl Providers {
                     .iter()
                     .find(|c| c.info.id == next.info.id)
                     .context("Invalid channel")?;
-                if next.key.is_empty() && old.info.url == next.info.url {
-                    next.key.clone_from(&old.key)
-                }
-                if old.info.url != next.info.url {
+                if old.info.url == next.info.url {
+                    if next.key.is_empty() {
+                        next.key.clone_from(&old.key);
+                    }
+                    next.info.legacy = old.info.legacy;
+                    next.models.clone_from(&old.models);
+                } else {
+                    old.ensure_unused(&s.vault)?;
                     next.info.id =
                         format!("api-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
                 }
             }
+            ensure!(
+                next.key.is_empty()
+                    || (!next.info.name.contains(&next.key) && !next.info.url.contains(&next.key)),
+                "Invalid channel"
+            );
             next
         } else {
             old_id = value.to_owned();
@@ -395,37 +539,19 @@ impl Providers {
                 .context("Invalid channel")?
         };
         if action == "remove_channel" {
+            ch.ensure_unused(&self.lock().vault)?;
             self.change(|v| v.channels.retain(|c| c.info.id != value))?;
             return Ok(Reply::default());
         }
-        let mut req = self
-            .http
-            .get(format!("{}/models", ch.info.url))
-            .timeout(Duration::from_secs(24));
-        if !ch.key.is_empty() {
-            req = req.bearer_auth(&ch.key);
+        if action != "save_channel" {
+            ch.models = self.directory(&ch).await?;
+            if action == "test_channel" {
+                return Ok(Reply::default());
+            }
         }
-        let mut response = req.send().await?.error_for_status()?;
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await? {
-            ensure!(
-                bytes.len() + chunk.len() <= 8 * 1024 * 1024,
-                "Invalid model catalog"
-            );
-            bytes.extend_from_slice(&chunk);
-        }
-        let raw = serde_json::from_slice(&bytes).context("Invalid model catalog")?;
-        let mut rows = parse(raw, false)?;
-        ensure!(!rows.is_empty(), "No models found");
-        for row in &mut rows {
-            // Generic Chat Completions cannot assume DeepSeek thinking or Responses tiers.
-            row.levels.clear();
-            row.default_level.clear();
-            row.priority = false;
-        }
-        ch.info.count = rows.len();
+        ch.info.count = ch.models.len();
         ch.info.authenticated = !ch.key.is_empty();
-        ch.models = rows;
+        let id = ch.info.id.clone();
         self.change(|v| {
             if let Some(old) = v.channels.iter_mut().find(|c| c.info.id == old_id) {
                 *old = ch
@@ -433,6 +559,9 @@ impl Providers {
                 v.channels.push(ch)
             }
         })?;
-        Ok(Reply::default())
+        Ok(Reply {
+            id,
+            ..Default::default()
+        })
     }
 }

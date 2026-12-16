@@ -241,6 +241,11 @@ pub(crate) fn body(m: &Model, id: &str, messages: Vec<Value>, defs: Vec<Value>) 
             }
         }
     }
+    if m.capabilities.supports_max_tokens
+        && let Some(limit) = m.capabilities.preferences.max_tokens
+    {
+        b["max_tokens"] = limit.into();
+    }
     if m.api == "deepseek" && !m.effort.is_empty() {
         if m.effort == "none" {
             b["thinking"] = json!({"type":"disabled"});

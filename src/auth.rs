@@ -50,6 +50,8 @@ pub struct Vault {
     pub preferences: std::collections::BTreeMap<String, ModelPreferences>,
     #[serde(default)]
     pub channels: Vec<providers::Channel>,
+    #[serde(default)]
+    pub profiles: Vec<providers::Profile>,
 }
 #[cfg(windows)]
 fn protect(bytes: &[u8], encrypt: bool) -> Result<Vec<u8>> {
