@@ -190,13 +190,13 @@ fn create_folder(root: &Path, path: &str) -> Result<()> {
         !built_in(path) && !labels(root)?.values().any(|v| v == path),
         "file already exists"
     );
-    let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
+        fs::DirBuilder::new().mode(0o700).create(root.join(rel))?;
     }
-    builder.create(root.join(rel))?;
+    #[cfg(not(unix))]
+    fs::create_dir(root.join(rel))?;
     Ok(())
 }
 
