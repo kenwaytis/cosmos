@@ -1,7 +1,16 @@
 { pkgs ? import <nixpkgs> { }, desktop ? true }:
 
 let
-  inherit (pkgs) lib rustPlatform;
+  inherit (pkgs) lib;
+  # gpui-pre 0.3.16 uses std::mem::DropGuard, stable since Rust 1.100.
+  # Keep the caller's native libraries and use its compiler whenever possible.
+  desktopRust = pkgs.rustPackages_1_100 or (import (builtins.fetchTarball {
+    url = "https://releases.nixos.org/nixos/unstable/nixos-27.05pre1143173.0e38b80e8995/nixexprs.tar.xz";
+    sha256 = "1lhmlb3w0xlfdh9wjah217xcsmf553x7zgm93sqz5sqjib4idkad";
+  }) { inherit (pkgs.stdenv.hostPlatform) system; }).rustPackages_1_100;
+  rustPlatform =
+    if !desktop || lib.versionAtLeast pkgs.rustc.version "1.100" then pkgs.rustPlatform
+    else pkgs.makeRustPlatform { inherit (desktopRust) rustc cargo; };
   manifest = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).package;
   # GPUI/wgpu also load libraries at runtime, outside the linker's dependency scan.
   graphics = with pkgs; [
