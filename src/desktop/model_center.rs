@@ -4,7 +4,72 @@ use super::*;
 fn capacity(n: Option<u64>) -> String {
     n.map_or_else(|| tr("Unknown").into(), crate::formatter::tokens)
 }
+fn model_uses(
+    data: &Snapshot,
+    delegated: &HashSet<String>,
+) -> std::collections::HashMap<String, Vec<&'static str>> {
+    let mut uses: std::collections::HashMap<String, Vec<&'static str>> = Default::default();
+    if let Some(name) = data.models.first() {
+        uses.entry(name.clone()).or_default().push("Default");
+    }
+    if let Some((name, _)) = data
+        .catalog
+        .title_models()
+        .find(|(_, c)| c.route == data.catalog.title_route)
+    {
+        uses.entry(name.into()).or_default().push("Session title");
+    }
+    for name in delegated {
+        uses.entry(name.clone())
+            .or_default()
+            .push("Delegation policy");
+    }
+    if let Some(defaults) = &data.route_defaults {
+        for (scope, choice) in defaults {
+            let labels = uses.entry(choice.model.clone()).or_default();
+            let tag = if scope == "cosmos" {
+                "Cosmos"
+            } else {
+                "Agent default"
+            };
+            if !labels.contains(&tag) {
+                labels.push(tag);
+            }
+        }
+    }
+    for session in &data.sessions {
+        let labels = uses.entry(session.model.clone()).or_default();
+        let tag = if session.personal {
+            "Personal chats"
+        } else {
+            "Sessions"
+        };
+        if !labels.contains(&tag) {
+            labels.push(tag);
+        }
+    }
+    uses
+}
+
 impl Desk {
+    pub(super) fn model_request(&self, action: &'static str, value: &str) -> Do {
+        Do::Setting(Setting::ModelRequest(
+            self.settings.scope,
+            action,
+            value.into(),
+        ))
+    }
+
+    pub(super) fn profile_uses(&self, data: &Snapshot, name: &str) -> String {
+        model_uses(data, &self.settings.delegated)
+            .remove(name)
+            .unwrap_or_default()
+            .into_iter()
+            .map(tr)
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
     pub(super) fn refresh_models(&self, pending: bool, cx: &Context<Self>) -> Stateful<Div> {
         self.button(
             "refresh-models",
@@ -105,15 +170,33 @@ impl Desk {
         }
         settings
     }
-    pub(super) fn model_filters(&self, pending: bool, cx: &Context<Self>) -> Div {
+    pub(super) fn model_filters(&self, cx: &Context<Self>) -> Div {
         let p = cx.ink();
         line()
             .gap_2()
             .flex_wrap()
+            .child(
+                line()
+                    .gap_1()
+                    .flex_1()
+                    .min_w(px(174.))
+                    .bg(p.surface.input)
+                    .rounded_md()
+                    .px_2()
+                    .child(glyph(I::Search, 15.))
+                    .child(
+                        grow().child(
+                            Input::new(&self.settings.model_search)
+                                .appearance(false)
+                                .bordered(false)
+                                .cleanable(true),
+                        ),
+                    ),
+            )
             .child(picker(
                 Picker::Channel,
                 if self.settings.filter.is_empty() {
-                    tr("All channels")
+                    tr("All providers")
                 } else {
                     &self.settings.filter
                 },
@@ -126,16 +209,33 @@ impl Desk {
                 p,
                 cx,
             ))
-            .child(grow())
-            .child(self.refresh_models(pending, cx))
+            .child(self.primary(
+                "go-providers",
+                I::Plus,
+                "Add models",
+                Do::Setting(Setting::Tab(true)),
+                cx,
+            ))
     }
     pub(super) fn model_directory(&self, data: &Snapshot, cx: &Context<Self>) -> Div {
         let p = cx.ink();
         let cat = &data.catalog;
         let mut providers = std::collections::BTreeMap::new();
         let mut selected = None;
+        let uses = model_uses(data, &self.settings.delegated);
+        let query = self
+            .settings
+            .model_search
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
         for name in &cat.directory {
-            let Some(c) = cat.metadata.get(name).filter(|c| self.settings.includes(c)) else {
+            let Some(c) = cat
+                .metadata
+                .get(name)
+                .filter(|c| self.settings.includes(c, &query))
+            else {
                 continue;
             };
             if c.route == self.settings.selected_model {
@@ -155,9 +255,9 @@ impl Desk {
             .id("model-tree")
             .overflow_y_scroll()
             .max_h(px(412.))
-            .w(relative(0.40))
-            .min_w_0()
-            .flex_shrink_0()
+            .flex_1()
+            .min_w(px(188.))
+            .max_w_full()
             .gap_1();
         for (provider, models) in providers {
             let folded = self.settings.folded.contains(provider);
@@ -203,16 +303,26 @@ impl Desk {
                 .gap_0p5();
             for (key, m) in models {
                 let active = key == name;
+                let mut badges: Vec<_> =
+                    uses.get(key).into_iter().flatten().map(|t| tr(t)).collect();
                 let badge = if m.preferences.disabled {
                     "Disabled"
                 } else if m.preferences.hidden {
                     "Hidden"
-                } else if data.models.first() == Some(key) {
-                    "Default"
                 } else {
                     ""
                 };
-                let tip = format!("{} · {} · {}", m.display, m.id, capacity(m.window()));
+                if !badge.is_empty() {
+                    badges.push(tr(badge));
+                }
+                let tags = badges.join(" · ");
+                let tip = format!(
+                    "{} · {} · {}  {}",
+                    m.display,
+                    m.id,
+                    capacity(m.window()),
+                    tags
+                );
                 branch = branch.child(
                     click(
                         format!("model-{}", m.route),
@@ -220,7 +330,8 @@ impl Desk {
                         cx,
                     )
                     .min_w_0()
-                    .h(px(34.))
+                    .py_1()
+                    .min_h(px(48.))
                     .px_2()
                     .gap_1()
                     .rounded_md()
@@ -230,26 +341,28 @@ impl Desk {
                     })
                     .when(!active, |s| s.hover(move |s| s.bg(p.interaction.hover)))
                     .child(
-                        text(m.display.clone())
-                            .text_size(px(13.))
+                        stack()
                             .flex_1()
-                            .truncate(),
-                    )
-                    .when(m.preferences.favorite, |s| s.child(glyph(I::Star, 12.)))
-                    .when(!badge.is_empty(), |s| {
-                        s.child(
-                            label(
-                                tr(badge),
-                                if m.visible() {
-                                    p.accent.text
-                                } else {
-                                    p.foreground.secondary
-                                },
+                            .child(
+                                line()
+                                    .gap_1()
+                                    .child(
+                                        text(m.display.clone())
+                                            .text_size(px(13.))
+                                            .flex_1()
+                                            .truncate(),
+                                    )
+                                    .when(m.preferences.favorite, |s| s.child(glyph(I::Star, 12.))),
                             )
-                            .text_size(px(11.))
-                            .flex_shrink_0(),
-                        )
-                    })
+                            .child(
+                                label(m.id.clone(), p.foreground.secondary)
+                                    .text_size(px(12.))
+                                    .truncate(),
+                            )
+                            .when(!tags.is_empty(), |s| {
+                                s.child(label(tags, p.accent.text).text_size(px(11.)).truncate())
+                            }),
+                    )
                     .tooltip(move |w, cx| {
                         gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
                     }),
@@ -259,6 +372,7 @@ impl Desk {
         }
         line()
             .items_start()
+            .flex_wrap()
             .child(tree)
             .child(self.model_editor(data, name, c, cx))
     }
@@ -271,6 +385,8 @@ impl Desk {
             .filter_map(|name| cat.metadata.get(name))
             .filter(|c| {
                 g.matches(&[&c.provider, &c.display, &c.id, "Context length"])
+                    || c.profile && g.matches(&["Profile name"])
+                    || c.supports_max_tokens && g.matches(&["Output token limit"])
                     || c.priority && g.matches(&["Fast mode"])
                     || !c.levels.is_empty() && g.matches(&["Reasoning"])
                     || c.preferences.favorite && g.matches(&["Favorites"])
@@ -310,7 +426,10 @@ impl Desk {
                     stack()
                         .flex_1()
                         .child(text(c.display.clone()).truncate())
-                        .child(label(c.provider.clone(), p.foreground.secondary).truncate()),
+                        .child(
+                            label(format!("{} · {}", c.provider, c.id), p.foreground.secondary)
+                                .truncate(),
+                        ),
                 )
                 .child(label(tr(mode), p.accent.text))
                 .child(label(summary.join(" · "), p.foreground.secondary))
@@ -320,81 +439,249 @@ impl Desk {
     }
     pub(super) fn channel_rows(&self, g: &mut Group<'_>, data: &Snapshot, cx: &Context<Self>) {
         let p = cx.ink();
-        for (i, ch) in data.catalog.channels.iter().enumerate() {
-            if !g.matches(&[&ch.name, "Base URL", "API Key"]) {
-                continue;
-            }
-            g.push(
-                line()
-                    .py_2()
-                    .gap_1()
-                    .child(
-                        stack()
-                            .flex_1()
-                            .child(
-                                text(format!(
-                                    "{} · {}",
-                                    ch.name,
-                                    if ch.authenticated {
-                                        "API Key"
-                                    } else {
-                                        tr("No key")
-                                    }
-                                ))
-                                .truncate(),
-                            )
-                            .child(label(ch.url.clone(), p.foreground.secondary).truncate()),
-                    )
-                    .child(action(
-                        ("channel-models", i),
-                        &format!("{} {}", ch.count, tr("Models")),
-                        Do::Setting(Setting::ChannelFilter(ch.name.clone())),
-                        p,
-                        cx,
-                    ))
-                    .child(self.button(
-                        ("refresh-channel", i),
-                        I::RefreshCw,
-                        "",
-                        Do::Manage("refresh_channel".into(), ch.id.clone()),
-                        cx,
-                    ))
-                    .child(action(
-                        ("edit-channel", i),
-                        "Edit",
-                        Do::Setting(Setting::Sheet(Sheet::Channel(ch.id.clone()))),
-                        p,
-                        cx,
-                    ))
-                    .child(
-                        action(
-                            ("remove-channel", i),
-                            "Remove",
-                            Do::Setting(Setting::Sheet(Sheet::RemoveChannel(
-                                ch.id.clone(),
-                                ch.name.clone(),
-                            ))),
-                            p,
-                            cx,
-                        )
-                        .text_color(p.foreground.secondary),
-                    ),
-            );
-        }
+        let cat = &data.catalog;
         g.push(
             line()
                 .py_2()
-                .child(command(
+                .flex_wrap()
+                .child(self.primary(
                     "add-channel",
-                    "Add channel",
+                    I::Plus,
+                    "Add provider",
                     Do::Setting(Setting::Sheet(Sheet::Channel(String::new()))),
+                    cx,
+                ))
+                .child(label(
+                    tr("Compatible API or local server"),
+                    p.foreground.secondary,
+                )),
+        );
+        for (i, ch) in cat.channels.iter().enumerate() {
+            if !g.matches(&[
+                &ch.name,
+                "Base URL",
+                "API Key",
+                "Fetch catalog",
+                "Test connection",
+                "Add models",
+            ]) {
+                continue;
+            }
+            let count = cat
+                .directory
+                .iter()
+                .filter_map(|key| cat.metadata.get(key))
+                .filter(|c| c.channel == ch.id)
+                .count();
+            let mut card = stack()
+                .py_3()
+                .gap_1()
+                .child(
+                    line()
+                        .gap_1()
+                        .child(
+                            text(ch.name.clone())
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .flex_1()
+                                .truncate(),
+                        )
+                        .child(label(
+                            if ch.authenticated {
+                                "API Key"
+                            } else {
+                                tr("No key")
+                            },
+                            p.foreground.secondary,
+                        ))
+                        .child(action(
+                            ("edit-channel", i),
+                            "Edit",
+                            Do::Setting(Setting::Sheet(Sheet::Channel(ch.id.clone()))),
+                            p,
+                            cx,
+                        ))
+                        .child(
+                            action(
+                                ("remove-channel", i),
+                                "Remove",
+                                Do::Setting(Setting::Sheet(Sheet::RemoveChannel(
+                                    ch.id.clone(),
+                                    ch.name.clone(),
+                                ))),
+                                p,
+                                cx,
+                            )
+                            .text_color(p.status.error),
+                        ),
+                )
+                .child(
+                    label(
+                        format!("Chat Completions · {}", ch.url),
+                        p.foreground.secondary,
+                    )
+                    .truncate(),
+                );
+            if ch.legacy && cat.profiles_supported {
+                card = card.child(label(
+                    tr("Legacy provider · refresh updates its built-in models"),
+                    p.status.warning,
+                ));
+            }
+            let controls = line()
+                .gap_1()
+                .flex_wrap()
+                .child(action(
+                    ("channel-models", i),
+                    &format!(
+                        "{} {}",
+                        if cat.profiles_supported {
+                            count
+                        } else {
+                            ch.count
+                        },
+                        tr("My models")
+                    ),
+                    Do::Setting(Setting::ChannelFilter(ch.name.clone())),
                     p,
                     cx,
                 ))
-                .child(
-                    label(tr("Compatible API or local server"), p.foreground.secondary).flex_1(),
+                .child(grow())
+                .when(cat.profiles_supported, |d| {
+                    d.child(action(
+                        ("test-channel", i),
+                        "Test connection",
+                        self.model_request("test_channel", &ch.id),
+                        p,
+                        cx,
+                    ))
+                })
+                .child(action(
+                    ("refresh-channel", i),
+                    "Fetch catalog",
+                    self.model_request("refresh_channel", &ch.id),
+                    p,
+                    cx,
+                ))
+                .when(cat.profiles_supported, |d| {
+                    d.child(command(
+                        ("add-models", i),
+                        &format!("{} ({})", tr("Add models"), ch.directory.len()),
+                        Do::Setting(Setting::Sheet(Sheet::Catalog(ch.id.clone()))),
+                        p,
+                        cx,
+                    ))
+                });
+            g.push(card.child(controls));
+        }
+    }
+
+    pub(super) fn catalog_form(&self, id: &str, cx: &Context<Self>) -> Div {
+        let p = cx.ink();
+        let cat = &self.machines[self.settings.scope].data.catalog;
+        let Some(ch) = cat.channels.iter().find(|ch| ch.id == id) else {
+            return text(tr("Invalid channel"));
+        };
+        let search = self
+            .settings
+            .catalog_search
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
+        let added = cat
+            .metadata
+            .values()
+            .filter(|c| c.channel == id)
+            .map(|c| c.id.as_str())
+            .collect::<HashSet<_>>();
+        let mut form = stack()
+            .gap_2()
+            .child(text(ch.name.clone()).font_weight(FontWeight::SEMIBOLD))
+            .child(label(tr("Manual model ID"), p.foreground.secondary))
+            .child(Input::new(&self.settings.manual_id).bg(p.surface.input));
+        if ch.directory.is_empty() {
+            return form.child(label(
+                tr("No catalog yet. Enter an ID or go back and fetch the catalog."),
+                p.foreground.secondary,
+            ));
+        }
+        form = form
+            .child(label(
+                format!(
+                    "{} · {} / {}",
+                    tr("Search models"),
+                    self.settings.catalog_ids.len(),
+                    ch.directory.len()
                 ),
-        );
+                p.foreground.secondary,
+            ))
+            .child(
+                Input::new(&self.settings.catalog_search)
+                    .bg(p.surface.input)
+                    .cleanable(true),
+            );
+        let choices = ch
+            .directory
+            .iter()
+            .filter(|c| {
+                search.is_empty()
+                    || c.id.to_lowercase().contains(&search)
+                    || c.display.to_lowercase().contains(&search)
+            })
+            .map(|c| (c.id.clone(), added.contains(c.id.as_str())))
+            .collect::<Vec<_>>();
+        if choices.is_empty() {
+            return form.child(label(tr("No models found"), p.foreground.secondary));
+        }
+        let count = choices.len();
+        form.child(
+            gpui::uniform_list(
+                "provider-catalog",
+                count,
+                cx.processor(move |desk, range: std::ops::Range<usize>, _, cx| {
+                    let p = cx.ink();
+                    range
+                        .map(|index| {
+                            let (id, added) = &choices[index];
+                            let selected = desk.settings.catalog_ids.contains(id);
+                            click(
+                                ("catalog-choice", index),
+                                Do::Setting(Setting::PickCatalog(id.clone())),
+                                cx,
+                            )
+                            .w_full()
+                            .h(px(36.))
+                            .gap_2()
+                            .px_2()
+                            .rounded_md()
+                            .hover(move |d| d.bg(p.interaction.hover))
+                            .when(selected, |d| d.bg(p.interaction.selected))
+                            .child(
+                                div()
+                                    .size(px(17.))
+                                    .flex_shrink_0()
+                                    .border_1()
+                                    .border_color(p.border.strong)
+                                    .rounded_sm()
+                                    .when(selected, |d| {
+                                        d.text_color(p.accent.text).child(glyph(I::Check, 14.))
+                                    }),
+                            )
+                            .child(text(id.clone()).truncate().flex_1())
+                            .when(*added, |d| {
+                                d.child(
+                                    label(tr("Added · create another profile"), p.accent.text)
+                                        .max_w(relative(0.55))
+                                        .truncate(),
+                                )
+                            })
+                        })
+                        .collect()
+                }),
+            )
+            .w_full()
+            .h(px(36. * count.min(7) as f32)),
+        )
     }
     fn model_editor(
         &self,
@@ -413,6 +700,9 @@ impl Desk {
         };
         let mut body = stack()
             .flex_1()
+            .flex_grow(1.45)
+            .min_w(px(300.))
+            .max_w_full()
             .p_3()
             .rounded_lg()
             .border_1()
@@ -443,6 +733,47 @@ impl Desk {
                             }),
                     ),
             );
+        if data.catalog.profiles_supported {
+            body = body.child(
+                line()
+                    .gap_1()
+                    .flex_wrap()
+                    .child(action(
+                        "copy-profile",
+                        "Copy as new profile",
+                        Do::Setting(Setting::Sheet(Sheet::CopyProfile(name.into()))),
+                        p,
+                        cx,
+                    ))
+                    .child(action(
+                        "test-profile",
+                        "Test model",
+                        Do::Setting(Setting::Sheet(Sheet::TestModel(name.into()))),
+                        p,
+                        cx,
+                    ))
+                    .when(c.profile, |d| {
+                        d.child(
+                            action(
+                                "remove-profile",
+                                "Remove",
+                                Do::Setting(Setting::Sheet(Sheet::RemoveProfile(name.into()))),
+                                p,
+                                cx,
+                            )
+                            .text_color(p.status.error),
+                        )
+                    }),
+            );
+            if c.profile {
+                body = body.child(
+                    stack()
+                        .gap_1()
+                        .child(label(tr("Profile name"), p.foreground.primary))
+                        .child(Input::new(&self.settings.profile_name).bg(p.surface.input)),
+                );
+            }
+        }
         if default {
             body = body.child(
                 line()
@@ -461,7 +792,7 @@ impl Desk {
                     "set-default",
                     I::Plus,
                     "Set as default",
-                    Do::Manage("default".into(), name.to_owned()),
+                    self.model_request("default", name),
                     cx,
                 )
                 .justify_start()
@@ -552,6 +883,22 @@ impl Desk {
                     )
                 }),
         );
+        if c.supports_max_tokens {
+            body = body.child(
+                stack()
+                    .gap_1()
+                    .child(label(
+                        format!(
+                            "{} · {} {}",
+                            tr("Output token limit"),
+                            tr("Known maximum"),
+                            capacity(c.output)
+                        ),
+                        p.foreground.primary,
+                    ))
+                    .child(Input::new(&self.settings.output_tokens).bg(p.surface.input)),
+            );
+        }
         if !c.levels.is_empty() {
             let mut options = line()
                 .flex_wrap()
@@ -629,9 +976,36 @@ impl Desk {
                     "save-model",
                     I::Check,
                     "Save",
-                    Do::Setting(Setting::SaveModel(c.route.clone())),
+                    Do::Setting(Setting::SaveModel(self.settings.scope, c.route.clone())),
                     cx,
                 )),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HashSet, Snapshot, model_uses};
+    #[test]
+    fn purposes_are_bound_to_profiles_not_shared_model_ids() {
+        let mut data = Snapshot::default();
+        for key in ["profile:daily", "profile:deep"] {
+            data.catalog.directory.push(key.into());
+            data.catalog.metadata.insert(
+                key.into(),
+                cosmos_agent::Capability {
+                    profile: true,
+                    id: "same-model".into(),
+                    provider: "same-provider".into(),
+                    route: key.into(),
+                    ..Default::default()
+                },
+            );
+        }
+        data.models.push("profile:daily".into());
+        data.catalog.title_route = "profile:deep".into();
+        let uses = model_uses(&data, &HashSet::from(["profile:daily".into()]));
+        assert_eq!(uses["profile:daily"], ["Default", "Delegation policy"]);
+        assert_eq!(uses["profile:deep"], ["Session title"]);
     }
 }
