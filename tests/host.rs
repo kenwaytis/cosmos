@@ -2114,6 +2114,17 @@ fn same_model_profiles_survive_restart_switch_and_personal_delegation() {
     change("inherit_personal", "");
     turn();
     received(&lab, id, 777);
+    manage(&lab, "route_default", json!(["cell", binding(&daily)]));
+    let new = lab.run(&["new"]);
+    assert_eq!(
+        lab.snapshot(&new)
+            .sessions
+            .iter()
+            .find(|s| s.id == new)
+            .unwrap()
+            .model,
+        daily
+    );
     let path = lab.dir.path().join("sample");
     fs::create_dir(&path).unwrap();
     call(&lab, json!({"op":"register","path":path}));

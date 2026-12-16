@@ -873,6 +873,7 @@ impl Store {
         title: &str,
         model: &str,
         initialization: Initialization,
+        overrides: Parameters,
     ) -> Result<String> {
         let id = uuid::Uuid::new_v4().simple().to_string()[..12].to_owned();
         let s = Session {
@@ -886,7 +887,7 @@ impl Store {
         };
         self.logs.insert(
             id.clone(),
-            Journal::create(&self.dir, s, initialization, Parameters::new(), None)?,
+            Journal::create(&self.dir, s, initialization, overrides, None)?,
         );
         Ok(id)
     }
@@ -979,6 +980,7 @@ impl Store {
             .log(&s.id)?
             .overrides
             .get(&c.route)
+            .filter(|_| !s.follow_personal)
             .cloned()
             .unwrap_or_default();
         s.custom_parameters = effort.is_some() || fast.is_some();

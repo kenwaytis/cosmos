@@ -8,6 +8,7 @@ fn session() -> Result<(tempfile::TempDir, Store, String)> {
         "test",
         "fixture",
         context::Initialization::new(".", ""),
+        Parameters::new(),
     )?;
     Ok((dir, store, id))
 }
@@ -19,6 +20,7 @@ fn deleting_a_session_requires_a_current_idle_log_and_survives_restart() -> Resu
         "keep",
         "fixture",
         context::Initialization::new(".", ""),
+        Parameters::new(),
     )?;
     let old = store.get(&id)?.last;
     store.push(&id, "user", "new message", Value::Null)?;
@@ -45,6 +47,7 @@ fn only_the_original_fallback_title_may_be_replaced() -> Result<()> {
         "New session",
         "fixture",
         context::Initialization::new(".", ""),
+        Parameters::new(),
     )?;
     for key in [&custom, &id] {
         store.enqueue(key, "test".into(), "follow".into(), vec![], None)?;

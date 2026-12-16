@@ -823,11 +823,18 @@ impl Engine {
             }
             Request::New { path, model, title } => {
                 let path = project_path(&path)?;
-                let (_, models, _) = st.registry.catalog(&self.providers, &st.config);
-                let model = if model.is_empty() {
-                    models.first().context("No models found")?.clone()
-                } else {
+                let (cat, models, agents) = st.registry.catalog(&self.providers, &st.config);
+                let mut overrides = std::collections::BTreeMap::new();
+                let model = if !model.is_empty() {
                     model
+                } else if let Some(c) = st.store.defaults.get("cell") {
+                    c.validate(&agents, &cat)?;
+                    if let Some(e) = &c.effort {
+                        overrides.insert(c.route.clone(), (Some(e.clone()), None));
+                    }
+                    c.model.clone()
+                } else {
+                    models.first().context("No models found")?.clone()
                 };
                 ensure!(models.contains(&model), "unknown model");
                 r.id = st.store.create(
@@ -839,6 +846,7 @@ impl Engine {
                     },
                     &model,
                     initialization.unwrap(),
+                    overrides,
                 )?;
             }
             Request::Start {
@@ -1089,9 +1097,10 @@ impl Engine {
                             raw.follow_personal = personal;
                             raw.model = c.model;
                             if personal {
-                                params.clear();
-                            } else if c.effort.is_some() {
-                                params.entry(c.route).or_default().0 = c.effort;
+                                // Preserve per-route overrides on other configurations.
+                                params.remove(&c.route);
+                            } else if let Some(effort) = c.effort {
+                                params.entry(c.route).or_default().0.get_or_insert(effort);
                             }
                             Ok(())
                         })?;
