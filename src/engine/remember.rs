@@ -2,11 +2,20 @@ use super::*;
 use crate::recollection::{Batch, Book, resolve};
 
 impl Engine {
+    pub(super) fn memory_models(&self, st: &State) -> Vec<Model> {
+        let (catalog, mut models) = self.providers.available(&st.config);
+        models.retain(|m| !catalog.routing_blocked.contains(&m.name));
+        models
+    }
     pub(super) fn launch_memory(&self) {
         let engine = self.clone();
         tokio::spawn(async move {
             loop {
-                tokio::select! {_=engine.shutdown.cancelled()=>break,_=tokio::time::sleep(std::time::Duration::from_secs(45))=>{}}
+                tokio::select! {
+                    _ = engine.shutdown.cancelled() => break,
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(15)) => {}
+                }
+                engine.idle_context().await;
                 let _ = engine.extract().await;
             }
         });
@@ -16,9 +25,9 @@ impl Engine {
             return Ok(());
         };
         let (mut book, session, m, plan) = {
-            let st = self.lock();
-            let book = Book::load(&id)?;
-            if !book.due(now()) || st.runs.contains_key(&id) {
+            let mut st = self.lock();
+            let mut book = Book::state(&id)?;
+            if !book.policy.enabled || st.runs.contains_key(&id) {
                 return Ok(());
             }
             let session = st.store.get(&id)?;
@@ -30,62 +39,107 @@ impl Engine {
                     && self.main_model(&st, &session).is_some(),
                 "Not eligible"
             );
-            let m = resolve(self.providers.available(&st.config).1, &book.policy)?;
+            if book.status == "pending" {
+                // A persisted reservation survives a shutdown. Never replay an
+                // uncertain paid request just because the Host restarted.
+                if now().saturating_sub(book.attempted) >= 60_000 {
+                    book.fail("Memory request failed");
+                    book.commit(&id)?;
+                    st.rev += 1;
+                }
+                return Ok(());
+            }
+            if !book.due(now(), session.head) {
+                return Ok(());
+            }
             let plan = st.store.memory_plan(&id, book.cursor)?;
+            if plan.is_empty() {
+                return Ok(());
+            }
+            let Ok(m) = resolve(self.memory_models(&st), &book.policy) else {
+                book.reserve(now(), session.head);
+                book.fail("Memory model unavailable");
+                book.commit(&id)?;
+                st.rev += 1;
+                return Ok(());
+            };
             (book, session, m, plan)
         };
-        if plan.is_empty() {
-            return Ok(());
-        }
-        let budget = book
-            .policy
-            .batch_tokens
-            .min(continuity::limit(&m).saturating_sub(1200).min(8192) as u32);
-        ensure!(budget >= 256, "Model window too small");
-        let batch = tokio::task::spawn_blocking(move || {
-            plan.load(|_| {}).map(|rows| Batch::new(rows, budget))
+        let budget = Batch::budget(&m);
+        let loaded = tokio::task::spawn_blocking(move || {
+            plan.load(Batch::project)
+                .map(|rows| Batch::new(rows, budget, book.cursor, book.continuation))
         })
-        .await??;
+        .await?;
         let _guard = self.admission.try_read().context("Host switching")?;
-        {
-            let st = self.lock();
+        let batch = {
+            let mut st = self.lock();
             ensure!(
                 continuity::main(&id)
                     && st.store.get(&id)?.last == session.last
                     && !st.runs.contains_key(&id)
-                    && Book::load(&id)?.version == book.version,
+                    && Book::state(&id)?.version == book.version,
                 "Stale batch"
             );
-            resolve(self.providers.available(&st.config).1, &book.policy)?;
+            let current = resolve(self.memory_models(&st), &book.policy)?;
+            ensure!(Batch::budget(&current) == budget, "Capacity changed");
+            let Ok(batch) = loaded else {
+                book.reserve(now(), session.head);
+                book.fail("Cannot read conversation");
+                book.commit(&id)?;
+                st.rev += 1;
+                return Ok(());
+            };
             if batch.sources.is_empty() {
                 book.cursor = batch.through;
+                book.continuation = None;
+                if batch.oversized {
+                    book.reserve(now(), batch.through);
+                    book.fail("Memory conversation too long");
+                    st.rev += 1;
+                }
                 return book.commit(&id);
             }
-            book.reserve(now());
+            book.reserve(now(), session.head);
             book.commit(&id)?;
-        }
+            st.rev += 1;
+            batch
+        };
         let mut answer = model::Answer::default();
         let meter = metrics::Meter::default();
         let result = tokio::select! {
             _=self.shutdown.cancelled()=>return Ok(()),
-            result=tokio::time::timeout(std::time::Duration::from_secs(40),model::complete(&self.providers,&m,batch.request(&m),&mut answer,&meter,|_|{},None))=>result,
+            result=tokio::time::timeout(std::time::Duration::from_secs(40),model::complete(&self.providers,&m,batch.request(&m),&mut answer,&meter,|_|{},model::Origin::Memory))=>result,
         };
-        let st = self.lock();
+        let proposals = batch.proposals(&answer);
+        let mut st = self.lock();
+        // A context-only preference change may have advanced the sidecar
+        // version. Preserve it, but require the original active reservation.
+        let reservation = book.attempted;
+        let mut book = Book::state(&id)?;
         ensure!(
             continuity::main(&id)
                 && st.store.get(&id)?.branch == session.branch
-                && Book::load(&id)?.version == book.version,
+                && book.policy.enabled
+                && book.status == "pending"
+                && book.attempted == reservation,
             "Batch revoked"
         );
-        resolve(self.providers.available(&st.config).1, &book.policy)?;
         book.input = answer.usage["input"].as_u64();
         book.output = answer.usage["output"].as_u64();
-        book.status = if matches!(result, Ok(Ok(()))) && book.accept(&batch, &answer).is_ok() {
-            "ok"
+        if resolve(self.memory_models(&st), &book.policy).is_err() {
+            book.fail("Memory model unavailable");
+        } else if !matches!(result, Ok(Ok(()))) {
+            book.fail("Memory request failed");
+        } else if let Ok(changes) = proposals {
+            if book.apply(&batch, changes).is_err() {
+                book.fail("Cannot save memory");
+            }
         } else {
-            "failed"
+            book.fail("Invalid memory response");
         }
-        .into();
-        book.commit(&id)
+        book.commit(&id)?;
+        st.rev += 1;
+        Ok(())
     }
 }

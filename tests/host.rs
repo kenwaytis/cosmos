@@ -2203,7 +2203,7 @@ fn consent(lab: &Lab) -> String {
     let state = work(lab, json!("inspect"));
     assert_eq!(state["book"]["enabled"], false);
     let key = state["routes"][0]["key"].as_str().unwrap().to_owned();
-    let mut action = json!({"configure":{"version":state["book"]["version"],"consent":false,"settings":{"enabled":true,"recall":true,"route":key,"interval_minutes":1,"daily_requests":1}}});
+    let mut action = json!({"configure":{"version":state["book"]["version"],"consent":false,"settings":{"enabled":true,"route":key,"interval_minutes":1}}});
     assert!(
         !lab.relay(json!({"op":"continuity","id":PRIMARY,"action":action}))
             .error
@@ -2312,8 +2312,57 @@ fn primary_append_epoch_reset_restart_topic_and_temporary_isolation() {
             .is_empty()
     );
 }
+fn memory_result(lab: &Lab) -> Value {
+    let start = Instant::now();
+    loop {
+        let state = work(lab, json!("inspect"));
+        if matches!(state["book"]["status"].as_str(), Some("ok" | "failed")) {
+            return state;
+        }
+        assert!(start.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(20));
+    }
+}
 #[test]
-fn primary_extraction_cursor_keyword_recall_and_forget() {
+fn primary_memory_empty_or_invalid_response_has_no_write_or_immediate_retry() {
+    for response in ["[]", "malformed-sensitive-provider-marker"] {
+        let (lab, listener) = primary_lab();
+        consent(&lab);
+        primary_input(&lab, "ordinary chat");
+        personal_step(&listener, |_| json!({"content":"ok"}));
+        personal_step(&listener, |_| json!({"content":response}));
+        let state = memory_result(&lab);
+        let book = &state["book"];
+        assert_eq!(book["changes"], json!([]));
+        assert!(
+            !lab.dir
+                .path()
+                .join("personal/memory/preferences.md")
+                .exists()
+        );
+        if response == "[]" {
+            assert_eq!(book["status"], "ok");
+            assert_eq!(book["cursor"], 4);
+        } else {
+            assert_eq!(book["status"], "failed");
+            assert_eq!(book["cursor"], 2);
+            assert_eq!(book["error"], "Invalid memory response");
+            assert!(!book.to_string().contains(response));
+        }
+        primary_input(&lab, "still chatting");
+        personal_step(&listener, |b| {
+            assert!(b.to_string().contains("still chatting"));
+            json!({"content":"ok"})
+        });
+        lab.run(&["watch", PRIMARY]);
+        assert_eq!(
+            work(&lab, json!("inspect"))["book"]["attempted"],
+            book["attempted"]
+        );
+    }
+}
+#[test]
+fn primary_extraction_appends_to_documents_without_keyword_recall() {
     let (lab, listener) = primary_lab();
     consent(&lab);
     primary_input(&lab, "星河项目用中文");
@@ -2324,28 +2373,65 @@ fn primary_extraction_cursor_keyword_recall_and_forget() {
         assert!(b.to_string().contains("星河项目用中文"));
         json!({"content":json!([{"node":3,"text":"星河项目用中文","topic":"星河"}]).to_string()})
     });
-    let mut state = work(&lab, json!("inspect"));
-    for _ in 0..40 {
-        if state["book"]["status"] == "ok" {
-            break;
-        }
-        thread::sleep(Duration::from_millis(20));
-        state = work(&lab, json!("inspect"));
-    }
-    assert_eq!(state["book"]["notes"][0]["fact"], true, "{}", state["book"]);
-    assert_eq!(state["book"]["spent"], 1);
+    let state = memory_result(&lab);
+    let book = &state["book"];
+    assert_eq!(book["status"], "ok", "{book}");
+    assert_eq!(book["notes"], json!([]));
+    assert!(book.get("daily_requests").is_none());
+    assert!(book.get("batch_tokens").is_none());
+    assert_eq!(book["changes"].as_array().unwrap().len(), 1);
+    let change = &book["changes"][0];
+    assert_eq!(change["node"], 3);
+    assert_eq!(change["text"], "- 星河项目用中文");
+    let path = change["path"].as_str().unwrap();
+    let personal = lab.dir.path().join("personal");
+    let doc = personal.join(path);
+    let original = fs::read_to_string(&doc).unwrap();
+    assert!(original.contains("星河项目用中文"));
+    assert!(
+        fs::read_to_string(personal.join("MEMORY.md"))
+            .unwrap()
+            .contains(path)
+    );
+    let sidecar = fs::read_dir(lab.dir.path())
+        .unwrap()
+        .flatten()
+        .find(|e| e.file_name().to_string_lossy().starts_with("continuity-"))
+        .unwrap();
+    assert!(
+        !fs::read_to_string(sidecar.path())
+            .unwrap()
+            .contains("星河项目用中文")
+    );
+    let disabled = work(
+        &lab,
+        json!({"configure":{"version":book["version"],"consent":false,"settings":{"enabled":false}}}),
+    );
+    assert_eq!(disabled["book"]["enabled"], false);
+    assert_eq!(fs::read_to_string(&doc).unwrap(), original);
     work(&lab, json!("reset"));
     primary_input(&lab, "请查星河");
     personal_step(&listener, |b| {
         assert!(
-            b.to_string()
+            !b.to_string()
                 .contains("Locally recalled historical data only")
         );
-        json!({"content":"present"})
+        assert!(!b.to_string().contains("星河项目用中文"));
+        json!({"content":"not injected"})
     });
     lab.run(&["watch", PRIMARY]);
-    let state = work(&lab, json!("inspect"));
-    work(&lab, json!({"forget":{"version":state["book"]["version"]}}));
+    use base64::Engine as _;
+    use ring::digest::{SHA256, digest};
+    let fingerprint =
+        base64::engine::general_purpose::STANDARD.encode(digest(&SHA256, original.as_bytes()));
+    let deleted = lab.relay(json!({"op":"continuity","id":PRIMARY,"action":{"delete_markdown":{"path":path,"fingerprint":fingerprint}}}));
+    assert!(deleted.error.is_empty(), "{}", deleted.error);
+    assert!(!doc.exists());
+    assert!(
+        !fs::read_to_string(personal.join("MEMORY.md"))
+            .unwrap()
+            .contains(path)
+    );
     primary_input(&lab, "请查星河");
     personal_step(&listener, |b| {
         assert!(!b.to_string().contains("星河项目用中文"));
@@ -2355,7 +2441,7 @@ fn primary_extraction_cursor_keyword_recall_and_forget() {
 }
 #[test]
 fn primary_late_extraction_cannot_resurrect_forgotten_or_deleted_data() {
-    for delete in [false, true] {
+    for revoke in ["delete", "disable", "forget"] {
         let (lab, listener) = primary_lab();
         consent(&lab);
         primary_input(&lab, "late-memory-marker");
@@ -2363,10 +2449,15 @@ fn primary_late_extraction_cannot_resurrect_forgotten_or_deleted_data() {
         personal_step(&listener, |_| {
             let state = work(&lab, json!("inspect"));
             assert_eq!(state["book"]["status"], "pending");
-            if delete {
+            if revoke == "delete" {
                 let expected = lab.snapshot(PRIMARY).sessions[0].last;
                 let r = lab.relay(json!({"op":"delete_session","id":PRIMARY,"expected":expected}));
                 assert!(r.error.is_empty(), "{}", r.error);
+            } else if revoke == "disable" {
+                work(
+                    &lab,
+                    json!({"configure":{"version":state["book"]["version"],"consent":false,"settings":{"enabled":false}}}),
+                );
             } else {
                 work(&lab, json!({"forget":{"version":state["book"]["version"]}}));
             }
@@ -2374,10 +2465,21 @@ fn primary_late_extraction_cannot_resurrect_forgotten_or_deleted_data() {
         });
         thread::sleep(Duration::from_millis(120));
         let state = work(&lab, json!("inspect"));
+        assert_eq!(state["book"]["changes"], json!([]));
+        assert!(
+            !lab.dir
+                .path()
+                .join("personal/memory/preferences.md")
+                .exists()
+        );
         assert_eq!(state["book"]["notes"], json!([]));
         assert_eq!(state["book"]["enabled"], false);
-        assert_eq!(state["reports"], json!([]));
-        if delete {
+        if revoke == "disable" {
+            assert!(!state["reports"].as_array().unwrap().is_empty());
+        } else {
+            assert_eq!(state["reports"], json!([]));
+        }
+        if revoke == "delete" {
             assert!(
                 !fs::read_dir(lab.dir.path())
                     .unwrap()
@@ -2567,7 +2669,7 @@ fn primary_rebinding_requires_fresh_consent_and_does_not_backfill() {
     let changed = work(&lab, json!("inspect"));
     assert_ne!(old["book"]["version"], changed["book"]["version"]);
     assert_eq!(changed["book"]["enabled"], false);
-    assert_eq!(changed["book"]["recall"], false);
+    assert!(changed["book"].get("recall").is_none());
     primary_input(&lab, "not-for-extraction");
     personal_step(&listener, |_| json!({"content":"ok"}));
     lab.run(&["watch", PRIMARY]);
