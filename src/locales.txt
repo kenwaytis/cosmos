@@ -731,3 +731,22 @@ Waiting for reply|等待回复|等待回覆|返信待ち
 Delivery details|交付明细|交付明細|依頼の詳細
 %b %-d %H:%M|%-m月%-d日 %H:%M|%-m月%-d日 %H:%M|%-m月%-d日 %H:%M
 %b %-d, %Y %H:%M|%Y年%-m月%-d日 %H:%M|%Y年%-m月%-d日 %H:%M|%Y年%-m月%-d日 %H:%M
+Delegation policy|委派策略|委派策略|委任ポリシー
+Fixed|固定|固定|固定
+Auto|自动|自動|自動
+Inherit|继承|繼承|継承
+Lightweight|轻量|輕量|軽量
+Regular|常规|一般|標準
+Complex|复杂|複雜|複雑
+Copy, config and small edits|文案、配置、简单修改|文案、設定、簡單修改|文案・設定・小さな変更
+Features, fixes and tests|功能、修复、测试|功能、修復、測試|機能・修正・テスト
+Architecture and deep debugging|架构、跨模块、疑难问题|架構、跨模組、疑難問題|設計・複数モジュール・難題
+New delegations inherit the executor’s model and reasoning.|新委派沿用执行器原有的模型和推理强度。|新委派沿用執行器原有的模型和推理強度。|新規委任では実行エージェントのモデルと推論レベルを継承します。
+Search models|搜索模型|搜尋模型|モデルを検索
+Choose route|选择执行器与模型|選擇執行器與模型|エージェントとモデルを選択
+Check Host and all routes before saving|请检查主机并为每档选择可用的模型|請檢查主機並為每級選擇可用的模型|ホストと各モデルの設定を確認してください
+Policy unreadable or Host changed. Save to replace.|策略无法读取或主机已更改。保存将替换原策略。|策略無法讀取或主機已變更。儲存將取代原策略。|読み込み失敗またはホスト変更。保存すると上書きします。
+Could not save policy|无法保存策略|無法儲存策略|ポリシーを保存できません
+Connect and update both Hosts to configure routing|请先连接并更新本地和目标主机|請先連線並更新本機及目標主機|ローカルと対象ホストを接続し更新してください
+Reported model|回报模型|回報模型|報告モデル
+Reasoning parameter|推理参数|推理參數|推論パラメータ

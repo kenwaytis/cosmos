@@ -4,6 +4,41 @@ use super::*;
 use cosmos_agent::Task as Receipt;
 use std::time::Duration;
 
+pub(super) fn execution_tip(task: &Receipt) -> String {
+    let tier = match task.tier.as_str() {
+        "light" => "Lightweight",
+        "regular" => "Regular",
+        "complex" => "Complex",
+        _ => "Unknown",
+    };
+    let effort = match task.effort.as_str() {
+        "" => tr("Unknown").to_owned(),
+        "auto" => tr("Inherit").to_owned(),
+        v => tr(&model_menu::effort_label(v)).to_owned(),
+    };
+    let value = |s: &str| {
+        if s.is_empty() {
+            tr("Unknown").to_owned()
+        } else {
+            timeline::single_line(s)
+        }
+    };
+    let route = task
+        .model
+        .strip_prefix(&format!("agent:{}/", task.agent))
+        .unwrap_or(&task.model);
+    format!(
+        "{} · {} · {}\n{}: {} · {}: {}",
+        tr(tier),
+        value(&task.agent),
+        value(route),
+        tr("Reported model"),
+        value(&task.actual_model),
+        tr("Reasoning parameter"),
+        effort
+    )
+}
+
 const ENTRY: f32 = 63.;
 const WIDTH: f32 = 198.;
 
@@ -340,7 +375,14 @@ impl Desk {
         } else {
             leaf(&task.path)
         };
-        let tip = format!("{} · {} · {} · {}", task.host, project, label, tr(title));
+        let tip = format!(
+            "{} · {} · {} · {}\n{}",
+            task.host,
+            project,
+            label,
+            tr(title),
+            execution_tip(task)
+        );
         let status_icon = if state == "running" {
             gpui::svg()
                 .path(icon.path())

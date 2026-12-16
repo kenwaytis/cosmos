@@ -34,6 +34,9 @@ fn preference(
 }
 impl Desk {
     pub(super) fn pa_preferences(&self, cx: &mut Context<Self>) -> Div {
+        if let Some(ed) = &self.pa_panel.policy {
+            return self.policy_page(ed, cx);
+        }
         if let Some(preset) = self.pa_panel.preset {
             let mut body = col()
                 .gap_2()
@@ -156,6 +159,16 @@ impl Desk {
             }
             body = body.child(selectors);
         }
+        body = body.child(
+            preference(
+                "pa-policy",
+                "Delegation policy",
+                PA(Action::Policy(policy::Edit::Open(0))),
+                cx,
+            )
+            .child(grow())
+            .child(glyph(I::ChevronRight, 14.)),
+        );
         let switch = row()
             .w(px(35.))
             .h(px(21.))

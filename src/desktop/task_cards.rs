@@ -107,7 +107,9 @@ impl Desk {
                     .min_w_0()
                     .truncate(),
             );
-        card.flex_col()
+        let tip = crate::view::task_dock::execution_tip(task);
+        card.tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+            .flex_col()
             .items_start()
             .w_full()
             .min_w_0()

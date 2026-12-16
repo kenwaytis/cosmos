@@ -6,6 +6,8 @@ use crate::blobatar::{self, State};
 mod chats;
 #[path = "personal_panel/memory.rs"]
 mod memory;
+#[path = "personal_panel/policy.rs"]
+mod policy;
 #[path = "personal_panel/preferences.rs"]
 mod preferences;
 
@@ -17,6 +19,7 @@ const TABS: [(I, &str); 4] = [
 ];
 #[derive(Clone)]
 pub(crate) enum Action {
+    Policy(policy::Edit),
     Tab(usize),
     New,
     Menu(String),
@@ -36,6 +39,8 @@ pub(crate) enum Action {
 use Do::Personal as PA;
 
 pub(crate) struct Panel {
+    policy: Option<policy::Editor>,
+    model_query: Entity<InputState>,
     query: Entity<InputState>,
     history: chats::History,
     actions: Option<String>,
@@ -49,6 +54,14 @@ pub(crate) struct Panel {
 }
 impl Panel {
     pub(crate) fn new(win: &mut Window, cx: &mut Context<Desk>) -> Self {
+        let model_query = cx.new(|cx| InputState::new(win, cx).placeholder(tr("Search models")));
+        cx.subscribe(&model_query, |desk, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                desk.pa_panel.scroll[3].set_offset(point(px(0.), px(0.)));
+                cx.notify();
+            }
+        })
+        .detach();
         let query = cx.new(|cx| InputState::new(win, cx).placeholder(tr("Search chats")));
         cx.subscribe(&query, |desk, _, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -67,6 +80,8 @@ impl Panel {
         })
         .detach();
         Self {
+            policy: None,
+            model_query,
             query,
             history: Default::default(),
             name,
@@ -80,7 +95,8 @@ impl Panel {
         }
     }
     pub(crate) fn is_composing(&self, cx: &App) -> bool {
-        self.query.read(cx).is_composing()
+        self.model_query.read(cx).is_composing()
+            || self.query.read(cx).is_composing()
             || self.name.read(cx).is_composing()
             || self.memory.composing(cx)
     }
@@ -105,6 +121,7 @@ impl Desk {
     }
     fn pa_tab(&mut self, tab: usize, cx: &mut Context<Self>) {
         self.pa_panel.actions = None;
+        self.pa_panel.policy = None;
         self.pa_panel.preset = None;
         self.pa_panel.preview = false;
         self.pa_panel.pose = None;
@@ -125,6 +142,7 @@ impl Desk {
             return;
         }
         match action {
+            Action::Policy(e) => self.edit_policy(e, win, cx),
             Action::Tab(tab) => self.pa_tab(tab, cx),
             Action::New => {
                 self.pa_panel
