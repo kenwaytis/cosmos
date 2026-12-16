@@ -416,16 +416,28 @@ impl Desk {
         let memory = &mut self.pa_panel.memory;
         memory.busy = true;
         memory.feedback = Feedback::default();
-        // Route deletions through continuity so old conversations cannot recreate a forgotten file.
-        let deletion = if let Change::Delete(file) = &change
+        // Corrections, moves, undo and deletions invalidate stale proposals on
+        // the local Host. Never retry against a newer version after a conflict.
+        use cosmos_agent::continuity::Control;
+        let guarded = match &change {
+            Change::Delete(f) => Some(Control::DeleteMarkdown {
+                path: f.path.clone(),
+                fingerprint: f.fingerprint.clone(),
+            }),
+            Change::Write(Some(f), path, text) => Some(Control::ReplaceMarkdown {
+                path: f.path.clone(),
+                fingerprint: f.fingerprint.clone(),
+                destination: path.clone(),
+                text: text.clone(),
+            }),
+            Change::Undo(key) => Some(Control::UndoMarkdown { key: key.clone() }),
+            _ => None,
+        };
+        let remote = if let Some(action) = guarded
             && !self.identity.main_id.is_empty()
         {
             let host = self.hosts[0].clone();
             let id = self.identity.main_id.clone();
-            let action = cosmos_agent::continuity::Control::DeleteMarkdown {
-                path: file.path.clone(),
-                fingerprint: file.fingerprint.clone(),
-            };
             Some(self.pool.runtime.spawn(async move {
                 anyhow::ensure!(host.ssh.is_empty(), "Local profile required");
                 let mut c = cosmos_agent::transport::Client::connect(&host).await?;
@@ -449,32 +461,30 @@ impl Desk {
         };
         let clear_query = matches!(change, Change::Write(..) | Change::Folder(..));
         let job = cx.background_executor().spawn(async move {
-            let result = match &change {
-                Change::Undo(key) => files::undo_memory(key).map(|()| None),
-                Change::Folder(Some(path), name) => {
-                    files::rename_memory_folder(path, name).map(|()| None)
-                }
-                Change::Folder(None, name) => files::create_memory_folder(name).map(|()| None),
-                Change::Remove(path) => files::remove_memory_folder(path).map(|()| None),
-                Change::Delete(f) => {
-                    if let Some(job) = deletion {
-                        job.await
-                            .map_err(anyhow::Error::from)
-                            .and_then(|x| x)
-                            .map(Some)
-                    } else {
-                        files::delete_memory(&f.path, &f.fingerprint).map(Some)
+            let result = if let Some(job) = remote {
+                job.await
+                    .map_err(anyhow::Error::from)
+                    .and_then(|x| x)
+                    .map(|key| (!key.is_empty()).then_some(key))
+            } else {
+                match &change {
+                    Change::Undo(key) => files::undo_memory(key).map(|()| None),
+                    Change::Folder(Some(path), name) => {
+                        files::rename_memory_folder(path, name).map(|()| None)
                     }
+                    Change::Folder(None, name) => files::create_memory_folder(name).map(|()| None),
+                    Change::Remove(path) => files::remove_memory_folder(path).map(|()| None),
+                    Change::Delete(f) => files::delete_memory(&f.path, &f.fingerprint).map(Some),
+                    Change::Write(Some(f), path, text) if *path != f.path => {
+                        files::move_memory(&f.path, &f.fingerprint, path, text).map(Some)
+                    }
+                    Change::Write(original, path, text) => files::save_memory(
+                        path,
+                        original.as_ref().map(|f| f.fingerprint.as_str()),
+                        text,
+                    )
+                    .map(Some),
                 }
-                Change::Write(Some(f), path, text) if *path != f.path => {
-                    files::move_memory(&f.path, &f.fingerprint, path, text).map(Some)
-                }
-                Change::Write(original, path, text) => files::save_memory(
-                    path,
-                    original.as_ref().map(|f| f.fingerprint.as_str()),
-                    text,
-                )
-                .map(Some),
             };
             result.map_err(|e| Feedback {
                 error: format!("{e:#}"),
@@ -525,7 +535,7 @@ impl Desk {
                                 })
                                 .detach();
                             }
-                            desk.reload_documents(cx);
+                            desk.refresh_memory(cx);
                         }
                         Err(feedback) => memory.feedback = feedback,
                     }

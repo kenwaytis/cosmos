@@ -2441,7 +2441,7 @@ fn primary_extraction_appends_to_documents_without_keyword_recall() {
 }
 #[test]
 fn primary_late_extraction_cannot_resurrect_forgotten_or_deleted_data() {
-    for revoke in ["delete", "disable", "forget"] {
+    for revoke in ["delete", "disable", "forget", "correction"] {
         let (lab, listener) = primary_lab();
         consent(&lab);
         primary_input(&lab, "late-memory-marker");
@@ -2453,6 +2453,15 @@ fn primary_late_extraction_cannot_resurrect_forgotten_or_deleted_data() {
                 let expected = lab.snapshot(PRIMARY).sessions[0].last;
                 let r = lab.relay(json!({"op":"delete_session","id":PRIMARY,"expected":expected}));
                 assert!(r.error.is_empty(), "{}", r.error);
+            } else if revoke == "correction" {
+                let path = lab.dir.path().join("personal/notes/draft.md");
+                fs::write(&path, "outdated").unwrap();
+                use base64::Engine as _;
+                let fingerprint = base64::engine::general_purpose::STANDARD
+                    .encode(ring::digest::digest(&ring::digest::SHA256, b"outdated"));
+                let r=lab.relay(json!({"op":"continuity","id":PRIMARY,"action":{"replace_markdown":{"path":"notes/draft.md","fingerprint":fingerprint,"destination":"notes/draft.md","text":"corrected"}}}));
+                assert!(r.error.is_empty(), "{}", r.error);
+                assert_eq!(fs::read_to_string(path).unwrap(), "corrected");
             } else if revoke == "disable" {
                 work(
                     &lab,
@@ -2473,8 +2482,8 @@ fn primary_late_extraction_cannot_resurrect_forgotten_or_deleted_data() {
                 .exists()
         );
         assert_eq!(state["book"]["notes"], json!([]));
-        assert_eq!(state["book"]["enabled"], false);
-        if revoke == "disable" {
+        assert_eq!(state["book"]["enabled"], revoke == "correction");
+        if matches!(revoke, "disable" | "correction") {
             assert!(!state["reports"].as_array().unwrap().is_empty());
         } else {
             assert_eq!(state["reports"], json!([]));

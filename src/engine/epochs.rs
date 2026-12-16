@@ -21,6 +21,53 @@ impl Engine {
         let mut result = None;
         match action {
             Control::Inspect => {}
+            Control::ReplaceMarkdown { .. } | Control::UndoMarkdown { .. } => {
+                // A manual correction must win even against a paid proposal that
+                // is already in flight. Serialize both operations on the Host;
+                // unlike deletion, editing does not replace the frozen context.
+                let mut st = self.lock();
+                ensure!(continuity::main(&id), "Main conversation required");
+                if let Ok(s) = st.store.get(&id) {
+                    ensure!(
+                        s.personal && s.queued == 0 && !st.runs.contains_key(&id),
+                        "Wait for this turn to finish"
+                    );
+                    if let Control::ReplaceMarkdown {
+                        ref path,
+                        ref fingerprint,
+                        ..
+                    } = action
+                    {
+                        ensure!(
+                            personal_files::read_memory(path)?.fingerprint == *fingerprint,
+                            "Memory changed"
+                        );
+                    }
+                    let mut book = Book::state(&id)?;
+                    if book.policy.enabled {
+                        book.advance(&s);
+                        book.commit(&id)?;
+                    }
+                }
+                let text = match action {
+                    Control::ReplaceMarkdown {
+                        path,
+                        fingerprint,
+                        destination,
+                        text,
+                    } => personal_files::move_memory(&path, &fingerprint, &destination, &text)?,
+                    Control::UndoMarkdown { key } => {
+                        personal_files::undo_memory(&key)?;
+                        String::new()
+                    }
+                    _ => unreachable!(),
+                };
+                st.rev += 1;
+                return Ok(Reply {
+                    text,
+                    ..Default::default()
+                });
+            }
             Control::DeleteMarkdown { path, fingerprint } => {
                 let mut st = self.lock();
                 let s = st.store.get(&id).ok();

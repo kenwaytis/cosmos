@@ -83,6 +83,7 @@ impl Memory {
         }
         let p = cx.ink();
         let mut tree = col()
+            .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
             .min_w_0()
             .flex_shrink_0()
             .text_size(px(14.))
@@ -304,6 +305,7 @@ impl Desk {
             body = body.child(self.memory_preferences(cx));
         }
         let mut heading = row()
+            .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
             .min_w_0()
             .gap(px(8.))
             .flex_wrap()
