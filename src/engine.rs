@@ -1,6 +1,7 @@
 mod epochs;
 pub(crate) mod managed;
 mod network;
+mod remember;
 mod routes;
 mod runtime;
 mod title;
@@ -285,6 +286,7 @@ impl Engine {
         };
         engine.launch_links();
         engine.launch_tasks();
+        engine.launch_memory();
         engine.schedule_agents();
         // Recover concrete model capability tables before the first resumed turn.
         let need_discovery = engine
@@ -1373,6 +1375,7 @@ impl Engine {
                             let source = id.clone();
                             tokio::spawn(async move {
                                 let _ = engine.rotate(&source, continuity::Boundary::Idle).await;
+                                let _ = engine.extract().await;
                             });
                         }
                         return;
@@ -1590,7 +1593,16 @@ impl Engine {
                             format!("{}:\n{output}", e.description),
                         );
                     }
-                    let updates = context::changes(&root, &entries, sources);
+                    let mut updates = context::changes(&root, &entries, sources);
+                    if primary
+                        && !input.trim().is_empty()
+                        && item.mode != "wake"
+                        && let Ok(book) = recollection::Book::load(id)
+                        && book.branch == s.branch
+                        && let Some(data) = book.recall(&input)
+                    {
+                        updates.push(data);
+                    }
                     if !updates.is_empty() {
                         let last = entries.last_mut().context("missing input")?;
                         let mut st = self.lock();

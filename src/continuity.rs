@@ -3,18 +3,20 @@ use crate::*;
 use serde_json::json;
 
 pub(crate) fn main(id: &str) -> bool {
+    main_id().as_deref() == Some(id)
+}
+pub(crate) fn main_id() -> Option<String> {
     // Never infer the main conversation from recency, path or model.
     let path = home().join("personal-identity.json");
-    path.symlink_metadata()
-        .is_ok_and(|m| m.is_file() && m.len() <= 8192)
-        && fs::read(path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            .is_some_and(|v| {
-                v["schema"] == 1
-                    && v["main_id"] == id
-                    && matches!(v["phase"].as_str(), Some("reserved" | "published"))
-            })
+    let meta = path.symlink_metadata().ok()?;
+    if !meta.is_file() || meta.len() > 8192 {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    if v["schema"] != 1 || !matches!(v["phase"].as_str(), Some("reserved" | "published")) {
+        return None;
+    }
+    Some(v["main_id"].as_str()?.to_owned())
 }
 
 pub(crate) fn tools(cfg: &Config, personal: bool, primary: bool) -> Vec<Value> {
@@ -115,6 +117,13 @@ mod tests {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
+    pub enabled: bool,
+    pub route: String,
+    pub effort: String,
+    pub recall: bool,
+    pub interval_minutes: u32,
+    pub batch_tokens: u32,
+    pub daily_requests: u32,
     pub auto: bool,
     pub soft_percent: u32,
     pub recent_turns: u32,
@@ -122,6 +131,13 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            enabled: false,
+            route: String::new(),
+            effort: String::new(),
+            recall: false,
+            interval_minutes: 30,
+            batch_tokens: 2048,
+            daily_requests: 4,
             auto: true,
             soft_percent: 75,
             recent_turns: 4,
@@ -130,6 +146,12 @@ impl Default for Settings {
 }
 impl Settings {
     pub(crate) fn validate(&self) -> Result<()> {
+        ensure!(
+            (1..=1440).contains(&self.interval_minutes)
+                && (256..=8192).contains(&self.batch_tokens)
+                && (1..=48).contains(&self.daily_requests),
+            "Invalid extraction limits"
+        );
         ensure!(
             (45..=95).contains(&self.soft_percent) && (1..=12).contains(&self.recent_turns),
             "Invalid context policy"
@@ -166,7 +188,19 @@ pub(crate) fn settings(id: &str) -> Settings {
 #[serde(rename_all = "snake_case")]
 pub enum Control {
     Inspect,
-    Configure(Settings),
+    Configure {
+        settings: Settings,
+        version: String,
+        consent: bool,
+    },
+    Edit {
+        key: String,
+        text: Option<String>,
+        version: String,
+    },
+    Forget {
+        version: String,
+    },
     Organize,
     Reset,
 }

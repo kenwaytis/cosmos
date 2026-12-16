@@ -1,10 +1,13 @@
 //! The UI holds a copy of the document being edited. The file layer owns all
 //! path validation, snapshot locking, compare-and-swap and undo semantics.
 use super::*;
+#[path = "work_context.rs"]
+mod work_context;
 use cosmos_agent::personal_files::{self as files, MemoryFile, MemoryList};
 
 #[derive(Clone)]
 pub(crate) enum Operation {
+    Context(work_context::Edit),
     Refresh,
     Create,
     Edit(String),
@@ -29,6 +32,7 @@ struct Feedback {
     conflict: Option<(MemoryFile, String)>,
 }
 pub(super) struct Memory {
+    work: work_context::Work,
     list: Option<MemoryList>,
     form: Option<Form>,
     path: Entity<InputState>,
@@ -40,6 +44,7 @@ pub(super) struct Memory {
 impl Memory {
     pub(super) fn new(win: &mut Window, cx: &mut Context<Desk>) -> Self {
         Self {
+            work: Default::default(),
             list: None,
             form: None,
             undo: Vec::new(),
@@ -106,6 +111,9 @@ fn conflict(file: &MemoryFile) -> Option<(MemoryFile, String)> {
 }
 impl Desk {
     pub(super) fn refresh_memory(&mut self, cx: &mut Context<Self>) {
+        if self.menu == Menu::Settings(Page::Memory) {
+            self.load_work(cosmos_agent::continuity::Control::Inspect, cx);
+        }
         let memory = &mut self.pa_panel.memory;
         if memory.busy || memory.form.is_some() {
             return;
@@ -141,6 +149,7 @@ impl Desk {
             return;
         }
         match op {
+            Op::Context(e) => self.edit_work(e, win, cx),
             Op::Refresh => self.refresh_memory(cx),
             Op::Cancel => {
                 memory.form = None;
@@ -312,6 +321,9 @@ impl Desk {
                 ));
             }
             return body.child(controls);
+        }
+        if self.menu == Menu::Settings(Page::Memory) {
+            body = body.child(self.work_view(cx));
         }
         body = body
             .child(hint(

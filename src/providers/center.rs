@@ -143,6 +143,7 @@ impl Channel {
         capabilities.supports_max_tokens = true;
         Model {
             legacy_sample: false,
+            single_attempt: false,
             vision: capabilities.vision,
             capabilities,
             account: String::new(),

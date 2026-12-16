@@ -16,6 +16,7 @@ pub mod i18n;
 pub mod peer;
 pub mod personal_files;
 mod providers;
+pub mod recollection;
 mod web;
 mod workspaces;
 pub use providers::{AccountInfo, Capability, Catalog, ChannelInfo, ModelPreferences};
@@ -126,6 +127,8 @@ pub struct Host {
 pub struct Model {
     #[serde(skip)]
     pub(crate) legacy_sample: bool,
+    #[serde(skip)]
+    pub(crate) single_attempt: bool,
     #[serde(default)]
     pub vision: bool,
     #[serde(skip)]

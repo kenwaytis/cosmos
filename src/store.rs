@@ -901,6 +901,13 @@ impl Store {
             log.session.last == expected,
             "Session changed. Review it before deleting"
         );
+        if log.session.personal {
+            metrics::clear_prefix(id)?;
+            let path = continuity::file(id);
+            if path.try_exists()? {
+                fs::remove_file(path)?;
+            }
+        }
         fs::remove_file(&log.path)?;
         self.logs.remove(id);
         publish_dir(&self.dir)
@@ -1296,6 +1303,20 @@ impl Store {
         });
         ids.reverse();
         Ok((l.plan(ids), omitted))
+    }
+    pub fn memory_plan(&self, id: &str, cursor: i64) -> Result<ReadPlan> {
+        let l = self.log(id)?;
+        let mut head = l.session.head;
+        let mut nodes = std::collections::VecDeque::new();
+        while head > cursor {
+            let n = l.node(head);
+            if matches!(n.kind.as_str(), "user" | "assistant" | "tool") {
+                nodes.push_front(head);
+                nodes.truncate(128);
+            }
+            head = n.parent;
+        }
+        Ok(l.plan(nodes.into()))
     }
     pub fn history(&self, id: &str, after: i64) -> Result<ReadPlan> {
         let l = self.log(id)?;

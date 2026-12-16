@@ -308,7 +308,9 @@ pub(crate) async fn complete(
 ) -> Result<()> {
     let diagnostic = diagnostic.map(|(id, compact)| metrics::Probe::new(id, compact, m, &b));
     let mut rejected = None;
-    for attempt in 0..4 {
+    // Budgeted, tool-free auxiliary calls must never make a paid retry.
+    let last = if m.single_attempt { 0 } else { 3 };
+    for attempt in 0..=last {
         let mut req = p.http.post(&m.url);
         let key = match m.api.as_str() {
             "chatgpt" => {
@@ -369,7 +371,7 @@ pub(crate) async fn complete(
                         p.pause_plan(&m.account);
                     }
                     if status == 401 {
-                        if rejected.is_none() && attempt < 3 {
+                        if rejected.is_none() && attempt < last {
                             rejected = key.clone();
                             return Ok(None);
                         }
@@ -380,7 +382,7 @@ pub(crate) async fn complete(
                         );
                     }
                 }
-                if attempt < 3
+                if attempt < last
                     && !text.contains("subscription_sharing_usage_limit_exceeded")
                     && let Some(delay) = delay
                 {
@@ -411,7 +413,7 @@ pub(crate) async fn complete(
         match result {
             Ok(Some(a)) => return Ok(a),
             Ok(None) => {}
-            Err(e) if attempt < 3 && retryable(&e) => {
+            Err(e) if attempt < last && retryable(&e) => {
                 tokio::time::sleep(Duration::from_secs(1 << attempt)).await
             }
             Err(e) => return Err(e),

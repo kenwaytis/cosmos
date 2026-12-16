@@ -218,6 +218,10 @@ fn personal_match(page: Page, q: &str) -> bool {
             "Preview avatar states",
         ],
         Page::Memory => &[
+            "Memory and context",
+            "Active memory",
+            "Organize context now",
+            "Request diagnostics",
             "Memory index",
             "Working notes",
             "Edit memory",

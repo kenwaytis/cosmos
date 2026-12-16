@@ -40,7 +40,7 @@ impl Page {
     pub fn title(self) -> &'static str {
         match self {
             Self::Cosmos => "Cosmos",
-            Self::Memory => "Memory",
+            Self::Memory => "Memory and context",
             Self::Delegation => "Delegation policy",
             Self::General => "General",
             Self::Appearance => "Appearance",

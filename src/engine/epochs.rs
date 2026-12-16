@@ -1,9 +1,10 @@
 //! No model work and no lock across the potentially expensive projection read.
 use super::*;
 use continuity::{Boundary, Control};
+use recollection::Book;
 
 impl Engine {
-    fn main_model(&self, st: &State, s: &Session) -> Option<Model> {
+    pub(super) fn main_model(&self, st: &State, s: &Session) -> Option<Model> {
         self.providers
             .available(&st.config)
             .1
@@ -19,12 +20,79 @@ impl Engine {
         ensure!(continuity::main(&id), "Main conversation required");
         match action {
             Control::Inspect => {}
-            Control::Configure(settings) => {
+            Control::Configure {
+                settings,
+                version,
+                consent,
+            } => {
                 settings.validate()?;
                 let mut st = self.lock();
-                ensure!(continuity::main(&id), "Conversation changed");
-                continuity::save(&continuity::file(&id), &settings)?;
+                let mut book = Book::load(&id)?;
+                ensure!(
+                    continuity::main(&id) && book.version == version,
+                    "Settings changed; reload"
+                );
+                let changed = settings.enabled != book.policy.enabled
+                    || settings.route != book.policy.route
+                    || settings.effort != book.policy.effort;
+                if settings.enabled {
+                    ensure!(
+                        consent || settings == book.policy,
+                        "Explicit consent required"
+                    );
+                    recollection::resolve(self.providers.available(&st.config).1, &settings)?;
+                }
+                ensure!(
+                    !settings.recall || book.policy.recall || consent,
+                    "Consent to recall required"
+                );
+                if changed && let Ok(session) = st.store.get(&id) {
+                    ensure!(
+                        session.personal && !st.runs.contains_key(&id) && session.queued == 0,
+                        "Wait for this turn to finish"
+                    );
+                    book.advance(&session);
+                }
+                book.policy = settings;
+                book.commit(&id)?;
                 st.config_epoch += 1;
+            }
+            Control::Edit { .. } | Control::Forget { .. } => {
+                let mut st = self.lock();
+                let session = st.store.get(&id)?;
+                ensure!(
+                    session.personal
+                        && continuity::main(&id)
+                        && !st.runs.contains_key(&id)
+                        && session.queued == 0,
+                    "Wait for this turn to finish"
+                );
+                let mut book = Book::load(&id)?;
+                match action {
+                    Control::Edit { key, text, version } => {
+                        ensure!(book.version == version, "Reload first");
+                        book.edit(&key, text)?;
+                    }
+                    Control::Forget { version } => {
+                        ensure!(book.version == version, "Reload first");
+                        book.notes.clear();
+                        book.policy.enabled = false;
+                        book.policy.recall = false;
+                    }
+                    _ => unreachable!(),
+                }
+                let fresh =
+                    context::Initialization::personal(&session.path, &st.config.instructions);
+                let epoch =
+                    continuity::checkpoint(&[], fresh, &[], Boundary::Reset, &book.policy, 0)?;
+                let mut epoch = epoch;
+                epoch.data["floor"] = json!(session.head);
+                metrics::clear_prefix(&id)?;
+                st.store.append(&id, epoch)?;
+                st.config_epoch += 1;
+                st.rev += 1;
+                book.advance(&session);
+                book.commit(&id)?;
             }
             Control::Organize => self.rotate(&id, Boundary::Manual).await?,
             Control::Reset => self.rotate(&id, Boundary::Reset).await?,
@@ -34,9 +102,16 @@ impl Engine {
         let cell = session
             .as_ref()
             .is_some_and(|s| self.main_model(&st, s).is_some());
-        let settings = continuity::settings(&id);
+        let book = Book::load(&id)?;
+        let routes = self
+            .providers
+            .available(&st.config)
+            .1
+            .iter()
+            .filter_map(recollection::compatible)
+            .collect::<Vec<_>>();
         Ok(Reply {
-            text: json!({"settings":settings,"cell":cell,"reports":metrics::recent_prefix(&id)})
+            text: json!({"book":book,"routes":routes,"cell":cell,"reports":metrics::recent_prefix(&id)})
                 .to_string(),
             ..Default::default()
         })
@@ -112,6 +187,11 @@ impl Engine {
                     && !self.shutdown.is_cancelled(),
                 "Conversation changed; try again"
             );
+            if mode == Boundary::Reset {
+                let mut book = Book::load(id)?;
+                book.advance(&st.store.get(id)?);
+                book.commit(id)?;
+            }
             st.store.append(id, epoch)?;
             st.projections.remove(id);
             st.rev += 1;

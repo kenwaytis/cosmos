@@ -831,3 +831,35 @@ Model ID overridden in config.toml|config.toml 已覆盖模型 ID|config.toml �
 Host default|主机默认模型|主機預設模型|ホストの既定モデル
 Set as Host default|设为主机默认|設為主機預設|ホストの既定に設定
 Refresh completed · check provider status|已完成刷新，请检查供应商状态。|已完成重新整理，請檢查供應商狀態。|更新完了。プロバイダーの状態を確認してください。
+Memory and context|记忆与上下文|記憶與上下文|記憶とコンテキスト
+Active memory|主动记忆|主動記憶|自動記憶
+Idle organization|空闲时无感整理|閒置時自動整理|待機時に自動整理
+Input budget threshold|输入预算阈值|輸入預算閾值|入力予算のしきい値
+Recent turns|近期原文轮数|近期原文輪數|直近のターン数
+Background extraction|后台提取|背景擷取|バックグラウンド抽出
+Minimum interval (minutes)|最短间隔（分钟）|最短間隔（分鐘）|最短間隔（分）
+Excerpt budget (bytes)|每批摘录预算（字节）|每批摘錄預算（位元組）|抜粋上限（バイト）
+Requests per UTC day|每日请求上限（UTC）|每日請求上限（UTC）|1 日のリクエスト上限（UTC）
+Keyword recall|关键词召回|關鍵字召回|キーワード想起
+Organize context now|立即整理上下文|立即整理上下文|今すぐ整理
+Restart working context|重新开始当前工作上下文|重新開始目前工作上下文|作業コンテキストをリセット
+Review and save|检查并保存|檢查並儲存|確認して保存
+I understand, confirm|我已了解，确认|我已瞭解，確認|理解して確定
+Request diagnostics|请求诊断|請求診斷|リクエスト診断
+Local prefix % ≠ provider cache. Input / read / write / uncached / output. — means unknown.|本地前缀稳定率 ≠ 供应商缓存命中。输入 / 缓存读 / 写 / 未缓存 / 输出。— 表示未知。|本機前綴穩定率 ≠ 供應商快取命中。輸入 / 快取讀 / 寫 / 未快取 / 輸出。— 表示未知。|接頭部の維持率はキャッシュ率とは異なります。入力 / 読み出し / 書き込み / 未キャッシュ / 出力。— は不明。
+New messages will go to the selected endpoint for memory extraction. This may cost money. No tools.|新消息将发送至所选端点以提取记忆，可能产生费用，不执行工具。|新訊息將傳至所選端點以擷取記憶，可能產生費用，不執行工具。|新しいメッセージを記憶抽出のため選択した送信先へ送ります。課金の可能性があります。ツールは実行しません。
+No new background extraction. Existing memories are kept.|不再后台提取，保留已有记忆。|不再背景擷取，保留已有記憶。|バックグラウンド抽出を行わず、既存の記憶を保持します。
+Keep recent turns and a local handoff. No model call.|保留近期原文和本地交接记录，不调用模型。|保留近期原文和本機交接記錄，不呼叫模型。|最近の会話とローカル引き継ぎを保持します。モデルは呼び出しません。
+Keep history, tasks and long-term memory. Drop short-term context.|保留历史、任务和长期记忆，清空短期工作上下文。|保留歷史、任務和長期記憶，清空短期工作上下文。|履歴、タスク、長期記憶を保持し、短期コンテキストを消去します。
+Forget all extracted memories|忘记全部提取记忆|忘記全部擷取記憶|抽出した記憶をすべて削除
+Disable extraction and recall, restart work context. History and Markdown remain.|关闭提取与召回，重新开始工作上下文；不删除历史和 Markdown。|關閉擷取與召回，重新開始工作上下文；不刪除歷史和 Markdown。|抽出と想起を停止し作業をリセットします。履歴と Markdown は残ります。
+Update memory|更新记忆|更新記憶|記憶を更新
+Restart working context to prevent stale recall. History remains.|将重新开始工作上下文，避免旧记忆回灌。保留历史。|將重新開始工作上下文，避免舊記憶回流。保留歷史。|古い記憶の再利用を防ぐため作業をリセットします。履歴は残ります。
+Keyword matches are sent as data to the main conversation model, including after a model switch.|匹配记忆将作为资料发送给主对话模型，切换模型后也会发送。|符合的記憶將作為資料傳給主對話模型，切換模型後也會傳送。|一致した記憶はモデル変更後もメイン会話のモデルに資料として送られます。
+Cell only. External agents manage their own prompts, caches and retention.|仅支持 Cell。外部执行器自行管理提示、缓存和保留策略。|僅支援 Cell。外部執行器自行管理提示、快取和保留策略。|Cell 専用です。外部エージェントはプロンプト、キャッシュ、保持を独自に管理します。
+Only new messages after activation. No tools. Model usage may incur charges.|仅提取启用后的新消息。不使用工具。调用模型可能产生费用。|僅擷取啟用後的新訊息。不使用工具。呼叫模型可能產生費用。|有効化後の新しいメッセージのみ。ツールなし。モデル利用に費用がかかる場合があります。
+No compatible model|暂无兼容模型|暫無相容模型|対応モデルなし
+Statement|原话或已确认|原話或已確認|発言・確認済み
+Candidate|候选推断|候選推斷|推測候補
+Forget|忘记|忘記|忘れる
+On|开|開|オン
