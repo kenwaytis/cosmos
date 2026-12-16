@@ -65,6 +65,8 @@ enum Event {
         git: GitVersion,
     },
     Settings {
+        #[serde(default, skip_serializing_if = "is_false")]
+        follow_personal: bool,
         model: String,
         title: String,
         // Older v2 journal readers require this field. Ignore it on replay.
@@ -349,7 +351,7 @@ impl Journal {
                         clip(&e.text, 120)
                     };
                     if matches!(e.kind.as_str(), "assistant" | "summary")
-                        && e.data["model"] == s.model
+                        && (s.follow_personal || e.data["model"] == s.model)
                     {
                         s.usage = e.data["usage"].clone();
                     }
@@ -478,6 +480,7 @@ impl Journal {
                 s.updated = at;
             }
             Event::Settings {
+                follow_personal,
                 title,
                 pinned,
                 archived: _,
@@ -493,6 +496,7 @@ impl Journal {
                 s.title = title;
                 s.pinned = pinned;
                 s.model = model;
+                s.follow_personal = s.personal && follow_personal;
                 self.overrides = overrides;
             }
         }
@@ -740,6 +744,8 @@ impl ReadPlan {
     }
 }
 pub struct Store {
+    pub(crate) defaults: BTreeMap<String, delegation::Choice>,
+    defaults_file: PathBuf,
     dir: PathBuf,
     logs: BTreeMap<String, Journal>,
 }
@@ -772,7 +778,49 @@ impl Store {
             }
             logs.insert(log.session.id.clone(), log);
         }
-        Ok(Self { dir, logs })
+        let defaults_file = root.join("route-defaults.json");
+        let defaults = if defaults_file.try_exists()? {
+            serde_json::from_reader(File::open(&defaults_file)?)
+                .context("Invalid route defaults")?
+        } else {
+            BTreeMap::new()
+        };
+        Ok(Self {
+            dir,
+            logs,
+            defaults,
+            defaults_file,
+        })
+    }
+    pub(crate) fn save_default(
+        &mut self,
+        scope: String,
+        choice: Option<delegation::Choice>,
+    ) -> Result<()> {
+        let mut defaults = self.defaults.clone();
+        match choice {
+            Some(c) => {
+                defaults.insert(scope, c);
+            }
+            None => {
+                defaults.remove(&scope);
+            }
+        }
+        let mut tmp = tempfile::NamedTempFile::new_in(self.defaults_file.parent().unwrap())?;
+        serde_json::to_writer(&mut tmp, &defaults)?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(&self.defaults_file)?;
+        self.defaults = defaults;
+        Ok(())
+    }
+    fn effective(&self, mut s: Session) -> Session {
+        if s.personal
+            && s.follow_personal
+            && let Some(c) = self.defaults.get("cosmos")
+        {
+            s.model.clone_from(&c.model);
+        }
+        s
     }
     fn log(&self, id: &str) -> Result<&Journal> {
         self.logs.get(id).context("unknown session")
@@ -811,13 +859,13 @@ impl Store {
         let mut all = self
             .logs
             .values()
-            .map(|l| l.session.clone())
+            .map(|l| self.effective(l.session.clone()))
             .collect::<Vec<_>>();
         all.sort_by_key(|s| std::cmp::Reverse((s.pinned, s.updated)));
         Ok(all)
     }
     pub fn get(&self, id: &str) -> Result<Session> {
-        Ok(self.log(id)?.session.clone())
+        Ok(self.effective(self.log(id)?.session.clone()))
     }
     pub fn create(
         &mut self,
@@ -899,11 +947,12 @@ impl Store {
         id: &str,
         change: impl FnOnce(&mut Session, &mut Parameters) -> Result<()>,
     ) -> Result<()> {
+        let mut s = self.get(id)?;
         let l = self.writer(id)?;
-        let mut s = l.session.clone();
         let mut overrides = l.overrides.clone();
         change(&mut s, &mut overrides)?;
         l.commit(Event::Settings {
+            follow_personal: s.follow_personal,
             title: s.title,
             model: s.model,
             pinned: s.pinned,
@@ -933,7 +982,14 @@ impl Store {
             .cloned()
             .unwrap_or_default();
         s.custom_parameters = effort.is_some() || fast.is_some();
-        s.effort = c.level(effort.as_deref().unwrap_or_default()).to_owned();
+        let inherited = self
+            .defaults
+            .get("cosmos")
+            .filter(|d| s.personal && s.follow_personal && d.route == c.route)
+            .and_then(|d| d.effort.as_deref());
+        s.effort = c
+            .level(effort.as_deref().or(inherited).unwrap_or_default())
+            .to_owned();
         s.fast = c.priority && fast.unwrap_or(c.preferences.fast);
         Ok(())
     }

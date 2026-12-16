@@ -212,7 +212,11 @@ impl Engine {
         let envelope=json!({"personal":true,"from":source,"agent":agent,"message_id":mid,"chain":[source],"message":message,"base":base}).to_string();
         if let Some(init) = init {
             let (catalog, _, agents) = st.registry.catalog(&self.providers, &st.config);
-            let choice = delegation::select(&args, &agents, &catalog)?;
+            let _gate = self
+                .route_gate
+                .try_read()
+                .context("Model catalog changing; try again")?;
+            let choice = st.start_choice(&args, &agents, &catalog)?;
             let binding = (name == "start_routed_v1").then(|| Box::new(choice.clone()));
             let route = choice.model;
             let mut signature = json!(["personal", source, path, message, route]);

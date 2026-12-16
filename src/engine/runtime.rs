@@ -714,6 +714,11 @@ impl State {
         let mut session = self.store.get(id)?;
         let driver = self.registry.resolve(&session.model);
         let (catalog, _, agents) = self.registry.catalog(providers, &self.config);
+        if session.follow_personal
+            && let Some(c) = self.store.defaults.get("cosmos")
+        {
+            c.validate(&agents, &catalog)?;
+        }
         if let Some(choice) = self
             .store
             .next_pending(id)?

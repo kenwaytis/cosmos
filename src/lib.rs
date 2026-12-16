@@ -328,6 +328,9 @@ pub struct Session {
     /// Set by the trusted Start operation only. Never inferred from a path or model.
     #[serde(default, skip_serializing_if = "is_false")]
     pub personal: bool,
+    /// Only new, unpinned personal starts opt in. Old journals and drafts stay pinned.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub follow_personal: bool,
     /// Stable node id; zero is the virtual root. `last` is a log cursor, not a node.
     pub head: i64,
     /// Input anchoring the running turn; never a client preview cursor.
@@ -501,6 +504,8 @@ pub struct ContactMessage {
 pub struct Snapshot {
     #[serde(default)]
     pub routed_starts: bool,
+    #[serde(default)]
+    pub route_defaults: Option<std::collections::BTreeMap<String, delegation::Choice>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contact: Vec<ContactMessage>,
     #[serde(default)]

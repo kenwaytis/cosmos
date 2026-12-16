@@ -526,6 +526,12 @@ fn compatible_channel_round_trip_and_host_owned_preferences() {
     let snap = lab.snapshot(&id);
     assert!(!snap.models.contains(&name));
     assert_eq!(snap.sessions[0].model, name);
+    assert!(provider("remove_channel", channel.id.clone()).contains("session"));
+    assert!(
+        lab.relay(json!({"op":"change","id":id,"field":"model","value":"local"}))
+            .error
+            .is_empty()
+    );
     assert!(provider("remove_channel", channel.id.clone()).is_empty());
     assert!(!lab.snapshot(&id).catalog.metadata.contains_key(&name));
 }
@@ -1998,4 +2004,125 @@ fn routed_operator_starts_validate_before_publication() {
     lab.run(&["watch", id]);
     assert!(call("start_routed_v1", &args).error.is_empty());
     assert_eq!(lab.snapshot(id).sessions.len(), 1);
+}
+
+#[test]
+fn same_model_profiles_survive_restart_switch_and_personal_delegation() {
+    fn call(lab: &Lab, op: Value) -> String {
+        let r = lab.relay(op);
+        assert!(r.error.is_empty(), "{}", r.error);
+        r.id
+    }
+    fn manage(lab: &Lab, action: &str, value: Value) -> String {
+        call(
+            lab,
+            json!({"op":"provider","action":action,"value":value.as_str().map_or_else(||value.to_string(),String::from)}),
+        )
+    }
+    let (mut lab, listener) = ask_lab();
+    manage(&lab, "title_route", json!("off"));
+    let ch = manage(
+        &lab,
+        "save_channel",
+        json!({"name":"Loopback","url":format!("http://{}/v1",listener.local_addr().unwrap()),"key":"fake-secret-only"}),
+    );
+    let daily = manage(&lab, "add_models", json!({"channel":ch,"ids":["real-id"]}));
+    let edit =
+        |display: &str| json!({"name":daily,"display":display,"preferences":{"max_tokens":111}});
+    manage(&lab, "profile", edit("Daily"));
+    let deep = manage(
+        &lab,
+        "profile",
+        json!({"source":daily,"display":"Deep","preferences":{"max_tokens":777}}),
+    );
+    let snap = lab.snapshot("");
+    assert_ne!(daily, deep);
+    assert_eq!(
+        snap.catalog.metadata[&daily].id,
+        snap.catalog.metadata[&deep].id
+    );
+    assert!(
+        !serde_json::to_string(&snap)
+            .unwrap()
+            .contains("fake-secret-only")
+    );
+    let binding = |name: &str| json!({"agent":"cell","model":name,"route":snap.catalog.metadata[name].route,"effort":null});
+    let default =
+        |lab: &Lab, name: &str| manage(lab, "route_default", json!(["cosmos", binding(name)]));
+    default(&lab, &daily);
+    assert!(
+        !lab.relay(json!({"op":"provider","action":"remove_profile","value":daily}))
+            .error
+            .is_empty()
+    );
+    manage(&lab, "profile", edit("Renamed"));
+    let id = "bb11aa11222233334444555566667777";
+    let received = |lab: &Lab, id: &str, limit: u64| {
+        let body = personal_step(&listener, |_| json!({"content":"ok"}));
+        assert_eq!(body["model"], "real-id");
+        assert_eq!(body["max_tokens"], limit);
+        lab.run(&["watch", id]);
+    };
+    call(
+        &lab,
+        json!({"op":"start","personal":true,"path":"","id":id,"model":"","text":"hello","mode":"follow"}),
+    );
+    received(&lab, id, 111);
+    lab.run(&["shutdown"]);
+    lab.server.wait().unwrap();
+    lab.server = Lab::serve(&lab.dir);
+    let restored = lab.snapshot(id);
+    assert_eq!(restored.catalog.metadata[&daily].display, "Renamed");
+    assert_eq!(
+        restored.catalog.metadata[&daily].route,
+        snap.catalog.metadata[&daily].route
+    );
+    assert!(restored.sessions[0].follow_personal);
+    assert!(
+        !ask_lab()
+            .0
+            .snapshot("")
+            .catalog
+            .metadata
+            .contains_key(&daily)
+    );
+    default(&lab, &deep);
+    assert_eq!(lab.snapshot(id).sessions[0].model, deep);
+    let change = |field: &str, value: &str| {
+        call(
+            &lab,
+            json!({"op":"change","id":id,"field":field,"value":value}),
+        )
+    };
+    change("model", &daily);
+    default(&lab, &daily);
+    default(&lab, &deep);
+    assert_eq!(lab.snapshot(id).sessions[0].model, daily);
+    assert!(
+        lab.relay(json!({"op":"provider","action":"remove_profile","value":daily}))
+            .error
+            .contains("session")
+    );
+    let turn = || {
+        call(
+            &lab,
+            json!({"op":"submit","id":id,"text":"again","mode":"follow"}),
+        )
+    };
+    turn();
+    received(&lab, id, 111);
+    change("inherit_personal", "");
+    turn();
+    received(&lab, id, 777);
+    let path = lab.dir.path().join("sample");
+    fs::create_dir(&path).unwrap();
+    call(&lab, json!({"op":"register","path":path}));
+    for (i, model, limit) in [(1, &daily, 111), (2, &deep, 777)] {
+        let mid = format!("aa11aa1122223333444455556666777{i}");
+        call(
+            &lab,
+            json!({"op":"coordinate","request":{"name":"start_routed_v1","source":"origin","agent":"cell","message_id":mid,"args":{"workspace":"sample","agent":"cell","model":model,"message":"check","binding":binding(model)["route"]}}}),
+        );
+        received(&lab, &mid, limit);
+    }
 }

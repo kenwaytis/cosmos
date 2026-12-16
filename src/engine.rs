@@ -1,5 +1,6 @@
 pub(crate) mod managed;
 mod network;
+mod routes;
 mod runtime;
 mod title;
 use crate::{store::Store, tools::Progress, *};
@@ -42,6 +43,7 @@ struct Waiting {
 struct Run {
     depth: u8,
     steering_route: Option<String>,
+    active_model: String,
     incoming: Arc<tokio::sync::Notify>,
     delivering: Vec<i64>,
     token: String,
@@ -123,6 +125,7 @@ pub struct Engine {
     // Retain sole writer ownership through the last background task.
     _writer: Arc<std::fs::File>,
     // Includes asynchronous mutations that temporarily release the state lock.
+    route_gate: Arc<tokio::sync::RwLock<()>>,
     admission: Arc<tokio::sync::RwLock<()>>,
 }
 fn workspace_image(root: &str, path: &str) -> Result<String> {
@@ -231,6 +234,7 @@ impl Engine {
             Run {
                 depth: 0,
                 steering_route: None,
+                active_model: String::new(),
                 incoming: Default::default(),
                 delivering: vec![],
                 token: String::new(),
@@ -274,6 +278,7 @@ impl Engine {
             shutdown: CancellationToken::new(),
             _writer: Arc::new(writer),
             admission: Default::default(),
+            route_gate: Default::default(),
         };
         engine.launch_links();
         engine.launch_tasks();
@@ -447,6 +452,33 @@ impl Engine {
                 .handle(&self.providers.http, op, value)
                 .await;
         }
+        // Never hold the synchronous state mutex across provider IO. A writer
+        // excludes new references between the check and the atomic vault save.
+        let destructive = matches!(&req, Request::Provider{action,..} if matches!(action.as_str(),"remove_profile"|"remove_channel"|"save_channel"|"channel"));
+        let _write = if destructive {
+            Some(self.route_gate.write().await)
+        } else {
+            None
+        };
+        let _read = if !destructive
+            && matches!(
+                &req,
+                Request::Start { .. } | Request::New { .. } | Request::Change { .. }
+            )
+            || matches!(&req, Request::Provider{action,..} if matches!(action.as_str(),"route_default"|"default"))
+        {
+            Some(self.route_gate.read().await)
+        } else {
+            None
+        };
+        if let Request::Provider { action, value } = &req {
+            if action == "route_default" {
+                return self.lock().set_default(&self.providers, value);
+            }
+            if destructive {
+                self.lock().check_removal(&self.providers, action, value)?;
+            }
+        }
         if matches!(
             req,
             Request::Login { .. } | Request::Callback { .. } | Request::Provider { .. }
@@ -458,14 +490,22 @@ impl Engine {
             if let Request::Provider { action, value } = &req
                 && matches!(
                     action.as_str(),
-                    "preferences" | "title_route" | "title_effort"
+                    "preferences"
+                        | "title_route"
+                        | "title_effort"
+                        | "profile"
+                        | "remove_profile"
+                        | "add_models"
+                        | "test_model"
                 )
             {
                 let cfg = self.lock().config.clone();
                 let result = if action == "preferences" {
                     self.providers.save_preferences(&cfg, value).await
-                } else {
+                } else if action.starts_with("title_") {
                     self.providers.save_title(&cfg, action, value).await
+                } else {
+                    self.providers.manage_profile(&cfg, action, value).await
                 };
                 self.lock().rev += 1;
                 return result;
@@ -574,6 +614,7 @@ impl Engine {
                     }
                     let mut snap = Snapshot {
                         routed_starts: true,
+                        route_defaults: Some(st.store.defaults.clone()),
                         catalog,
                         id: id.clone(),
                         revision: st.rev,
@@ -828,7 +869,24 @@ impl Engine {
                     matches!(mode.as_str(), "follow" | "steer" | "shell"),
                     "unknown mode"
                 );
-                let (catalog, models, _) = st.registry.catalog(&self.providers, &st.config);
+                let (catalog, models, agents) = st.registry.catalog(&self.providers, &st.config);
+                let follow_personal =
+                    personal && model.is_empty() && effort.is_none() && fast.is_none();
+                let mut model = model;
+                let mut effort = effort;
+                if follow_personal && let Some(d) = st.store.defaults.get("cosmos") {
+                    d.validate(&agents, &catalog)?;
+                    model.clone_from(&d.model);
+                } else if !personal
+                    && model.is_empty()
+                    && let Some(d) = st.store.defaults.get("cell")
+                {
+                    d.validate(&agents, &catalog)?;
+                    model.clone_from(&d.model);
+                    if effort.is_none() {
+                        effort.clone_from(&d.effort);
+                    }
+                }
                 let model = models
                     .into_iter()
                     .find(|n| model.is_empty() || n == &model)
@@ -859,6 +917,7 @@ impl Engine {
                 }
                 let session = Session {
                     personal,
+                    follow_personal,
                     id: id.clone(),
                     path,
                     model,
@@ -1006,6 +1065,37 @@ impl Engine {
                             Ok(())
                         })?;
                     }
+                    "inherit_personal" | "agent" => {
+                        let (cat, models, agents) =
+                            st.registry.catalog(&self.providers, &st.config);
+                        let personal = field == "inherit_personal";
+                        let c = if personal {
+                            ensure!(st.store.get(&id)?.personal, "Not a personal conversation");
+                            if let Some(c) = st.store.defaults.get("cosmos") {
+                                c.validate(&agents, &cat)?;
+                                c.clone()
+                            } else {
+                                let name = models.first().context("No models found")?;
+                                delegation::Choice {
+                                    model: name.clone(),
+                                    route: cat.metadata[name].route.clone(),
+                                    ..Default::default()
+                                }
+                            }
+                        } else {
+                            st.agent_choice(&value, &agents, &cat)?
+                        };
+                        st.store.configure(&id, |raw, params| {
+                            raw.follow_personal = personal;
+                            raw.model = c.model;
+                            if personal {
+                                params.clear();
+                            } else if c.effort.is_some() {
+                                params.entry(c.route).or_default().0 = c.effort;
+                            }
+                            Ok(())
+                        })?;
+                    }
                     "effort" | "fast" | "parameters" | "model" => {
                         let (cat, _, _) = st.registry.catalog(&self.providers, &st.config);
                         let target = if field == "model" {
@@ -1019,6 +1109,9 @@ impl Engine {
                             "model not found"
                         );
                         st.store.configure(&id, |raw, params| {
+                            if matches!(field.as_str(), "model" | "effort" | "fast") {
+                                raw.follow_personal = false;
+                            }
                             match field.as_str() {
                                 "model" => {
                                     raw.model = target;
@@ -1240,6 +1333,7 @@ impl Engine {
                         } else {
                             0
                         };
+                        run.active_model.clone_from(&selection.session.model);
                         run.token = selection.token.clone();
                         run.agent = selection.agent().into();
                         run.chain = network::chain(&item);

@@ -391,16 +391,17 @@ impl Engine {
             ensure!(!self.shutdown.is_cancelled(), "Host stopping");
             origin.check(&st)?;
             if let Some((path, init)) = init {
-                let (_, _, agents) = st.registry.catalog(&self.providers, &st.config);
-                let a = agents
-                    .iter()
-                    .find(|a| a.id == args["agent"])
-                    .context("Unknown agent")?;
-                let route = a
-                    .routes
-                    .iter()
-                    .find(|r| args["model"].as_str().is_none_or(|m| m == *r))
-                    .context("Route unavailable")?;
+                let _gate = self
+                    .route_gate
+                    .try_read()
+                    .context("Model catalog changing; try again")?;
+                let (cat, _, agents) = st.registry.catalog(&self.providers, &st.config);
+                let choice = st.start_choice(&args, &agents, &cat)?;
+                let route = choice.model;
+                let mut params = std::collections::BTreeMap::new();
+                if choice.effort.is_some() {
+                    params.insert(choice.route, (choice.effort, None));
+                }
                 let hash = context::fingerprint(&json!([message, route]).to_string());
                 if !st.store.published(&id, &hash)? {
                     st.network.admit_creation(&chain[0])?;
@@ -419,7 +420,7 @@ impl Engine {
                     st.store.start(
                         s,
                         init,
-                        Default::default(),
+                        params,
                         hash,
                         Pending {
                             id: 1,
