@@ -624,15 +624,20 @@ impl Desk {
                         .h(px(34.)),
                     )
                     .child(
-                        self.button(
-                            "search",
-                            I::Search,
-                            "Find session",
-                            Do::Open(Menu::Find),
-                            cx,
-                        )
-                        .justify_start()
-                        .h(px(34.)),
+                        row()
+                            .child(
+                                self.button(
+                                    "search",
+                                    I::Search,
+                                    "Find session",
+                                    Do::Open(Menu::Find),
+                                    cx,
+                                )
+                                .justify_start()
+                                .flex_1()
+                                .h(px(34.)),
+                            )
+                            .child(self.button("index", I::LayoutGrid, "", Do::Overview, cx)),
                     ),
             )
             .when(
@@ -668,13 +673,6 @@ impl Desk {
                 },
             )
             .child(tree)
-            .child(
-                row().px_3().child(
-                    self.button("index", I::LayoutGrid, "All workspaces", Do::Overview, cx)
-                        .justify_start()
-                        .flex_1(),
-                ),
-            )
             .child(row().p_3().child(self.settings_button(false, cx)))
             .into_any_element()
     }
