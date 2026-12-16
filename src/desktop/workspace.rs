@@ -551,7 +551,7 @@ impl Desk {
             .justify_center()
             .rounded_full()
     }
-    fn popup(&self, win: &Window, cx: &Context<Self>) -> AnyElement {
+    fn popup(&self, win: &Window, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.ink();
         let title = match &self.menu {
             Menu::Drawer => {
@@ -586,7 +586,7 @@ impl Desk {
             Menu::Find => "Find a session",
             Menu::Tree => unreachable!("tree is a workspace page"),
             Menu::Actions => "Session actions",
-            Menu::Settings(page) => return self.settings_window(*page, cx),
+            Menu::Settings(page) => return self.settings_window(*page, win, cx),
             Menu::Model | Menu::Effort => return self.model_popup(win, cx),
             Menu::Panel(name) => name.as_str(),
             Menu::Closed => "",
@@ -1197,6 +1197,7 @@ impl Render for Desk {
         let width = layout.page;
         self.bar
             .update(cx, |bar, cx| bar.configure(self, width, cx));
+        let popup = (!matches!(self.menu, Menu::Closed | Menu::Tree)).then(|| self.popup(win, cx));
         let p = cx.ink();
         let narrow = width < px(640.);
         let mut remaining = 0.;
@@ -1537,7 +1538,9 @@ impl Render for Desk {
             .capture_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| {
                 if s.question()
                     .is_some_and(|e| e.drafts[e.index].text.read(cx).is_composing())
-                    || (s.personal() && s.prefs.right_open && s.pa_panel.is_composing(cx))
+                    || ((matches!(s.menu, Menu::Settings(_))
+                        || (s.personal() && s.prefs.right_open))
+                        && s.pa_panel.is_composing(cx))
                     || s.composing_commit(cx)
                     || s.editor.read(cx).is_composing()
                     || s.field.read(cx).is_composing()
@@ -1564,7 +1567,23 @@ impl Render for Desk {
                 }
                 let action = if matches!(s.menu, Menu::Workbench | Menu::AllProjects) {
                     s.workbench_key(k, cx)
-                } else if matches!(s.menu, Menu::Settings(_)) {
+                } else if let Menu::Settings(page) = s.menu {
+                    if k.key == "tab" && !k.modifiers.control {
+                        // A modal must never tab into the hidden composer or another pane.
+                        cx.stop_propagation();
+                        w.prevent_default();
+                        if s.settings.picker.is_none() {
+                            if k.modifiers.shift {
+                                w.focus_prev(cx);
+                            } else {
+                                w.focus_next(cx);
+                            }
+                            if !s.settings.modal.contains_focused(w, cx) {
+                                s.settings.modal.focus(w, cx);
+                            }
+                        }
+                        return;
+                    }
                     if let Some(preview) = theme::current_preview(cx) {
                         match k.key.as_str() {
                             "escape" => Some(Do::Colors(ColorAction::Cancel)),
@@ -1590,19 +1609,9 @@ impl Render for Desk {
                             _ => None,
                         }
                     } else if k.key == "escape" {
-                        Some(
-                            if s.settings.picker.is_some() || s.settings.sheet.is_some() {
-                                Do::Setting(Setting::Back)
-                            } else if s.menu == Menu::Settings(Page::Agents)
-                                && !s.settings.selected_agent.is_empty()
-                            {
-                                Do::Setting(Setting::SelectAgent(String::new()))
-                            } else if !s.settings.query.read(cx).value().is_empty() {
-                                Do::Setting(Setting::Clear)
-                            } else {
-                                Do::Open(Menu::Closed)
-                            },
-                        )
+                        Some(Do::Setting(Setting::Escape))
+                    } else if k.modifiers.control && k.key == "tab" && s.settings.sheet.is_none() {
+                        Some(Do::Open(Menu::Settings(page.adjacent(k.modifiers.shift))))
                     } else if (k.modifiers.control || k.modifiers.platform)
                         && k.key == "f"
                         && s.settings.sheet.is_none()
@@ -1634,7 +1643,7 @@ impl Render for Desk {
                     Some(Do::Call(Request::Stop { id: s.id.clone() }))
                 } else if k.modifiers.control || k.modifiers.platform {
                     match k.key.as_str() {
-                        "," => Some(Do::Open(Menu::Settings(Page::General))),
+                        "," => Some(Do::Open(Menu::Settings(Page::Cosmos))),
                         "e" if k.modifiers.shift && s.menu == Menu::Closed => {
                             Some(if s.personal() {
                                 Do::Engineering
@@ -1718,9 +1727,7 @@ impl Render for Desk {
                     .child(self.resize_handle(Side::Right, right, cx));
             }
         }
-        if !matches!(self.menu, Menu::Closed | Menu::Tree) {
-            root = root.child(self.popup(win, cx));
-        }
+        root = root.children(popup);
         if self.copied.is_some() {
             root = root.child(
                 div()

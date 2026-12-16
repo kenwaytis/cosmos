@@ -29,7 +29,7 @@ impl Target {
             Self::Folder => Do::Pick,
             Self::Hosts => Do::Open(Menu::Settings(Page::Hosts)),
             Self::Agents => Do::Open(Menu::Agents),
-            Self::Settings => Do::Open(Menu::Settings(Page::General)),
+            Self::Settings => Do::Open(Menu::Settings(Page::Cosmos)),
         }
     }
 }
@@ -114,6 +114,9 @@ impl Desk {
         let projects = self.menu == Menu::AllProjects;
         match k.key.as_str() {
             "escape" => return Some(Do::Open(Menu::Closed)),
+            "," if k.modifiers.platform || k.modifiers.control => {
+                return Some(Target::Settings.action());
+            }
             "b" if k.modifiers.platform || k.modifiers.control => {
                 return Some(Do::Open(Menu::Closed));
             }

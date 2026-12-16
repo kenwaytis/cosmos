@@ -1025,7 +1025,9 @@ impl Desk {
                 machine.remote.confirm = false;
             }
         }
-        self.settings.picker = None;
+        if !matches!(action, Do::Setting(Setting::Escape)) {
+            self.settings.picker = None;
+        }
         match action {
             Do::InspectHit(id, seq) => {
                 self.act(Do::Select(self.host, id), win, cx);
@@ -1400,13 +1402,16 @@ impl Desk {
                 if was_settings {
                     self.reset_key(win, cx);
                 }
-                if matches!(menu, Menu::Settings(_)) {
+                if let Menu::Settings(page) = menu {
                     if !was_settings {
                         self.settings.scope = self.host;
                         self.settings.refresh_hosts();
                     }
                     self.settings.clear(win, cx);
-                    self.focus.focus(win, cx);
+                    self.settings.nav_scroll.scroll_to_item(page.index());
+                    self.settings.modal.focus(win, cx);
+                } else if was_settings {
+                    self.settings.clear(win, cx);
                 }
                 if self.menu == Menu::Tree && menu != Menu::Tree {
                     self.tree = Default::default();
@@ -1416,6 +1421,11 @@ impl Desk {
                     self.focus.focus(win, cx);
                 }
                 self.menu = menu.clone();
+                if let Menu::Settings(page) = menu
+                    && page.personal()
+                {
+                    self.enter_personal_settings(page, win, cx);
+                }
                 self.model_menu.cancel_drag();
                 if menu == Menu::Tree {
                     self.tree = Default::default();

@@ -114,9 +114,11 @@ impl Desk {
     pub fn upgrade(&mut self, action: Action, win: &mut Window, cx: &mut Context<Self>) {
         match action {
             Action::Open => {
-                self.act(Do::Open(Menu::Settings(Page::General)), win, cx);
                 if self.updates.version.is_some() {
+                    self.act(Do::Open(Menu::Settings(Page::General)), win, cx);
                     self.settings.scroll.scroll_to_bottom();
+                } else {
+                    self.act(Do::Open(Menu::Settings(Page::Cosmos)), win, cx);
                 }
             }
             Action::Check => self.check_updates(true, cx),
