@@ -122,7 +122,7 @@ async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize,
                             Ok(Intent::Call(req))=>req,
                             Err(_)=>return,
                         },
-                        _=sleep(Duration::from_millis(delay))=>Request::Sync{id:focus.clone(),after,revision}
+                        _=sleep(Duration::from_millis(delay))=>Request::Sync{id:focus.clone(),after,revision,contact:n==0 && host.ssh.is_empty()}
                     };
                     let sync = matches!(req, Request::Sync { .. });
                     match c.call(req.clone()).await {

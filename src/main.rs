@@ -257,6 +257,7 @@ async fn watch(client: &mut Client, id: String, json: bool) -> Result<()> {
     loop {
         let r = client
             .call(Request::Sync {
+                contact: false,
                 id: id.clone(),
                 after,
                 revision,

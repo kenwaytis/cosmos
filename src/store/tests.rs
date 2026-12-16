@@ -480,3 +480,38 @@ fn observer_distinguishes_interruption_drop_and_subsequent_work() -> Result<()> 
     assert_ne!(store.receipt(&id, "review").unwrap().result, "new work");
     Ok(())
 }
+
+#[test]
+fn contact_preview_follows_visible_branch_not_internal_activity() -> Result<()> {
+    let (dir, mut store, project) = session()?;
+    store.push(&project, "assistant", "project only", Value::Null)?;
+    let id = "personal";
+    let session = Session {
+        id: id.into(),
+        personal: true,
+        state: "idle".into(),
+        ..Default::default()
+    };
+    let journal = Journal::create(
+        &store.dir,
+        session,
+        context::Initialization::new(".", ""),
+        Parameters::new(),
+        None,
+    )?;
+    store.logs.insert(id.into(), journal);
+    store.push(id, "user", "question", Value::Null)?;
+    store.push(id, "assistant", "reply", Value::Null)?;
+    store.push(id, "assistant", "", json!({"reasoning":"private"}))?;
+    store.push(id, "wake", "internal", Value::Null)?;
+    drop(store);
+    let mut store = Store::at(dir.path())?;
+    let messages = store.contact();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].text, "reply");
+    assert!(messages[0].incoming);
+    store.jump(id, 1)?;
+    assert_eq!(store.contact()[0].text, "question");
+    assert!(!store.contact()[0].incoming);
+    Ok(())
+}

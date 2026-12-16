@@ -424,7 +424,7 @@ impl Desk {
         })
     }
     fn sidebar(&self, clock: &Sweep, cx: &mut Context<Self>) -> AnyElement {
-        let logo = (!CUSTOM_TITLE_BAR).then(|| self.cosmos_brand(cx));
+        let logo = (!CUSTOM_TITLE_BAR).then(|| self.cosmos_brand(px(DEFAULT_LEFT_WIDTH - 28.), cx));
         let p = cx.ink();
         let mut tree = col()
             .id("tree")
@@ -599,24 +599,6 @@ impl Desk {
             .pt_2()
             .when_some(logo, |d, logo| d.child(row().pl_3().pb_2().child(logo)))
             .child(
-                row()
-                    .px_3()
-                    .gap_2()
-                    .child(
-                        self.button("new", I::Plus, "New session", Do::NewHere, cx)
-                            .flex_1()
-                            .justify_start()
-                            .h(px(37.))
-                            .bg(p.surface.elevated)
-                            .border_1()
-                            .border_color(p.border.default)
-                            .text_color(p.foreground.primary)
-                            .font_weight(FontWeight::MEDIUM)
-                            .rounded_lg(),
-                    )
-                    .child(self.button("index", I::LayoutGrid, "", Do::Overview, cx)),
-            )
-            .child(
                 col()
                     .px_3()
                     .py_2()
@@ -644,7 +626,46 @@ impl Desk {
                         .h(px(34.)),
                     ),
             )
+            .when(
+                !self
+                    .machines
+                    .iter()
+                    .any(|m| m.data.sessions.iter().any(|s| !s.personal)),
+                |d| {
+                    d.child(
+                        col()
+                            .px_3()
+                            .child(
+                                self.button(
+                                    "first-folder",
+                                    I::FolderOpen,
+                                    "Open folder",
+                                    Do::Pick,
+                                    cx,
+                                )
+                                .justify_start(),
+                            )
+                            .child(
+                                self.button(
+                                    "first-host",
+                                    I::Server,
+                                    "Connect over SSH",
+                                    Do::Open(Menu::Settings(Page::Hosts)),
+                                    cx,
+                                )
+                                .justify_start(),
+                            ),
+                    )
+                },
+            )
             .child(tree)
+            .child(
+                row().px_3().child(
+                    self.button("index", I::LayoutGrid, "All workspaces", Do::Overview, cx)
+                        .justify_start()
+                        .flex_1(),
+                ),
+            )
             .child(row().p_3().child(self.settings_button(false, cx)))
             .into_any_element()
     }

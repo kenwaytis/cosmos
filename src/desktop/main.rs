@@ -635,9 +635,18 @@ impl Desk {
                 let active = n == self.host && d.id == self.id && !self.id.is_empty();
                 // Track background runs even if this desktop has never opened
                 // them. Do not light up the entire history on first connection.
-                for session in d.sessions.iter().filter(|s| s.state == "running") {
+                for session in d
+                    .sessions
+                    .iter()
+                    .filter(|s| s.state == "running" || (n == 0 && s.personal))
+                {
                     if !self.prefs.seen.contains_key(&session.id) {
-                        self.prefs.seen.insert(session.id.clone(), session.last);
+                        let initial = if n == 0 && session.personal && !connected {
+                            0
+                        } else {
+                            session.last
+                        };
+                        self.prefs.seen.insert(session.id.clone(), initial);
                     }
                 }
                 if active

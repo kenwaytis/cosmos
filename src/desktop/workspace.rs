@@ -1139,9 +1139,9 @@ impl Render for Desk {
             &self.prefs,
             self.tools_visible() || (chat && self.prefs.right_open),
         );
-        let brand = self.cosmos_brand(cx);
-        let compact_brand =
-            (!CUSTOM_TITLE_BAR && layout.left.is_none()).then(|| self.cosmos_brand(cx));
+        let brand = self.cosmos_brand(layout.left.unwrap_or(px(DEFAULT_LEFT_WIDTH)) - px(64.), cx);
+        let compact_brand = (!CUSTOM_TITLE_BAR && layout.left.is_none())
+            .then(|| self.cosmos_brand(px(DEFAULT_LEFT_WIDTH - 28.), cx));
         let full_inspector = chat && phone && layout.right.is_some();
         let chat_width = win.viewport_size().width
             - layout.left.unwrap_or_default()
@@ -1196,7 +1196,6 @@ impl Render for Desk {
         if layout.left.is_none() {
             header = header
                 .child(self.settings_button(true, cx))
-                .child(self.button("new-mini", I::Plus, "", Do::NewHere, cx))
                 .child(self.button("activity-mini", I::LayoutGrid, "", Do::Overview, cx));
         }
         if self.menu == Menu::Tree {

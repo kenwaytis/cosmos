@@ -74,6 +74,8 @@ enum Event {
     },
 }
 struct Index {
+    // Last visible personal message along this branch. Never persisted.
+    message: i64,
     text_bytes: usize,
     at: i64,
     label: String,
@@ -103,6 +105,7 @@ struct Journal {
     receipts: BTreeMap<String, String>,
     // Single worker: only the current input can ever retry a chat delivery.
     chat_receipts: BTreeMap<String, chat::Receipt>,
+    chat_tails: BTreeMap<i64, String>,
     native: BTreeMap<String, (String, i64)>,
     personal_digests: BTreeMap<String, String>,
     poisoned: bool,
@@ -198,6 +201,7 @@ impl Journal {
             nodes: vec![],
             receipts: BTreeMap::new(),
             chat_receipts: BTreeMap::new(),
+            chat_tails: BTreeMap::new(),
             native: BTreeMap::new(),
             personal_digests: BTreeMap::new(),
             poisoned: false,
@@ -312,8 +316,23 @@ impl Journal {
                             }
                         }
                     }
-                    let preview = if let Some((receipt, messages)) = chat::group(&e) {
+                    let group = chat::group(&e);
+                    let message = if !s.personal {
+                        0
+                    } else if group.is_some()
+                        || e.kind == "user"
+                        || (e.kind == "assistant" && !e.text.trim().is_empty())
+                    {
+                        e.id
+                    } else if e.parent > 0 {
+                        self.nodes[e.parent as usize - 1].message
+                    } else {
+                        0
+                    };
+                    let preview = if let Some((receipt, messages)) = group {
                         self.chat_receipts.insert(receipt.key.clone(), receipt);
+                        self.chat_tails
+                            .insert(e.id, clip(messages.last().unwrap(), 120));
                         clip(&messages.join(" · "), 120)
                     } else if s.personal && e.kind == "call" && e.data["name"] == chat::NAME {
                         // Don't preview undelivered chat text as an actual message.
@@ -335,6 +354,7 @@ impl Journal {
                         s.usage = e.data["usage"].clone();
                     }
                     self.nodes.push(Index {
+                        message,
                         text_bytes: e.text.len(),
                         at: e.at,
                         label: String::new(),
@@ -759,6 +779,33 @@ impl Store {
     }
     fn writer(&mut self, id: &str) -> Result<&mut Journal> {
         self.logs.get_mut(id).context("unknown session")
+    }
+    pub(crate) fn contact(&self) -> Vec<ContactMessage> {
+        self.logs
+            .values()
+            .filter_map(|log| {
+                let s = &log.session;
+                if !s.personal || s.head == 0 {
+                    return None;
+                }
+                let id = log.node(s.head).message;
+                if id == 0 {
+                    return None;
+                }
+                let node = log.node(id);
+                Some(ContactMessage {
+                    session: s.id.clone(),
+                    cursor: node.cursor,
+                    at: node.at,
+                    incoming: node.kind != "user",
+                    text: if node.text_bytes == 0 {
+                        String::new()
+                    } else {
+                        log.chat_tails.get(&id).unwrap_or(&node.preview).clone()
+                    },
+                })
+            })
+            .collect()
     }
     pub fn all(&self) -> Result<Vec<Session>> {
         let mut all = self

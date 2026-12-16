@@ -36,18 +36,31 @@ impl Desk {
         )
         .into_any_element()
     }
-    pub(super) fn cosmos_brand(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let summary: Summary = self.machines[0]
+    pub(super) fn cosmos_brand(&self, width: Pixels, cx: &mut Context<Self>) -> Stateful<Div> {
+        let machine = &self.machines[0];
+        let (last, unread) = contact(&machine.data.contact, &self.prefs.seen);
+        let action = unread.map_or(Do::Home, |m| Do::Select(0, m.session.clone()));
+        let preview = last.map_or_else(
+            || tr("Main conversation").to_string(),
+            |m| {
+                if m.text.is_empty() {
+                    tr("Image").into()
+                } else {
+                    crate::timeline::single_line(&m.text)
+                }
+            },
+        );
+        let state = if !machine.online {
+            State::Disconnected
+        } else if machine
             .data
             .sessions
             .iter()
-            .filter(|s| s.personal)
-            .map(|s| self.status(0, s))
-            .collect();
-        let state = if self.machines[0].online {
-            State::Idle
+            .any(|s| s.personal && s.state == "running")
+        {
+            State::Working
         } else {
-            State::Disconnected
+            State::Idle
         };
         let face = blobatar::avatar(
             &self.identity.seed,
@@ -59,7 +72,9 @@ impl Desk {
         )
         .into_any_element();
         let p = cx.ink();
-        click("cosmos-brand", Do::Home, cx)
+        click("cosmos-brand", action, cx)
+            .w(width)
+            .min_w_0()
             .gap_2()
             .rounded_lg()
             .px_1()
@@ -69,16 +84,29 @@ impl Desk {
             .child(
                 row()
                     .relative()
+                    .flex_shrink_0()
                     .child(face)
-                    .when_some(summary.badge(), |d, (status, _, _)| {
-                        d.child(dot(status.color(p)).absolute().top(px(1.)).right_0())
+                    .when(unread.is_some(), |d| {
+                        d.child(dot(p.accent.fill).absolute().top_0().right_0())
                     }),
             )
             .child(
-                div()
-                    .text_size(px(20.))
-                    .font_weight(FontWeight::BOLD)
-                    .child("Cosmos"),
+                col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(15.))
+                            .line_height(px(20.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.identity.name.clone()),
+                    )
+                    .child(
+                        label(preview, p.foreground.secondary)
+                            .line_height(px(16.))
+                            .truncate(),
+                    ),
             )
     }
     pub(super) fn chat_header(
@@ -220,5 +248,58 @@ impl Desk {
             conversation::column().gap(px(5.)).when(welcome,|d|d
                 .child(bubble(tr("Hi, I'm {name}.").replace("{name}",&self.identity.name)))
                 .child(bubble(tr("Tell me what's on your mind. I can also bring in the agents in your projects to help make things happen.").to_owned()))))
+    }
+}
+
+use cosmos_agent::ContactMessage;
+fn contact<'a>(
+    messages: &'a [ContactMessage],
+    seen: &HashMap<String, i64>,
+) -> (Option<&'a ContactMessage>, Option<&'a ContactMessage>) {
+    let latest = messages.iter().max_by_key(|m| m.at);
+    let unread = messages
+        .iter()
+        .filter(|m| {
+            m.incoming
+                && seen
+                    .get(&m.session)
+                    .is_some_and(|cursor| *cursor < m.cursor)
+        })
+        .max_by_key(|m| m.at);
+    (latest, unread)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ContactMessage, HashMap, contact};
+    #[test]
+    fn contact_tracks_incoming_messages_across_chats() {
+        let mut seen = HashMap::from([("a".into(), 2), ("b".into(), 0)]);
+        let mut messages = vec![ContactMessage {
+            session: "a".into(),
+            cursor: 2,
+            at: 100,
+            incoming: true,
+            ..Default::default()
+        }];
+        assert!(contact(&messages, &seen).1.is_none());
+        messages.push(ContactMessage {
+            session: "b".into(),
+            cursor: 1,
+            at: 200,
+            incoming: true,
+            ..Default::default()
+        });
+        assert_eq!(contact(&messages, &seen).1.unwrap().session, "b");
+        messages[0].cursor = 3;
+        messages[0].at = 300;
+        assert_eq!(contact(&messages, &seen).0.unwrap().session, "a");
+        seen.insert("a".into(), 3);
+        assert_eq!(contact(&messages, &seen).1.unwrap().session, "b");
+        seen.insert("b".into(), 1);
+        assert!(contact(&messages, &seen).1.is_none());
+        messages[1].incoming = false;
+        messages[1].cursor = 4;
+        assert!(contact(&messages, &seen).1.is_none());
     }
 }

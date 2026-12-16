@@ -538,6 +538,7 @@ impl Engine {
             });
         }
         if let Request::Sync {
+            contact,
             id,
             after,
             revision,
@@ -576,6 +577,11 @@ impl Engine {
                         id: id.clone(),
                         revision: st.rev,
                         sessions: st.store.all()?,
+                        contact: if contact {
+                            st.store.contact()
+                        } else {
+                            Vec::new()
+                        },
                         personal_path: personal_path()?,
                         tasks: st
                             .store

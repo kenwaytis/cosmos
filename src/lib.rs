@@ -483,7 +483,18 @@ pub struct Coordination {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ContactMessage {
+    pub session: String,
+    pub cursor: i64,
+    pub at: i64,
+    pub text: String,
+    pub incoming: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Snapshot {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contact: Vec<ContactMessage>,
     #[serde(default)]
     pub personal_path: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -582,6 +593,8 @@ pub enum Request {
         query: String,
     },
     Sync {
+        #[serde(default, skip_serializing_if = "is_false")]
+        contact: bool,
         id: String,
         after: i64,
         revision: u64,
@@ -696,6 +709,7 @@ pub enum Request {
 impl Request {
     pub fn sync(id: &str) -> Self {
         Self::Sync {
+            contact: false,
             id: id.into(),
             after: 0,
             revision: 0,
