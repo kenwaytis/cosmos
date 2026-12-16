@@ -91,6 +91,129 @@ pub(crate) fn evidence(e: Entry, offset: u64) -> Result<String> {
 mod tests {
     use super::*;
     #[test]
+    fn policy_migration_and_deadline() {
+        let p = Settings::default();
+        assert!(p.auto && !p.enabled);
+        assert_eq!(
+            (
+                p.idle_minutes,
+                p.soft_percent,
+                p.recent_turns,
+                p.interval_minutes
+            ),
+            (5, 75, 0, 30)
+        );
+        let mut session = Session {
+            updated: 123,
+            state: "idle".into(),
+            ..Default::default()
+        };
+        assert!(!p.idle(&session, 300122));
+        assert!(p.idle(&session, 300123));
+        session.queued = 1;
+        assert!(!p.idle(&session, i64::MAX));
+        let mut usage = metrics::ContextMetrics {
+            window: Some(101),
+            used: 75,
+            ..Default::default()
+        };
+        assert!(!p.reached(usage));
+        usage.used += 1;
+        assert!(p.reached(usage));
+        usage.window = None;
+        assert!(!p.reached(usage));
+        let mut legacy: Settings = serde_json::from_value(json!({"auto":false,"soft_percent":95,"recent_turns":4,"recall":true,"daily_requests":4})).unwrap();
+        assert!(legacy.validate().is_err());
+        legacy.migrate();
+        assert!(!legacy.auto && legacy.soft_percent == 90 && legacy.recent_turns == 4);
+        for percent in 0..=100 {
+            legacy.soft_percent = percent;
+            assert_eq!(
+                legacy.validate().is_ok(),
+                (50..=90).contains(&percent) && percent % 5 == 0
+            );
+        }
+        assert!(
+            Settings {
+                idle_minutes: 0,
+                ..p.clone()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            Settings {
+                idle_minutes: u32::MAX,
+                recent_turns: u32::MAX,
+                interval_minutes: u32::MAX,
+                ..p
+            }
+            .validate()
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn automatic_tail_preserves_pairs_and_does_not_rearm_on_restart() -> Result<()> {
+        let mut entries = Vec::new();
+        for turn in 0..6 {
+            for kind in ["user", "assistant", "tool"] {
+                entries.push(Entry {
+                    id: entries.len() as i64 + 1,
+                    kind: kind.into(),
+                    text: format!("{turn}").repeat(90),
+                    ..Default::default()
+                });
+            }
+        }
+        let root = context::Initialization {
+            message: json!({"role":"user","content":"root"}),
+            fingerprints: Default::default(),
+        };
+        assert!(new_dialogue(&entries));
+        let make = |recent_turns, budget| {
+            checkpoint(
+                &entries,
+                root.clone(),
+                &[],
+                Boundary::Idle,
+                &Settings {
+                    recent_turns,
+                    ..Default::default()
+                },
+                budget,
+            )
+        };
+        let mut epoch = make(0, 50000)?;
+        assert_eq!(epoch.data["firstKept"], 10);
+        assert_eq!(make(2, 50000)?.data["firstKept"], 13);
+        assert_eq!(make(16, 50000)?.data["firstKept"], 1);
+        assert_eq!(make(0, 600)?.data["firstKept"], 16);
+        epoch.id = 19;
+        let mut projection: Vec<Entry> = serde_json::from_value(json!([epoch]))?;
+        projection.extend_from_slice(&entries[9..]);
+        assert!(!new_dialogue(&projection));
+        projection.push(Entry {
+            id: 20,
+            kind: "wake".into(),
+            ..Default::default()
+        });
+        assert!(!new_dialogue(&projection));
+        projection.push(Entry {
+            id: 21,
+            kind: "user".into(),
+            ..Default::default()
+        });
+        assert!(new_dialogue(&projection));
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_limits_must_not_be_silently_dropped_from_incoming_consent() {
+        let cmd = json!({"configure":{"version":"old","consent":true,"settings":{"enabled":true,"daily_requests":1}}});
+        assert!(serde_json::from_value::<Control>(cmd).is_err());
+    }
+    #[test]
     fn large_results_are_stable_and_recoverable() {
         let result = Entry {
             id: 2,
@@ -120,11 +243,9 @@ pub struct Settings {
     pub enabled: bool,
     pub route: String,
     pub effort: String,
-    pub recall: bool,
     pub interval_minutes: u32,
-    pub batch_tokens: u32,
-    pub daily_requests: u32,
     pub auto: bool,
+    pub idle_minutes: u32,
     pub soft_percent: u32,
     pub recent_turns: u32,
 }
@@ -134,30 +255,52 @@ impl Default for Settings {
             enabled: false,
             route: String::new(),
             effort: String::new(),
-            recall: false,
             interval_minutes: 30,
-            batch_tokens: 2048,
-            daily_requests: 4,
-            auto: false,
+            auto: true,
+            idle_minutes: 5,
             soft_percent: 75,
-            recent_turns: 4,
+            recent_turns: 0,
         }
     }
 }
 impl Settings {
+    // Apply only on reading a saved profile. New writes must pass strict validation.
+    pub(crate) fn migrate(&mut self) {
+        self.soft_percent = ((self.soft_percent.clamp(50, 90) + 2) / 5) * 5;
+    }
     pub(crate) fn validate(&self) -> Result<()> {
+        ensure!(self.interval_minutes > 0, "Invalid extraction interval");
         ensure!(
-            (1..=1440).contains(&self.interval_minutes)
-                && (256..=8192).contains(&self.batch_tokens)
-                && (1..=48).contains(&self.daily_requests),
-            "Invalid extraction limits"
-        );
-        ensure!(
-            (45..=95).contains(&self.soft_percent) && (1..=12).contains(&self.recent_turns),
+            self.idle_minutes > 0
+                && (50..=90).contains(&self.soft_percent)
+                && self.soft_percent.is_multiple_of(5),
             "Invalid context policy"
         );
         Ok(())
     }
+    pub(crate) fn idle(&self, s: &Session, at: i64) -> bool {
+        self.auto
+            && s.state == "idle"
+            && s.queued == 0
+            && at.saturating_sub(s.updated) >= i64::from(self.idle_minutes) * 60_000
+    }
+    pub(crate) fn reached(&self, usage: metrics::ContextMetrics) -> bool {
+        usage.window.is_some_and(|n| {
+            n > 0 && usage.used.saturating_mul(100) >= n.saturating_mul(self.soft_percent.into())
+        })
+    }
+}
+
+// Node ids increase across restarts. A retained tail has older ids even though
+// it follows the epoch in the projection. A wake alone isn't a new conversation.
+pub(crate) fn new_dialogue(entries: &[Entry]) -> bool {
+    let boundary = entries
+        .first()
+        .filter(|e| e.kind == "summary")
+        .map_or(0, |e| e.id);
+    entries
+        .iter()
+        .any(|e| e.id > boundary && matches!(e.kind.as_str(), "user" | "peer"))
 }
 
 // Kept separate from the frozen v1 identity schema. Changing the main
@@ -193,7 +336,9 @@ pub(crate) fn save(path: &std::path::Path, data: &impl Serialize) -> Result<()> 
     Ok(())
 }
 pub(crate) fn settings(id: &str) -> Settings {
-    read(&file(id)).unwrap_or_default()
+    let mut policy: Settings = read(&file(id)).unwrap_or_default();
+    policy.migrate();
+    policy
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -205,6 +350,7 @@ pub enum Control {
     },
     Inspect,
     Configure {
+        #[serde(deserialize_with = "incoming_settings")]
         settings: Settings,
         version: String,
         consent: bool,
@@ -219,6 +365,23 @@ pub enum Control {
     },
     Organize,
     Reset,
+}
+
+// Backward compatibility on disk must not turn an older client's capped
+// consent into permission for an uncapped, document-writing extractor.
+fn incoming_settings<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Settings, D::Error> {
+    use serde::de::Error;
+    let value = Value::deserialize(d)?;
+    if value["enabled"] == true
+        && ["daily_requests", "batch_tokens", "recall"]
+            .iter()
+            .any(|k| value.get(*k).is_some())
+    {
+        return Err(D::Error::custom(
+            "Update Desktop and confirm document memory settings",
+        ));
+    }
+    serde_json::from_value(value).map_err(D::Error::custom)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -371,6 +534,17 @@ pub(crate) fn checkpoint(
         0
     };
     let tail_limit = (available / 3) >> pressure;
+    // Auto keeps at most half the dialogue, further bounded by the available
+    // input budget. A task wake belongs to its turn, not a user round.
+    let keep = if policy.recent_turns == 0 {
+        entries
+            .iter()
+            .filter(|e| matches!(e.kind.as_str(), "user" | "peer"))
+            .count()
+            .div_ceil(2)
+    } else {
+        policy.recent_turns as usize
+    };
     let mut cut = entries.len();
     let mut cost = 0;
     let mut turns = 0;
@@ -385,10 +559,10 @@ pub(crate) fn checkpoint(
             }
             // A user or wake is a complete protocol boundary. Never start with a tool result.
             if matches!(e.kind.as_str(), "user" | "wake" | "peer") {
-                if turns >= policy.recent_turns {
+                if turns >= keep {
                     break;
                 }
-                turns += 1;
+                turns += usize::from(e.kind != "wake");
                 cut = i;
             }
         }
@@ -446,4 +620,110 @@ pub(crate) fn checkpoint(
         data: json!({"epoch":1,"root":fresh,"quotes":quotes,"floor":floor,"firstKept":entries.get(cut).map(|e|e.id),"reason":match mode{Boundary::Idle=>"idle",Boundary::Manual=>"manual",Boundary::Pressure(_)=>"window",Boundary::Reset=>"reset"}}),
         ..Default::default()
     })
+}
+
+// Attribute the frozen projection, not today's files on disk. The adapter may
+// merge adjacent roles, so component sizes are estimates even with exact usage.
+pub(crate) fn parts(
+    entries: &[Entry],
+    root: &context::Initialization,
+    usage: metrics::ContextMetrics,
+) -> [u64; 5] {
+    let mut weights = [0u64; 5];
+    let cost = |s: &str| {
+        context::cost(&Entry {
+            text: s.into(),
+            ..Default::default()
+        })
+    };
+    let content = root.message["content"].as_str().unwrap_or_default();
+    weights[0] = cost(content);
+    let mut keys = root.fingerprints.keys().peekable();
+    while let Some(key) = keys.next() {
+        if key.ends_with("MEMORY.md")
+            && let Some((_, tail)) = content.split_once(&format!("\n{key}:\n"))
+        {
+            let text = keys
+                .peek()
+                .and_then(|k| tail.split_once(&format!("\n{k}:\n")))
+                .map_or(tail, |(text, _)| text);
+            weights[1] = cost(text);
+            weights[0] = weights[0].saturating_sub(weights[1]);
+        }
+    }
+    for entry in entries {
+        let mut n = context::cost(entry);
+        for update in entry.data["context"].as_array().into_iter().flatten() {
+            let text = update["content"].as_str().unwrap_or_default();
+            let memory = update["source"]
+                .as_str()
+                .is_some_and(|s| s.ends_with("MEMORY.md"))
+                || text.starts_with("Locally recalled historical data only");
+            let amount = cost(text).min(n);
+            n -= amount;
+            weights[usize::from(memory)] += amount;
+        }
+        weights[match entry.kind.as_str() {
+            "summary" => 2,
+            "tool" | "wake" => 4,
+            _ => 3,
+        }] += n;
+    }
+    let fixed = usage.tools.saturating_add(usage.system).min(usage.used);
+    let total = weights.iter().sum::<u64>();
+    let mut remaining = usage.used;
+    for weight in weights.iter_mut().skip(1) {
+        *weight = ((usage.used - fixed) as u128 * *weight as u128 / total as u128) as u64;
+        remaining -= *weight;
+    }
+    weights[0] = remaining;
+    weights
+}
+
+pub(crate) fn last(entries: &[Entry]) -> Value {
+    let Some(e) = entries.first().filter(|e| e.data["epoch"] == 1) else {
+        return Value::Null;
+    };
+    if e.data["reason"] == "reset" {
+        return e.data["last"].clone();
+    }
+    json!({"at":e.at,"before":e.data["before"],"after":e.data["after"],"reason":e.data["reason"]})
+}
+
+// Match Store::context after publication: the summary comes first and the old
+// context updates on its retained suffix are replaced by the fresh root.
+pub(crate) fn record_usage(
+    epoch: &mut Entry,
+    entries: &[Entry],
+    m: &Model,
+    defs: Vec<Value>,
+    id: &str,
+    before: u64,
+) -> u64 {
+    if epoch.data["reason"] == "reset" {
+        epoch.data["last"] = last(entries);
+        return 0;
+    }
+    let mut projected = vec![epoch.clone()];
+    if let Some(first) = epoch.data["firstKept"].as_i64()
+        && let Some(i) = entries.iter().position(|e| e.id == first)
+    {
+        projected.extend_from_slice(&entries[i..]);
+        for e in &mut projected[1..] {
+            if let Some(data) = e.data.as_object_mut() {
+                data.remove("context");
+            }
+        }
+    }
+    let after = context::measure(
+        &projected,
+        m,
+        epoch.data["root"]["message"].clone(),
+        defs,
+        id,
+    )
+    .used;
+    epoch.data["before"] = json!(before);
+    epoch.data["after"] = json!(after);
+    before.saturating_sub(after)
 }

@@ -288,6 +288,9 @@ impl Engine {
         engine.launch_links();
         engine.launch_tasks();
         engine.launch_memory();
+        // A conversation may have crossed the idle deadline while offline.
+        let resumed = engine.clone();
+        tokio::spawn(async move { resumed.idle_context().await });
         engine.schedule_agents();
         // Recover concrete model capability tables before the first resumed turn.
         let need_discovery = engine
@@ -1426,9 +1429,7 @@ impl Engine {
                         let _ = st.store.finish(&id, "idle", delivery.take());
                         if st.store.get(&id).is_ok_and(|s| s.personal) && continuity::main(&id) {
                             let engine = self.clone();
-                            let source = id.clone();
                             tokio::spawn(async move {
-                                let _ = engine.rotate(&source, continuity::Boundary::Idle).await;
                                 let _ = engine.extract().await;
                             });
                         }
@@ -1689,14 +1690,14 @@ impl Engine {
                     } else {
                         continuity::Boundary::Pressure(pressure + summaries)
                     };
-                    let mut st = self.lock();
-                    let tasks = st
+                    let tasks = self
+                        .lock()
                         .store
                         .tasks()
                         .filter(|t| t.source == *id && t.branch == s.branch)
                         .cloned()
                         .collect::<Vec<_>>();
-                    let next = continuity::checkpoint(
+                    let mut next = continuity::checkpoint(
                         &entries,
                         fresh,
                         &tasks,
@@ -1704,6 +1705,8 @@ impl Engine {
                         &continuity::settings(id),
                         limit.saturating_sub(usage.tools + usage.system),
                     )?;
+                    continuity::record_usage(&mut next, &entries, m, defs, id, usage.used);
+                    let mut st = self.lock();
                     ensure!(!cancel.is_cancelled(), "cancelled");
                     st.store.append(id, next)?;
                     metrics::checkpoint(id);

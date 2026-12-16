@@ -2223,7 +2223,7 @@ fn primary_append_epoch_reset_restart_topic_and_temporary_isolation() {
     .unwrap();
     primary_input(&lab, "星河决定");
     let first = personal_step(&listener, |b| {
-        assert!(b["messages"].to_string().contains("updated-config-marker"));
+        assert!(!b["messages"].to_string().contains("updated-config-marker"));
         assert!(
             !lab.relay(json!({"op":"continuity","id":PRIMARY,"action":"reset"}))
                 .error
@@ -2247,8 +2247,19 @@ fn primary_append_epoch_reset_restart_topic_and_temporary_isolation() {
     let index = lab.relay(json!({"op":"timeline","id":PRIMARY,"query":"星河","before":0}));
     assert_eq!(index.entries.len(), 3);
     let previous = lab.snapshot(PRIMARY).sessions[0].head;
-    work(&lab, json!("organize"));
-    work(&lab, json!("organize"));
+    let handoff = work(&lab, json!("organize"));
+    let card = &handoff["context"];
+    assert_eq!(card["last"]["reason"], "manual");
+    assert_eq!(card["last"]["before"], handoff["before"]);
+    assert_eq!(card["last"]["after"], card["used"]);
+    let parts = card["parts"].as_array().unwrap();
+    assert_eq!(parts.len(), 5);
+    assert!(parts[1].as_u64().unwrap() > 0);
+    assert_eq!(
+        parts.iter().map(|v| v.as_u64().unwrap()).sum::<u64>(),
+        card["used"].as_u64().unwrap()
+    );
+    assert_eq!(work(&lab, json!("organize"))["released"], 0);
     assert_eq!(lab.snapshot(PRIMARY).sessions[0].head, previous + 1);
     lab.run(&["shutdown"]);
     lab.server.wait().unwrap();
@@ -2257,6 +2268,7 @@ fn primary_append_epoch_reset_restart_topic_and_temporary_isolation() {
     personal_step(&listener, |b| {
         assert!(b.to_string().contains("Work checkpoint"));
         assert!(b.to_string().contains("星河决定"));
+        assert!(b.to_string().contains("updated-config-marker"));
         json!({"content":"carried"})
     });
     lab.run(&["watch", PRIMARY]);
@@ -2377,19 +2389,73 @@ fn primary_late_extraction_cannot_resurrect_forgotten_or_deleted_data() {
 }
 
 #[test]
+fn primary_context_policy_does_not_change_memory_consent() {
+    let (lab, _) = primary_lab();
+    let key = consent(&lab);
+    let state = work(&lab, json!("inspect"));
+    let mut settings = state["book"].clone();
+    settings["idle_minutes"] = json!(36);
+    settings["recent_turns"] = json!(21);
+    let saved = work(
+        &lab,
+        json!({"configure":{"settings":settings,"version":state["book"]["version"],"consent":false}}),
+    );
+    assert_eq!(saved["book"]["enabled"], true);
+    assert_eq!(saved["book"]["route"], key);
+    assert_eq!(saved["book"]["cursor"], state["book"]["cursor"]);
+    assert_eq!(saved["book"]["idle_minutes"], 36);
+    assert_eq!(saved["book"]["recent_turns"], 21);
+    settings["interval_minutes"] = json!(7);
+    let action = json!({"configure":{"settings":settings,"version":saved["book"]["version"],"consent":false}});
+    assert!(
+        !lab.relay(json!({"op":"continuity","id":PRIMARY,"action":action}))
+            .error
+            .is_empty()
+    );
+}
+
+#[test]
 fn primary_idle_handoff_and_hard_limit_still_protect_disabled_auto() {
-    let (lab, listener) = primary_lab();
+    let (mut lab, listener) = primary_lab();
     let snapshot = lab.snapshot(PRIMARY);
-    let r=lab.relay(json!({"op":"provider","action":"preferences","value":json!([snapshot.catalog.metadata["fixture"].route,{"context":20000}]).to_string()}));
-    assert!(r.error.is_empty(), "{}", r.error);
+    let window = |lab: &Lab, n: u64| {
+        let value = json!([snapshot.catalog.metadata["fixture"].route,{"context":n}]);
+        let r =
+            lab.relay(json!({"op":"provider","action":"preferences","value":value.to_string()}));
+        assert!(r.error.is_empty(), "{}", r.error);
+    };
+    window(&lab, 20000);
     let state = work(&lab, json!("inspect"));
     work(
         &lab,
-        json!({"configure":{"version":state["book"]["version"],"consent":true,"settings":{"auto":true,"soft_percent":45,"recent_turns":1}}}),
+        json!({"configure":{"version":state["book"]["version"],"consent":true,"settings":{"auto":true,"soft_percent":50,"idle_minutes":1,"recent_turns":1}}}),
     );
     primary_input(&lab, "please analyze");
-    personal_step(&listener, |_| json!({"content":"evidence".repeat(2600)}));
+    personal_step(&listener, |_| json!({"content":"evidence".repeat(4500)}));
     lab.run(&["watch", PRIMARY]);
+    // Age only this isolated fixture's persisted idle timestamp. No sleeps
+    // or test-only clock overrides in the production scheduler.
+    let restart_idle = |lab: &mut Lab| {
+        lab.run(&["shutdown"]);
+        lab.server.wait().unwrap();
+        let file = lab.dir.path().join(format!("sessions/v2/{PRIMARY}.jsonl"));
+        let mut rows = String::new();
+        for line in fs::read_to_string(&file).unwrap().lines() {
+            let mut record: Value = serde_json::from_str(line).unwrap();
+            if let Some(at) = record["at"].as_i64() {
+                record["at"] = json!(at - 120_000);
+            }
+            rows.push_str(&record.to_string());
+            rows.push('\n');
+        }
+        fs::write(file, rows).unwrap();
+        lab.server = Lab::serve(&lab.dir);
+    };
+    let state = work(&lab, json!("inspect"));
+    assert_eq!(state["context"]["window"], 20000);
+    assert!(state["context"]["last"].is_null());
+    assert!(state["context"]["used"].as_u64().unwrap() >= 10000);
+    restart_idle(&mut lab);
     let started = Instant::now();
     loop {
         if lab
@@ -2403,6 +2469,17 @@ fn primary_idle_handoff_and_hard_limit_still_protect_disabled_auto() {
         assert!(started.elapsed() < Duration::from_secs(4));
         thread::sleep(Duration::from_millis(50));
     }
+    let once = work(&lab, json!("inspect"));
+    assert_eq!(once["context"]["last"]["reason"], "idle");
+    // A smaller window makes the new projection over threshold again. Even
+    // after another idle period and restart, no new input means no new epoch.
+    let head = lab.snapshot(PRIMARY).sessions[0].head;
+    let used = once["context"]["used"].as_u64().unwrap();
+    window(&lab, used);
+    restart_idle(&mut lab);
+    assert_eq!(work(&lab, json!("inspect"))["context"]["window"], used);
+    assert_eq!(lab.snapshot(PRIMARY).sessions[0].head, head);
+    window(&lab, 20000);
     let state = work(&lab, json!("inspect"));
     work(
         &lab,

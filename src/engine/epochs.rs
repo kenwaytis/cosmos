@@ -18,6 +18,7 @@ impl Engine {
     }
     pub(super) async fn control(&self, id: String, action: Control) -> Result<Reply> {
         ensure!(continuity::main(&id), "Main conversation required");
+        let mut result = None;
         match action {
             Control::Inspect => {}
             Control::DeleteMarkdown { path, fingerprint } => {
@@ -32,20 +33,36 @@ impl Engine {
                 let mut book = Book::load(&id)?;
                 let original = personal_files::read_memory(&path)?;
                 ensure!(original.fingerprint == fingerprint, "Memory changed");
+                // Invalidate extraction batches before changing the documents.
+                // Snapshot the new index only *after* removal, not the old one.
+                if let Some(s) = &s {
+                    metrics::clear_prefix(&id)?;
+                    book.advance(s);
+                }
+                let sources = book
+                    .notes
+                    .iter()
+                    .filter(|n| original.text.contains(&n.text))
+                    .flat_map(|n| n.sources.iter().copied())
+                    .collect::<std::collections::HashSet<_>>();
+                book.notes.retain(|n| {
+                    !original.text.contains(&n.text)
+                        && !n.sources.iter().any(|source| sources.contains(source))
+                });
+                book.commit(&id)?;
+                let key = personal_files::delete_memory(&path, &fingerprint)?;
                 if let Some(s) = s {
                     let fresh = context::Initialization::primary(&s.path, &st.config.instructions);
                     let mut epoch =
                         continuity::checkpoint(&[], fresh, &[], Boundary::Reset, &book.policy, 0)?;
                     epoch.data["floor"] = json!(s.head);
-                    metrics::clear_prefix(&id)?;
-                    st.store.append(&id, epoch)?;
+                    if let Err(err) = st.store.append(&id, epoch) {
+                        personal_files::undo_memory(&key)?;
+                        return Err(err);
+                    }
                     st.rev += 1;
                     st.config_epoch += 1;
-                    book.advance(&s);
-                    book.notes.retain(|n| !original.text.contains(&n.text));
-                    book.commit(&id)?;
                 }
-                let key = personal_files::delete_memory(&path, &fingerprint)?;
                 return Ok(Reply {
                     text: key,
                     ..Default::default()
@@ -66,17 +83,14 @@ impl Engine {
                 let changed = settings.enabled != book.policy.enabled
                     || settings.route != book.policy.route
                     || settings.effort != book.policy.effort;
-                if settings.enabled {
-                    ensure!(
-                        consent || settings == book.policy,
-                        "Explicit consent required"
-                    );
-                    recollection::resolve(self.providers.available(&st.config).1, &settings)?;
+                // Only an extraction change requires memory consent. Context
+                // settings remain editable even if its provider is offline.
+                if settings.enabled
+                    && (changed || settings.interval_minutes != book.policy.interval_minutes)
+                {
+                    ensure!(consent, "Explicit consent required");
+                    recollection::resolve(self.memory_models(&st), &settings)?;
                 }
-                ensure!(
-                    !settings.recall || book.policy.recall || consent,
-                    "Consent to recall required"
-                );
                 if changed && let Ok(session) = st.store.get(&id) {
                     ensure!(
                         session.personal
@@ -110,7 +124,6 @@ impl Engine {
                         ensure!(book.version == version, "Reload first");
                         book.notes.clear();
                         book.policy.enabled = false;
-                        book.policy.recall = false;
                     }
                     _ => unreachable!(),
                 }
@@ -127,30 +140,65 @@ impl Engine {
                 book.advance(&session);
                 book.commit(&id)?;
             }
-            Control::Organize => self.rotate(&id, Boundary::Manual).await?,
-            Control::Reset => self.rotate(&id, Boundary::Reset).await?,
+            Control::Organize => result = self.rotate(&id, Boundary::Manual).await?,
+            Control::Reset => {
+                self.rotate(&id, Boundary::Reset).await?;
+            }
         }
-        let st = self.lock();
-        let session = st.store.get(&id).ok().filter(|s| s.personal);
-        let cell = session
-            .as_ref()
-            .is_some_and(|s| self.main_model(&st, s).is_some());
-        let book = Book::load(&id)?;
-        let routes = self
-            .providers
-            .available(&st.config)
-            .1
-            .iter()
-            .filter_map(recollection::compatible)
-            .collect::<Vec<_>>();
+        let (mut payload, projection) = {
+            let st = self.lock();
+            let projection = if let Ok(s) = st.store.get(&id)
+                && s.personal
+                && let Some(m) = self.main_model(&st, &s)
+            {
+                Some((
+                    m,
+                    st.store.model_path(&id)?,
+                    st.store.initialization(&id)?,
+                    st.config.clone(),
+                ))
+            } else {
+                None
+            };
+            let book = Book::load(&id)?;
+            let routes = self
+                .memory_models(&st)
+                .iter()
+                .filter_map(recollection::compatible)
+                .collect::<Vec<_>>();
+            (
+                json!({"memory_documents":true,"book":book,"routes":routes,"cell":projection.is_some(),"reports":metrics::recent_prefix(&id),"context":null}),
+                projection,
+            )
+        };
+        if let Some((m, plan, root, cfg)) = projection {
+            payload["context"] = tokio::task::spawn_blocking(move || -> Result<Value> {
+                let mut entries = plan.load(|_| {})?;
+                let root = continuity::effective_root(&mut entries, root)?;
+                continuity::excerpts(&mut entries);
+                let usage = context::measure(&entries, &m, root.message.clone(), continuity::tools(&cfg,true,true), &id);
+                Ok(json!({"at":now(), "used":usage.used, "window":usage.window, "estimated":usage.estimated,
+                    "parts":continuity::parts(&entries,&root,usage), "last":continuity::last(&entries)}))
+            }).await??;
+        }
+        if let Some((before, released)) = result {
+            payload["before"] = json!(before);
+            payload["released"] = json!(released);
+        }
         Ok(Reply {
-            text: json!({"book":book,"routes":routes,"cell":cell,"reports":metrics::recent_prefix(&id)})
-                .to_string(),
+            text: payload.to_string(),
             ..Default::default()
         })
     }
-    pub(super) async fn rotate(&self, id: &str, mode: Boundary) -> Result<()> {
-        let (s, model, plan, root, tasks, cfg, revision) = {
+    pub(super) async fn idle_context(&self) {
+        if let Some(id) = continuity::main_id()
+            && let Ok(_guard) = self.admission.try_read()
+        {
+            let _ = self.rotate(&id, Boundary::Idle).await;
+        }
+    }
+    async fn rotate(&self, id: &str, mode: Boundary) -> Result<Option<(u64, u64)>> {
+        let (s, model, plan, root, tasks, cfg, revision, settings) = {
             let st = self.lock();
             let s = st.store.get(id)?;
             ensure!(
@@ -161,8 +209,10 @@ impl Engine {
                 !st.runs.contains_key(id) && s.queued == 0,
                 "Wait for this turn to finish"
             );
-            if mode == Boundary::Idle && !continuity::settings(id).auto {
-                return Ok(());
+            let mut settings: continuity::Settings = continuity::read(&continuity::file(id))?;
+            settings.migrate();
+            if mode == Boundary::Idle && !settings.idle(&s, now()) {
+                return Ok(None);
             }
             let model = self.main_model(&st, &s).context("Cell only")?;
             (
@@ -177,32 +227,31 @@ impl Engine {
                     .collect::<Vec<_>>(),
                 st.config.clone(),
                 st.config_epoch,
+                settings,
             )
         };
         let expected = s.last;
-        let next = tokio::task::spawn_blocking(move || -> Result<Option<Entry>> {
-            let settings = continuity::settings(&s.id);
-            if mode == Boundary::Idle && !settings.auto {
-                return Ok(None);
-            }
+        let (next, before, released) = tokio::task::spawn_blocking(move || -> Result<_> {
             let mut entries = plan.load(|_| {})?;
-            if entries.first().is_some_and(|e| {
-                e.data["epoch"] == 1
-                    && entries.iter().all(|a| a.id <= e.id)
-                    && (mode != Boundary::Reset || e.data["reason"] == "reset")
-            }) {
-                return Ok(None);
+            if mode == Boundary::Idle && !continuity::new_dialogue(&entries) {
+                return Ok((None, 0, 0));
             }
             let root = continuity::effective_root(&mut entries, root)?;
             continuity::excerpts(&mut entries);
             let defs = continuity::tools(&cfg, true, true);
-            let usage = context::measure(&entries, &model, root.message, defs, &s.id);
+            let usage = context::measure(&entries, &model, root.message, defs.clone(), &s.id);
             let limit = continuity::limit(&model);
-            if mode == Boundary::Idle && usage.used < limit * settings.soft_percent as u64 / 100 {
-                return Ok(None);
+            if (mode == Boundary::Idle && !settings.reached(usage))
+                || entries.first().is_some_and(|e| {
+                    e.data["epoch"] == 1
+                        && entries.iter().all(|a| a.id <= e.id)
+                        && (mode != Boundary::Reset || e.data["reason"] == "reset")
+                })
+            {
+                return Ok((None, usage.used, 0));
             }
             let fresh = context::Initialization::primary(&s.path, &cfg.instructions);
-            let epoch = continuity::checkpoint(
+            let mut epoch = continuity::checkpoint(
                 &entries,
                 fresh,
                 &tasks,
@@ -210,13 +259,19 @@ impl Engine {
                 &settings,
                 limit.saturating_sub(usage.tools + usage.system),
             )?;
-            Ok(Some(epoch))
+            let released =
+                continuity::record_usage(&mut epoch, &entries, &model, defs, &s.id, usage.used);
+            Ok((Some(epoch), usage.used, released))
         })
         .await??;
         if let Some(epoch) = next {
             let mut st = self.lock();
+            let current = st.store.get(id)?;
             ensure!(
-                st.store.get(id)?.last == expected
+                current.last == expected
+                    && current.queued == 0
+                    && (mode != Boundary::Idle
+                        || (current.state == "idle" && current.updated == s.updated))
                     && st.config_epoch == revision
                     && !st.runs.contains_key(id)
                     && continuity::main(id)
@@ -233,6 +288,6 @@ impl Engine {
             st.projections.remove(id);
             st.rev += 1;
         }
-        Ok(())
+        Ok(Some((before, released)))
     }
 }
