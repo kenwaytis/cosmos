@@ -115,6 +115,11 @@ fn hint(text: &'static str, p: &Ink) -> Div {
         .pt(px(12.))
 }
 impl Desk {
+    pub(crate) fn focus_chat_search(&self, win: &mut Window, cx: &mut Context<Self>) {
+        self.pa_panel
+            .query
+            .update(cx, |input, cx| input.focus(win, cx));
+    }
     pub(crate) fn open_chats(&mut self, cx: &mut Context<Self>) {
         self.pa_tab(0, cx);
     }

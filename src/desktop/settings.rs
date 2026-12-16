@@ -528,7 +528,12 @@ impl Desk {
                 }
             }
             Setting::Sidebar => {
-                self.prefs.hide_sidebar = !self.prefs.hide_sidebar;
+                let hidden = self.prefs.engineering_sidebar_hidden();
+                if self.prefs.showing_cosmos {
+                    self.prefs.other_layout.hide_sidebar = !hidden;
+                } else {
+                    self.prefs.hide_sidebar = !hidden;
+                }
             }
             Setting::Tools => {
                 self.prefs.expand_tools = !self.prefs.expand_tools;

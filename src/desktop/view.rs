@@ -57,6 +57,8 @@ const PAGE_RADIUS: f32 = 20.;
 mod cosmos_view;
 #[path = "task_dock.rs"]
 pub(super) mod task_dock;
+#[path = "workbench.rs"]
+pub(super) mod workbench;
 
 fn row() -> Div {
     div().flex().flex_row().items_center()
@@ -221,6 +223,7 @@ impl Desk {
             I::FolderOpen if matches!(action, Do::Project(_)) => "Reveal in file manager",
             I::Minus if matches!(action, Do::Project(_)) => "Unstage",
             I::PanelLeft => "Toggle sidebar",
+            I::Search if matches!(action, Do::SearchChats) => "Search chats",
             I::Search => "Find session",
             I::LayoutGrid => "All workspaces",
             I::Command | I::Ellipsis => "Session actions",

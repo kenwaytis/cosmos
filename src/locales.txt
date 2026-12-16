@@ -756,3 +756,12 @@ Reported model|回报模型|回報模型|報告モデル
 Reasoning parameter|推理参数|推理參數|推論パラメータ
 Source chat|来源对话|來源對話|依頼元の会話
 Unread conversations|未读对话|未讀對話|未読の会話
+Show engineering sidebar|显示工程侧栏|顯示工程側邊欄|開発サイドバーを表示
+Open workbench|打开工作台|開啟工作台|ワークベンチを開く
+Engineering|工程空间|工程空間|開発スペース
+All projects|全部项目|全部專案|すべてのプロジェクト
+Recent sessions|最近工程会话|最近工程對話|最近の開発セッション
+No projects yet|暂无项目|尚無專案|プロジェクトはまだありません
+Global settings|全局设置|全域設定|全体設定
+Pending review|待审批|待審批|確認待ち
+Switch spaces|切换个人与工程空间|切換個人與工程空間|スペースを切り替える

@@ -45,6 +45,8 @@ enum Menu {
     Closed,
     New,
     Projects,
+    Workbench,
+    AllProjects,
     Find,
     Tree,
     Rename(usize, String),
@@ -81,6 +83,7 @@ enum Do {
     TaskActivity,
     ChatTiming,
     PersonalChats,
+    SearchChats,
     Personal(personal_panel::Action),
     Overview,
     Open(Menu),
@@ -236,6 +239,13 @@ impl Prefs {
         std::mem::swap(&mut self.right_width, &mut other.right_width);
         true
     }
+    fn engineering_sidebar_hidden(&self) -> bool {
+        if self.showing_cosmos {
+            self.other_layout.hide_sidebar
+        } else {
+            self.hide_sidebar
+        }
+    }
     fn follow_mode(&self) -> FollowMode {
         if self.manual_scroll {
             FollowMode::Normal
@@ -258,6 +268,7 @@ struct Desk {
     identity: identity::Identity,
     pa_panel: personal_panel::Panel,
     dock: view::task_dock::Dock,
+    bench: view::workbench::Bench,
     media: media::Media,
     documents: targets::Documents,
     copied: Option<Task<()>>,
@@ -494,6 +505,7 @@ impl Desk {
             identity: Default::default(),
             pa_panel: personal_panel::Panel::new(win, cx),
             dock: Default::default(),
+            bench: Default::default(),
             media: Default::default(),
             documents: Default::default(),
             copied: None,
@@ -1368,6 +1380,10 @@ impl Desk {
                 };
                 self.save_prefs();
             }
+            Do::SearchChats => {
+                self.act(Do::PersonalChats, win, cx);
+                self.focus_chat_search(win, cx);
+            }
             Do::PersonalChats => {
                 if win.viewport_size().width < px(740.) {
                     self.dock.fold();
@@ -1393,6 +1409,10 @@ impl Desk {
                 }
                 if self.menu == Menu::Tree && menu != Menu::Tree {
                     self.tree = Default::default();
+                }
+                if matches!(menu, Menu::Workbench | Menu::AllProjects) {
+                    self.bench = Default::default();
+                    self.focus.focus(win, cx);
                 }
                 self.menu = menu.clone();
                 self.model_menu.cancel_drag();
@@ -1670,6 +1690,7 @@ impl Desk {
             Do::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             Do::Remote(n, a) => self.remote_action(n, a),
             Do::Upgrade(a) => self.upgrade(a, win, cx),
+            Do::ToggleBar if self.personal() => self.act(Do::Open(Menu::Workbench), win, cx),
             Do::ToggleBar => self.setting(Setting::Sidebar, win, cx),
             Do::ShowMore(n, path) => self.project_pages.more((n, path)),
             Do::ToggleGroup(n, p) => {

@@ -554,6 +554,7 @@ impl Desk {
     fn popup(&self, win: &Window, cx: &Context<Self>) -> AnyElement {
         let p = cx.ink();
         let title = match &self.menu {
+            Menu::Workbench | Menu::AllProjects => return self.workbench(win, cx),
             Menu::Agents => return self.agent_popup(win, cx),
             Menu::Links => "Session connections",
             Menu::New => "New session",
@@ -858,7 +859,7 @@ impl Desk {
             }
             Menu::Actions => {
                 choices.push((I::Orbit, "Agent center".into(), Do::Open(Menu::Agents)));
-                if self.personal() && self.prefs.hide_sidebar {
+                if self.personal() {
                     choices.push((
                         I::Settings,
                         "Settings".into(),
@@ -955,6 +956,8 @@ impl Desk {
                     ))
             }
             Menu::Closed
+            | Menu::Workbench
+            | Menu::AllProjects
             | Menu::Agents
             | Menu::Projects
             | Menu::Settings(_)
@@ -1133,7 +1136,7 @@ impl Render for Desk {
             &self.prefs,
             self.tools_visible() || (chat && self.prefs.right_open),
         );
-        let compact_brand = layout.left.is_none().then(|| {
+        let compact_brand = (!personal && layout.left.is_none()).then(|| {
             let width = DEFAULT_LEFT_WIDTH - if CUSTOM_TITLE_BAR { 64. } else { 28. };
             self.cosmos_brand(cx).w(px(width))
         });
@@ -1147,7 +1150,7 @@ impl Render for Desk {
             };
         let dock = self.dock.geometry(chat_width, win.viewport_size().height);
         let tasks_expanded = dock.list > px(0.);
-        let face = (chat && layout.right.is_none() && !dock.hide_face)
+        let face = (chat && chat_width >= px(600.) && !dock.hide_face)
             .then(|| self.cosmos_avatar(54., cx));
         let panel = layout
             .right
@@ -1493,7 +1496,9 @@ impl Render for Desk {
                     w.prevent_default();
                     return;
                 }
-                let action = if matches!(s.menu, Menu::Settings(_)) {
+                let action = if matches!(s.menu, Menu::Workbench | Menu::AllProjects) {
+                    s.workbench_key(k, cx)
+                } else if matches!(s.menu, Menu::Settings(_)) {
                     if let Some(preview) = theme::current_preview(cx) {
                         match k.key.as_str() {
                             "escape" => Some(Do::Colors(ColorAction::Cancel)),

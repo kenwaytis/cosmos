@@ -275,7 +275,7 @@ pub(super) fn avatar(
     size: f32,
     state: State,
     motion: bool,
-    _cx: &mut Context<Desk>,
+    _cx: &Context<Desk>,
 ) -> impl IntoElement {
     Avatar {
         seed: Seed::new(seed),

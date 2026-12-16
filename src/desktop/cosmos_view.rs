@@ -3,7 +3,7 @@ use super::*;
 use crate::blobatar::{self, State};
 
 impl Desk {
-    pub(super) fn cosmos_avatar(&self, size: f32, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn cosmos_avatar(&self, size: f32, cx: &Context<Self>) -> AnyElement {
         let s = self.current();
         let state = if !self.machines[0].online {
             State::Disconnected
@@ -36,7 +36,7 @@ impl Desk {
         )
         .into_any_element()
     }
-    pub(super) fn cosmos_brand(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn cosmos_brand(&self, cx: &Context<Self>) -> Stateful<Div> {
         let machine = &self.machines[0];
         let (unread, newest) = contact(&machine.data.contact, &self.prefs.seen);
         let state = if !machine.online {
@@ -112,6 +112,8 @@ impl Desk {
         width: Pixels,
         cx: &Context<Self>,
     ) -> Div {
+        let avatar = self.cosmos_avatar(32., cx);
+        let waiting = self.waiting_count();
         let p = cx.ink();
         let floating = || {
             row()
@@ -131,26 +133,53 @@ impl Desk {
         } else {
             session_title(&s.title)
         };
-        let mut left = floating().max_w(task_dock::switcher_width(width)).child(
-            click("chats", Do::PersonalChats, cx)
+        let limit = task_dock::switcher_width(width);
+        let tip = format!(
+            "{} · {}",
+            tr("Open workbench"),
+            if cfg!(target_os = "macos") {
+                "⌘ B"
+            } else {
+                "Ctrl+B"
+            }
+        );
+        let left = floating().h(px(46.)).max_w(limit).child(
+            click("workbench", Do::Open(Menu::Workbench), cx)
                 .min_w_0()
                 .h_full()
-                .px_3()
-                .gap_2()
+                .px_2()
+                .gap_1()
                 .rounded_full()
                 .hover(|d| d.bg(p.interaction.hover))
-                .child(glyph(I::Menu, 16.))
+                .child(avatar)
                 .child(
                     div()
+                        .min_w_0()
                         .truncate()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_size(px(13.))
-                        .child(title),
-                ),
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(self.identity.name.clone()),
+                )
+                .child(glyph(I::ChevronDown, 14.))
+                .when(waiting > 0, |d| {
+                    let text = if limit >= px(245.) {
+                        format!("{} {waiting}", tr("Pending review"))
+                    } else {
+                        waiting.to_string()
+                    };
+                    d.child(
+                        label(text, p.status.warning)
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .px_2()
+                            .bg(p.status.warning.alpha(0.12)),
+                    )
+                })
+                .when(self.menu == Menu::Closed, |d| {
+                    d.tooltip(move |w, cx| {
+                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                    })
+                }),
         );
-        if !CUSTOM_TITLE_BAR {
-            left = left.child(self.button("bar", I::PanelLeft, "", Do::ToggleBar, cx));
-        }
         div()
             .absolute()
             .top_0()
@@ -187,7 +216,7 @@ impl Desk {
                         .right_0()
                         .justify_center()
                         .child(
-                            click("cosmos-profile", Do::TogglePersonal, cx)
+                            click("chats", Do::PersonalChats, cx)
                                 .flex_col()
                                 .items_center()
                                 .rounded_full()
@@ -207,7 +236,7 @@ impl Desk {
                                                 .truncate()
                                                 .text_size(px(13.))
                                                 .font_weight(FontWeight::MEDIUM)
-                                                .child(self.identity.name.clone()),
+                                                .child(title),
                                         )
                                         .child(glyph(I::ChevronDown, 12.)),
                                 )

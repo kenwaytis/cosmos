@@ -386,11 +386,11 @@ impl Desk {
             picker(Picker::Startup, tr(prefs.launch().label()), p, cx),
         );
         workspace.setting(
-            "Show sidebar",
-            &["Toggle sidebar"],
+            "Show engineering sidebar",
+            &["Toggle sidebar", "Show sidebar"],
             toggle(
                 "sidebar-visible",
-                !self.prefs.hide_sidebar,
+                !self.prefs.engineering_sidebar_hidden(),
                 Setting::Sidebar,
                 p,
                 cx,
@@ -431,7 +431,9 @@ impl Desk {
             ("New session", "Ctrl N"),
             ("Find session", "Ctrl K"),
             ("Choose a model", "Ctrl M"),
+            ("Open workbench", "Ctrl B"),
             ("Toggle sidebar", "Ctrl B"),
+            ("Switch spaces", "Ctrl Shift E"),
             ("Settings", "Ctrl ,"),
             ("Search all settings…", "Ctrl F"),
             ("Dismiss", "Esc"),

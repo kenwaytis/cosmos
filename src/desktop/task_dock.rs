@@ -44,7 +44,9 @@ const MIN_TASK_WIDTH: f32 = 154.;
 
 // Leave room for the chat switcher even when its title fills the pill.
 pub(super) fn switcher_width(width: Pixels) -> Pixels {
-    (width * 0.35).min((width - px(226.)).max(px(44.)))
+    (width * 0.35)
+        .clamp(px(132.), px(270.))
+        .min((width - px(176.)).max(px(110.)))
 }
 
 // Without an explicit title the Host stores a byte-clipped first line of
@@ -343,6 +345,19 @@ impl Desk {
                         )),
                 )
                 .child(div().w(px(1.)).h(px(16.)).bg(p.border.default));
+        }
+        if dock.rows.is_empty() {
+            head = head
+                .child(
+                    self.button("search-chats", I::Search, "", Do::SearchChats, cx)
+                        .size(px(32.))
+                        .rounded_full(),
+                )
+                .child(
+                    self.button("chat-actions", I::Ellipsis, "", Do::Open(Menu::Actions), cx)
+                        .size(px(32.))
+                        .rounded_full(),
+                );
         }
         head = head.child(
             self.button("chat-panel", I::PanelRight, "", Do::TogglePersonal, cx)
