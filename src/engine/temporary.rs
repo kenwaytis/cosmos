@@ -54,7 +54,15 @@ impl Engine {
         let meter = metrics::Meter::default();
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(120),
-            model::complete(&self.providers, &m, body, &mut answer, &meter, |_| {}, None),
+            model::complete(
+                &self.providers,
+                &m,
+                body,
+                &mut answer,
+                &meter,
+                |_| {},
+                model::Origin::Temporary,
+            ),
         )
         .await;
         ensure!(

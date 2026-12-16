@@ -1,7 +1,13 @@
 use super::*;
 use tokio::time::{Duration, timeout};
 
-pub(super) async fn generate(engine: Engine, id: String, session_route: String, input: String) {
+pub(super) async fn generate(
+    engine: Engine,
+    id: String,
+    session_route: String,
+    personal: bool,
+    input: String,
+) {
     let Some(model) = engine
         .providers
         .title_model(&engine.lock().config, &session_route)
@@ -28,7 +34,7 @@ pub(super) async fn generate(engine: Engine, id: String, session_route: String, 
         &mut answer,
         &meter,
         |_| {},
-        None,
+        model::Origin::Title(personal),
     );
     if !matches!(
         timeout(Duration::from_secs(30), completion).await,

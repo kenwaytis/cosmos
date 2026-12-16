@@ -215,13 +215,13 @@ impl Probe {
             success: false,
         }
     }
-    pub(super) fn finish(self, usage: Report) {
-        let _ = self.save(usage);
+    pub(super) fn finish(self, usage: Report) -> Option<PrefixReport> {
+        self.save(usage).ok().flatten()
     }
-    fn save(self, usage: Report) -> Result<()> {
+    fn save(self, usage: Report) -> Result<Option<PrefixReport>> {
         let generation = GENERATION.lock().unwrap_or_else(|e| e.into_inner());
         if self.generation != *generation {
-            return Ok(());
+            return Ok(None);
         }
         let mut log = load(&self.file);
         let mut row = self.report;
@@ -260,14 +260,14 @@ impl Probe {
                 log.after_compaction = false;
             }
         }
-        log.recent.push(row);
+        log.recent.push(row.clone());
         log.recent.drain(..log.recent.len().saturating_sub(32));
         let dir = self.file.parent().unwrap();
         fs::create_dir_all(dir)?;
         let mut temp = tempfile::NamedTempFile::new_in(dir)?;
         temp.as_file_mut().write_all(&serde_json::to_vec(&log)?)?;
         temp.persist(self.file)?;
-        Ok(())
+        Ok(Some(row))
     }
 }
 

@@ -986,6 +986,16 @@ url = "http://{0}/chat"
     assert_eq!(lab.snapshot(&id).sessions[0].title, "manual");
 }
 
+fn recorded_usage(lab: &Lab) -> Vec<cosmos_agent::metrics::UsageRow> {
+    let mut rows = Vec::new();
+    for file in fs::read_dir(lab.dir.path().join("usage-v1")).unwrap() {
+        for line in fs::read_to_string(file.unwrap().path()).unwrap().lines() {
+            rows.push(serde_json::from_str(line).unwrap());
+        }
+    }
+    rows
+}
+
 #[test]
 fn metrics_count_every_attempt_not_frames_replays_or_waiting() {
     let (mut lab, listener) = ask_lab();
@@ -1053,6 +1063,14 @@ fn metrics_count_every_attempt_not_frames_replays_or_waiting() {
     let t = lab.relay(sync(0)).metrics.unwrap().session;
     assert_eq!(t.usage.total, 224);
     assert_eq!(t.ttft_samples, 2);
+    let rows = recorded_usage(&lab);
+    assert_eq!(rows.len(), 4, "retry, success, title, cancelled: {rows:?}");
+    assert!(rows.iter().all(|r| r.source == "coding"));
+    let title = rows.iter().find(|r| r.kind == "title").unwrap();
+    assert_eq!((title.input, title.cached), (None, None));
+    assert_eq!(rows.iter().filter(|r| r.input == Some(100)).count(), 2);
+    assert_eq!(rows.iter().filter_map(|r| r.cached).sum::<u64>(), 80);
+    assert_eq!(rows.iter().filter_map(|r| r.uncached).sum::<u64>(), 123);
 }
 
 #[cfg(unix)]
@@ -1301,11 +1319,17 @@ case "$msg" in
   echo '{"method":"item/agentMessage/delta","params":{"delta":"before"}}'
   echo '{"method":"item/started","params":{"item":{"type":"userMessage","clientId":"cosmos-steer-2"}}}'
   echo '{"method":"item/agentMessage/delta","params":{"delta":"after"}}'
+  for total in 1000 1000 1020; do
+    echo '{"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":{"inputTokens":18,"cachedInputTokens":12,"outputTokens":2},"total":{"totalTokens":'"$total"'}}}}'
+  done
   echo '{"method":"turn/completed","params":{"turn":{"id":"turn","status":"completed"}}}';;
 *'"request_id":"init"'*) echo '{"type":"control_response","response":{"request_id":"init","response":{"models":[]}}}';;
 *'"uuid"'*)
   uuid=$(echo "$msg" | sed 's/.*"uuid":"\([^"]*\)".*/\1/')
-  echo '{"type":"result","is_error":false,"subtype":"success","result":"before"}'
+  for block in 1 2; do
+    echo '{"type":"assistant","message":{"id":"m1","model":"demo","usage":{"input_tokens":5,"cache_read_input_tokens":12,"cache_creation_input_tokens":1,"output_tokens":2}}}'
+  done
+  echo '{"type":"result","is_error":false,"subtype":"success","result":"before","usage":{"input_tokens":5,"cache_read_input_tokens":12,"cache_creation_input_tokens":1,"output_tokens":2}}'
   echo '{"type":"user","isReplay":true,"uuid":"'"$uuid"'"}'
   echo '{"type":"result","is_error":false,"subtype":"success","result":"after"}';;
 *'get_available_models'*) echo '{"id":"models","data":{"models":[{"provider":"test","id":"demo"}]}}';;
@@ -1313,7 +1337,7 @@ case "$msg" in
 *'"type":"prompt"'*) echo '{"type":"message_start","message":{"role":"user"}}';;
 *'"type":"steer"'*)
   echo '{"type":"response","id":"cosmos-steer-2","success":true}'
-  echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"before"}]}}'
+  echo '{"type":"message_end","message":{"role":"assistant","usage":{"input":5,"cacheRead":12,"cacheWrite":1,"output":2},"content":[{"type":"text","text":"before"}]}}'
   echo '{"type":"message_start","message":{"role":"user"}}'
   echo '{"type":"message_start","message":{"role":"assistant"}}'
   echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"after"}]}}'
@@ -1341,6 +1365,16 @@ done
                     "{kind}"
                 );
                 assert!(snap.queue.is_empty());
+                let rows = recorded_usage(&lab);
+                assert_eq!(rows.len(), 2, "{kind}: {rows:?}");
+                assert!(rows.iter().all(|r| r.source == "coding"));
+                let known = rows.iter().find(|r| r.input.is_some()).unwrap();
+                assert_eq!((known.input, known.output), (Some(18), Some(2)));
+                assert_eq!((known.cached, known.uncached), (Some(12), Some(6)));
+                if kind != "codex" {
+                    assert_eq!(known.written, Some(1));
+                    assert!(rows.iter().any(|r| r.input.is_none()));
+                }
                 break;
             }
             assert!(Instant::now() < deadline, "{kind} {snap:?}");

@@ -297,6 +297,18 @@ fn payload(mut req: reqwest::RequestBuilder, m: &Model, body: &Value) -> reqwest
     }
     req.json(body)
 }
+pub(crate) enum Origin<'a> {
+    Chat {
+        primary: Option<&'a str>,
+        personal: bool,
+        compact: bool,
+    },
+    Memory,
+    Temporary,
+    Title(bool),
+    Test,
+}
+
 pub(crate) async fn complete(
     p: &Providers,
     m: &Model,
@@ -304,9 +316,30 @@ pub(crate) async fn complete(
     answer: &mut Answer,
     meter: &crate::metrics::Meter,
     mut changed: impl FnMut(&Answer),
-    diagnostic: Option<(&str, bool)>,
+    origin: Origin<'_>,
 ) -> Result<()> {
-    let diagnostic = diagnostic.map(|(id, compact)| metrics::Probe::new(id, compact, m, &b));
+    let workspace = |personal| if personal { "cosmos" } else { "coding" };
+    let (source, kind, diagnostic) = match origin {
+        Origin::Chat {
+            primary,
+            personal,
+            compact,
+        } => (
+            workspace(personal),
+            if compact {
+                "compact"
+            } else if personal {
+                "chat"
+            } else {
+                "coding"
+            },
+            primary.map(|id| metrics::Probe::new(id, compact, m, &b)),
+        ),
+        Origin::Memory => ("memory", "memory", None),
+        Origin::Temporary => ("cosmos", "temporary", None),
+        Origin::Title(personal) => (workspace(personal), "title", None),
+        Origin::Test => ("cosmos", "test", None),
+    };
     let mut rejected = None;
     // Budgeted, tool-free auxiliary calls must never make a paid retry.
     let last = if m.single_attempt { 0 } else { 3 };
@@ -345,6 +378,12 @@ pub(crate) async fn complete(
         let result = async {
             let req = payload(req, m, &b);
             let mut timing = meter.request(diagnostic.clone());
+            timing.row = Some(metrics::UsageRow::model(
+                m,
+                b["model"].as_str(),
+                source,
+                kind,
+            ));
             let r = req.send().await?;
             let request_id = r
                 .headers()

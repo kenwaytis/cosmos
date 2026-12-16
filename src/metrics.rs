@@ -1,6 +1,8 @@
 //! Host-owned cumulative counters. Only snapshots cross the wire / journal boundary;
 //! in particular an Instant is never reconstructed from a wall clock.
+mod ledger;
 mod prefix;
+pub use ledger::{UsageRow, usage_since};
 pub use prefix::{PrefixReport, clear_prefix, recent_prefix};
 pub(crate) use prefix::{Probe, checkpoint};
 use serde::{Deserialize, Serialize};
@@ -291,7 +293,11 @@ impl Meter {
     }
     pub fn request(&self, probe: Option<Probe>) -> Attempt<'_> {
         self.lock().model = Some((Instant::now(), Stream::default()));
-        Attempt { meter: self, probe }
+        Attempt {
+            meter: self,
+            probe,
+            row: None,
+        }
     }
 }
 pub(crate) struct Tool(Meter);
@@ -310,6 +316,7 @@ impl Drop for Tool {
 pub(crate) struct Attempt<'a> {
     meter: &'a Meter,
     pub probe: Option<Probe>,
+    pub row: Option<UsageRow>,
 }
 impl Attempt<'_> {
     pub fn observe(&self, at: Instant, weight: u64, usage: &Value, visible_tokens: Option<u64>) {
@@ -329,8 +336,20 @@ impl Drop for Attempt<'_> {
         c.totals.model_us += micros(start, Instant::now());
         stream.include(&mut c.totals, start, true);
         drop(c);
-        if let Some(probe) = self.probe.take() {
-            probe.finish(stream.report);
+        let prefix = self
+            .probe
+            .take()
+            .and_then(|probe| probe.finish(stream.report));
+        if let Some(mut row) = self.row.take() {
+            if let Some(p) = prefix {
+                row.kind = p.reason;
+                row.stable_percent = p.stable_percent;
+            }
+            row.input = stream.report.input;
+            row.output = stream.report.output;
+            row.cached = stream.report.cached;
+            row.written = stream.report.written;
+            row.record();
         }
     }
 }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::metrics::UsageRow;
 use anyhow::bail;
 
 fn portable_entry(e: &mut Entry) {
@@ -227,6 +228,7 @@ impl Turn {
             sending: None,
             replays: HashMap::new(),
             usage: Value::Null,
+            awaiting_usage: false,
         };
         stream.show();
         let result = tokio::select! {
@@ -237,6 +239,15 @@ impl Turn {
                 Err(anyhow::anyhow!("cancelled"))
             }
         };
+        if stream.awaiting_usage {
+            // An accepted turn or message ended without a usage notification
+            // (including interruption). Don't reuse a preceding message's data.
+            let mut row = stream.row();
+            if item.mode == "compact" {
+                row.kind = "compact".into();
+            }
+            row.record();
+        }
         rpc.close().await;
         drop(extension);
         result?;
@@ -271,8 +282,23 @@ struct Stream<'a> {
     sending: Option<i64>,
     replays: HashMap<String, i64>,
     usage: Value,
+    awaiting_usage: bool,
 }
 impl Stream<'_> {
+    fn row(&self) -> UsageRow {
+        UsageRow {
+            source: "coding".into(),
+            kind: "coding".into(),
+            model: if self.actual.is_empty() {
+                self.turn.capability.id.clone()
+            } else {
+                self.actual.clone()
+            },
+            provider: self.turn.driver.kind.name().into(),
+            config: self.turn.capability.display.clone(),
+            ..Default::default()
+        }
+    }
     fn id(&self) -> &str {
         &self.turn.session.id
     }
@@ -517,7 +543,8 @@ impl Stream<'_> {
     }
     async fn pi(&mut self, rpc: &mut Pipe, prompt: &str, compact: bool) -> Result<()> {
         if compact {
-            rpc.send(json!({"type":"compact","id":"compact"})).await?
+            rpc.send(json!({"type":"compact","id":"compact"})).await?;
+            self.awaiting_usage = true;
         } else {
             rpc.send(json!({"type":"prompt","message":prompt,"id":"task"}))
                 .await?
@@ -541,6 +568,9 @@ impl Stream<'_> {
                     if started && v["message"]["role"] == "user" {
                         self.confirm_input(None)?;
                     }
+                    if v["message"]["role"] == "assistant" {
+                        self.awaiting_usage = true;
+                    }
                     started = true;
                     start = self.answer.len();
                 }
@@ -554,6 +584,12 @@ impl Stream<'_> {
                     let m = &v["message"];
                     self.actual = text(&m["model"]).into();
                     self.usage = m["usage"].clone();
+                    let mut row = self.row();
+                    if let Some(provider) = m["provider"].as_str().filter(|p| !p.is_empty()) {
+                        row.provider = provider.into();
+                    }
+                    native_usage(Pi, row, &self.usage).record();
+                    self.awaiting_usage = false;
                     failure = text(&m["errorMessage"]).into();
                     if self.answer.len() == start {
                         self.delta(&contents(&m["content"]));
@@ -651,6 +687,7 @@ impl Stream<'_> {
             .as_str()
             .context("missing turn id")?
             .into();
+        self.awaiting_usage = true;
         let mut seen = std::collections::HashSet::new();
         loop {
             let v = self.next_interactive(rpc).await?;
@@ -752,7 +789,18 @@ impl Stream<'_> {
                         )?;
                     }
                 }
-                "thread/tokenUsage/updated" => self.usage = p["tokenUsage"].clone(),
+                "thread/tokenUsage/updated" => {
+                    // Codex sends cumulative totals across turns. Only the last
+                    // request is incremental; repeated snapshots are not calls.
+                    let next = &p["tokenUsage"];
+                    if next["last"].is_object()
+                        && (next["total"].is_null() || next["total"] != self.usage["total"])
+                    {
+                        native_usage(Codex, self.row(), next).record();
+                        self.awaiting_usage = false;
+                    }
+                    self.usage = next.clone();
+                }
                 "turn/completed" if p["turn"]["id"] == self.turn_id => {
                     ensure!(
                         p["turn"]["status"] == "completed",
@@ -779,6 +827,7 @@ impl Stream<'_> {
     async fn claude(&mut self, rpc: &mut Pipe, prompt: &str) -> Result<()> {
         rpc.request(claude_init()).await?;
         rpc.send(json!({"type":"user","message":{"role":"user","content":prompt},"parent_tool_use_id":null,"session_id":""})).await?;
+        let mut ledger = ClaudeLedger::default();
         let mut streamed = false;
         let mut tools = HashMap::new();
         let mut replay_deadline = None;
@@ -790,6 +839,7 @@ impl Stream<'_> {
             } else {
                 self.next_interactive(rpc).await?
             };
+            ledger.observe(&v, || self.row());
             if let Some(id) = v["session_id"].as_str() {
                 self.native = id.into();
             }
@@ -932,6 +982,110 @@ fn one_time_form(p: &Value) -> Option<Value> {
     }
     Some(content)
 }
+// Journal compatibility: keep the original native fields in usage(). For the
+// global ledger normalize Pi and Messages inputs to include both cache portions.
+fn native_usage(kind: Adapter, mut row: UsageRow, raw: &Value) -> UsageRow {
+    let v = usage(kind, raw);
+    row.input = v["input"].as_u64();
+    row.output = v["output"].as_u64();
+    row.cached = v["cache"].as_u64();
+    row.written = match kind {
+        Pi => raw["cacheWrite"].as_u64(),
+        Claude => raw["cache_creation_input_tokens"].as_u64(),
+        _ => None,
+    };
+    if matches!(kind, Pi | Claude) {
+        row.input = row.input.map(|i| {
+            i.saturating_add(row.cached.unwrap_or_default())
+                .saturating_add(row.written.unwrap_or_default())
+        });
+    }
+    row
+}
+
+// Claude can emit a stream and several assistant blocks for one message id.
+// Fold them together before recording; the final result is a turn aggregate,
+// not another request. Keep only counters in memory, including on cancellation.
+#[derive(Default)]
+struct ClaudeLedger {
+    pending: HashMap<String, UsageRow>,
+    current: HashMap<String, String>,
+}
+impl ClaudeLedger {
+    fn observe(&mut self, event: &Value, row: impl FnOnce() -> UsageRow) {
+        let parent = text(&event["parent_tool_use_id"]);
+        match text(&event["type"]) {
+            "result" => {
+                if self.pending.is_empty()
+                    || (self.pending.len() == 1
+                        && event["usage"]["input_tokens"].is_u64()
+                        && event["usage"]["output_tokens"].is_u64())
+                {
+                    let row = self
+                        .pending
+                        .drain()
+                        .next()
+                        .map(|(_, r)| r)
+                        .unwrap_or_else(row);
+                    native_usage(Claude, row, &event["usage"]).record();
+                } else {
+                    self.flush();
+                }
+                self.current.clear();
+            }
+            "stream_event" if event["event"]["type"] == "message_delta" => {
+                if let Some(id) = self.current.get(parent)
+                    && let Some(r) = self.pending.get_mut(id)
+                {
+                    r.at = now();
+                    r.output = event["event"]["usage"]["output_tokens"]
+                        .as_u64()
+                        .or(r.output);
+                }
+            }
+            "stream_event" | "assistant" => {
+                let stream = event["type"] == "stream_event";
+                let m = if stream {
+                    &event["event"]["message"]
+                } else {
+                    &event["message"]
+                };
+                if !m.is_object() || m["model"] == "<synthetic>" {
+                    return;
+                }
+                let id = text(&m["id"]);
+                if stream {
+                    self.current.insert(parent.into(), id.into());
+                }
+                let mut next = native_usage(Claude, row(), &m["usage"]);
+                if let Some(model) = m["model"].as_str() {
+                    next.model = model.into();
+                }
+                let r = self
+                    .pending
+                    .entry(id.into())
+                    .or_insert_with(|| next.clone());
+                r.input = next.input.or(r.input);
+                r.cached = next.cached.or(r.cached);
+                r.written = next.written.or(r.written);
+                r.output = r.output.max(next.output);
+                r.at = now();
+            }
+            _ => {}
+        }
+    }
+    fn flush(&mut self) {
+        for (_, row) in self.pending.drain() {
+            row.record();
+        }
+    }
+}
+impl Drop for ClaudeLedger {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
 fn usage(kind: Adapter, raw: &Value) -> Value {
     let (input, output, cache, scope) = match kind {
         Codex => (
