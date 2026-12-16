@@ -1649,16 +1649,7 @@ impl Engine {
                             format!("{}:\n{output}", e.description),
                         );
                     }
-                    let mut updates = context::changes(&root, &entries, sources);
-                    if primary
-                        && !input.trim().is_empty()
-                        && item.mode != "wake"
-                        && let Ok(book) = recollection::Book::load(id)
-                        && book.branch == s.branch
-                        && let Some(data) = book.recall(&input)
-                    {
-                        updates.push(data);
-                    }
+                    let updates = context::changes(&root, &entries, sources);
                     if !updates.is_empty() {
                         let last = entries.last_mut().context("missing input")?;
                         let mut st = self.lock();
