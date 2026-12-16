@@ -15,7 +15,7 @@ const STYLES: [(&str, &str); 3] = [
     ("detailed", "Detailed"),
 ];
 
-fn preference(
+pub(super) fn preference(
     id: &'static str,
     title: &'static str,
     action: Do,
@@ -34,8 +34,9 @@ fn preference(
 }
 impl Desk {
     pub(super) fn pa_preferences(&self, cx: &mut Context<Self>) -> Div {
-        if let Some(ed) = &self.pa_panel.policy {
-            return self.policy_page(ed, cx);
+        let global = self.menu == Menu::Settings(Page::Cosmos);
+        if global && self.route_picker_open() {
+            return self.default_settings(0, "cosmos", cx);
         }
         if let Some(preset) = self.pa_panel.preset {
             let mut body = col()
@@ -77,6 +78,16 @@ impl Desk {
         let p = cx.ink();
         if self.pa_panel.preview {
             return col()
+                .when(global, |d| {
+                    d.child(row().justify_center().child(blobatar::avatar(
+                        &self.identity.seed,
+                        self.identity.preset as u8,
+                        96.,
+                        self.pa_panel.pose.map_or(State::Idle, |i| POSES[i].0),
+                        self.identity.motion,
+                        cx,
+                    )))
+                })
                 .child(header("Preview avatar states", p))
                 .child(
                     self.button(
@@ -103,72 +114,34 @@ impl Desk {
                         })
                 }));
         }
+        if !global {
+            return self.quick_settings(cx);
+        }
         let reduced = !self.identity.motion;
-        let mut body = col()
-            .child(header("Identity", p))
+        let body = col()
+            .min_w_0()
             .child(
-                preference("pa-identity", "Name and avatar", PA(Action::Edit), cx)
+                preference("global-identity", "Name and avatar", PA(Action::Edit), cx)
+                    .child(grow())
+                    .child(blobatar::avatar(
+                        &self.identity.seed,
+                        self.identity.preset as u8,
+                        48.,
+                        State::Idle,
+                        self.identity.motion,
+                        cx,
+                    ))
                     .child(
-                        label(self.identity.name.clone(), p.foreground.secondary)
+                        div()
                             .min_w_0()
-                            .flex_1()
+                            .max_w(relative(0.42))
                             .truncate()
-                            .text_right(),
+                            .child(self.identity.name.clone()),
                     )
                     .child(glyph(I::ChevronRight, 14.)),
             )
-            .child(header("Model and replies", p));
-        if let Some(s) = self.current() {
-            let capability = self.data().catalog.metadata.get(&s.model);
-            let anchor = self.model_menu.anchor.clone();
-            let mut selectors = col()
-                .on_children_prepainted(move |children, _, _| {
-                    if let Some(bounds) = children.first() {
-                        anchor.set(*bounds);
-                    }
-                })
-                .child(
-                    preference("pa-model", "Model", Do::Open(Menu::Model), cx)
-                        .child(
-                            label(
-                                capability.map_or(&s.model, |c| &c.display).clone(),
-                                p.foreground.secondary,
-                            )
-                            .min_w_0()
-                            .flex_1()
-                            .truncate()
-                            .text_right(),
-                        )
-                        .child(glyph(I::ChevronDown, 14.)),
-                );
-            if let Some(c) = capability.filter(|c| !c.levels.is_empty() || c.priority) {
-                selectors = selectors.child(
-                    preference("pa-effort", "Reasoning", Do::Open(Menu::Effort), cx)
-                        .child(
-                            label(
-                                model_menu::effort_label(c.level(&s.effort)),
-                                p.foreground.secondary,
-                            )
-                            .min_w_0()
-                            .flex_1()
-                            .truncate()
-                            .text_right(),
-                        )
-                        .child(glyph(I::ChevronDown, 14.)),
-                );
-            }
-            body = body.child(selectors);
-        }
-        body = body.child(
-            preference(
-                "pa-policy",
-                "Delegation policy",
-                PA(Action::Policy(policy::Edit::Open(0))),
-                cx,
-            )
-            .child(grow())
-            .child(glyph(I::ChevronRight, 14.)),
-        );
+            .child(header("Model and replies", p))
+            .child(self.default_settings(0, "cosmos", cx));
         let switch = row()
             .w(px(35.))
             .h(px(21.))
@@ -236,5 +209,92 @@ impl Desk {
             .child(grow())
             .child(glyph(I::ChevronRight, 14.)),
         )
+    }
+
+    pub(super) fn quick_settings(&self, cx: &Context<Self>) -> Div {
+        let p = cx.ink();
+        let mut body = col().child(header("This conversation", p));
+        if let Some(s) = self.current() {
+            let capability = self.data().catalog.metadata.get(&s.model);
+            let anchor = self.model_menu.anchor.clone();
+            let mut selectors = col()
+                .on_children_prepainted(move |children, _, _| {
+                    if let Some(bounds) = children.first() {
+                        anchor.set(*bounds);
+                    }
+                })
+                .child(
+                    preference("pa-model", "Model", Do::Open(Menu::Model), cx)
+                        .child(
+                            label(
+                                capability.map_or(&s.model, |c| &c.display).clone(),
+                                p.foreground.secondary,
+                            )
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .text_right(),
+                        )
+                        .child(glyph(I::ChevronDown, 14.)),
+                );
+            if let Some(c) = capability.filter(|c| !c.levels.is_empty() || c.priority) {
+                selectors = selectors.child(
+                    preference("pa-effort", "Reasoning", Do::Open(Menu::Effort), cx)
+                        .child(
+                            label(
+                                model_menu::effort_label(c.level(&s.effort)),
+                                p.foreground.secondary,
+                            )
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .text_right(),
+                        )
+                        .child(glyph(I::ChevronDown, 14.)),
+                );
+            }
+            body = body.child(selectors);
+        }
+
+        if self.data().route_defaults.is_some() {
+            if self.current().is_some_and(|s| s.follow_personal) {
+                body = body.child(hint("Following Cosmos defaults", p));
+            } else {
+                body = body.child(
+                    self.button(
+                        "pa-inherit",
+                        I::RefreshCw,
+                        "Restore inheritance",
+                        Do::Change("inherit_personal".into(), String::new()),
+                        cx,
+                    )
+                    .mt_1()
+                    .justify_start(),
+                );
+            }
+        } else {
+            body = body.child(hint("Update this Host to configure model defaults", p));
+        }
+        body = body.child(header("Settings", p));
+        for (id, title, target) in [
+            (
+                "pa-policy",
+                "Delegation policy",
+                Do::Open(Menu::Settings(Page::Delegation)),
+            ),
+            ("pa-customize", "Personalization", PA(Action::Customize)),
+            (
+                "pa-all",
+                "All settings",
+                Do::Open(Menu::Settings(Page::Cosmos)),
+            ),
+        ] {
+            body = body.child(
+                preference(id, title, target, cx)
+                    .child(grow())
+                    .child(glyph(I::ChevronRight, 14.)),
+            );
+        }
+        body
     }
 }

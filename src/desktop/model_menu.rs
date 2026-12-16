@@ -67,6 +67,10 @@ pub(super) fn effort_label(id: &str) -> String {
         }
     }
 }
+pub(super) fn matches_model(q: &str, agent: &str, name: &str, c: &Capability) -> bool {
+    let text = format!("{agent} {name} {} {} {}", c.provider, c.id, c.display).to_lowercase();
+    q.split_whitespace().all(|w| text.contains(w))
+}
 fn level(c: &Capability, s: &Session) -> usize {
     let id = c.level(&s.effort);
     c.levels.iter().position(|l| l == id).unwrap_or(0)
@@ -148,13 +152,10 @@ impl Desk {
                 })
             })
             .filter(|name| {
-                let text = if let Some(c) = data.catalog.metadata.get(*name) {
-                    format!("{name} {} {} {}", c.provider, c.id, c.display)
-                } else {
-                    (*name).clone()
-                }
-                .to_lowercase();
-                q.split_whitespace().all(|word| text.contains(word))
+                data.catalog.metadata.get(*name).map_or_else(
+                    || name.to_lowercase().contains(&q),
+                    |c| matches_model(&q, "", name, c),
+                )
             })
             .cloned()
             .collect();
@@ -340,6 +341,13 @@ impl Desk {
                                 .min_w_0()
                                 .flex_1()
                                 .child(div().truncate().child(display))
+                                .when_some(meta.filter(|c| c.profile), |d, c| {
+                                    d.child(
+                                        label(c.id.clone(), p.foreground.secondary)
+                                            .text_size(px(11.))
+                                            .truncate(),
+                                    )
+                                })
                                 .when(fav, |d| {
                                     d.child(
                                         label(provider.to_owned(), p.foreground.secondary)

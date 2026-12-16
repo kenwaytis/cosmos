@@ -10,6 +10,8 @@ mod memory;
 mod policy;
 #[path = "personal_panel/preferences.rs"]
 mod preferences;
+#[path = "personal_panel/routes.rs"]
+mod routes;
 
 const TABS: [(I, &str); 4] = [
     (I::MessageCircle, "Chats"),
@@ -20,12 +22,14 @@ const TABS: [(I, &str); 4] = [
 #[derive(Clone)]
 pub(crate) enum Action {
     Policy(policy::Edit),
+    Route(routes::Edit),
     Tab(usize),
     New,
     Menu(String),
     Receipts(String),
     Manage(Menu),
     Main(String),
+    Customize,
     Edit,
     Preset(usize),
     Save,
@@ -39,6 +43,7 @@ use Do::Personal as PA;
 
 pub(crate) struct Panel {
     policy: Option<policy::Editor>,
+    route: Option<(routes::Target, bool)>,
     model_query: Entity<InputState>,
     query: Entity<InputState>,
     history: chats::History,
@@ -56,6 +61,7 @@ impl Panel {
         let model_query = cx.new(|cx| InputState::new(win, cx).placeholder(tr("Search models")));
         cx.subscribe(&model_query, |desk, _, event, cx| {
             if matches!(event, InputEvent::Change) {
+                desk.settings.top();
                 desk.pa_panel.scroll[3].set_offset(point(px(0.), px(0.)));
                 cx.notify();
             }
@@ -80,6 +86,7 @@ impl Panel {
         .detach();
         Self {
             policy: None,
+            route: None,
             model_query,
             query,
             history: Default::default(),
@@ -92,6 +99,9 @@ impl Panel {
             pose: None,
             preview: false,
         }
+    }
+    pub(crate) fn close_picker(&mut self) {
+        self.route = None;
     }
     pub(crate) fn is_composing(&self, cx: &App) -> bool {
         self.model_query.read(cx).is_composing()
@@ -142,10 +152,21 @@ impl Desk {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.personal() {
+        let global = matches!(self.menu, Menu::Settings(_));
+        if !self.personal() && !global {
             return;
         }
+        if global && !matches!(action, Action::Pose(_) | Action::Style(_) | Action::Motion) {
+            self.settings.top();
+        }
         match action {
+            Action::Route(e) => self.route_action(e, win, cx),
+            Action::Tab(3) if global => {
+                self.pa_panel.preview = false;
+                self.pa_panel.pose = None;
+                self.pa_panel.preset = None;
+                self.focus.focus(win, cx);
+            }
             Action::Policy(e) => self.edit_policy(e, win, cx),
             Action::Tab(tab) => self.pa_tab(tab, cx),
             Action::New => {
@@ -170,8 +191,14 @@ impl Desk {
                 self.make_main(&id);
             }
             Action::Memory(op) => self.memory_action(op, win, cx),
+            Action::Customize => {
+                self.act(Do::Open(Menu::Settings(Page::Cosmos)), win, cx);
+                self.personal_action(Action::Edit, win, cx);
+            }
             Action::Edit => {
-                self.pa_tab(3, cx);
+                if !global {
+                    self.pa_tab(3, cx);
+                }
                 self.pa_panel.scroll[3].set_offset(point(px(0.), px(0.)));
                 self.pa_panel.preset = Some(self.identity.preset);
                 self.pa_panel.name.update(cx, |q, cx| {
@@ -215,13 +242,80 @@ impl Desk {
                 self.edit_identity(|i| i.style = style.into());
             }
             Action::Preview => {
-                self.pa_tab(3, cx);
+                if !global {
+                    self.pa_tab(3, cx);
+                }
                 self.pa_panel.scroll[3].set_offset(point(px(0.), px(0.)));
                 self.pa_panel.preview = true;
             }
             Action::Pose(index) => self.pa_panel.pose = Some(index),
         }
         cx.notify();
+    }
+    pub(crate) fn enter_personal_settings(
+        &mut self,
+        page: Page,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pa_panel.route = None;
+        match page {
+            Page::Memory => self.refresh_memory(cx),
+            Page::Delegation => self.edit_policy(policy::Edit::Open(self.settings.scope), win, cx),
+            _ => {}
+        }
+    }
+    pub(crate) fn back_personal_settings(
+        &mut self,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.route_picker_open() {
+            self.route_action(routes::Edit::Close, win, cx);
+            return true;
+        }
+        match self.menu {
+            Menu::Settings(Page::Memory) if self.pa_panel.memory.editing() => {
+                self.memory_action(memory::Operation::Cancel, win, cx)
+            }
+            Menu::Settings(Page::Cosmos)
+                if self.pa_panel.preset.is_some() || self.pa_panel.preview =>
+            {
+                self.personal_action(Action::Tab(3), win, cx)
+            }
+            Menu::Settings(Page::Delegation)
+                if self
+                    .pa_panel
+                    .policy
+                    .as_ref()
+                    .is_some_and(policy::Editor::nested) =>
+            {
+                self.edit_policy(policy::Edit::Back, win, cx)
+            }
+            _ => return false,
+        }
+        self.focus.focus(win, cx);
+        self.settings.top();
+        true
+    }
+    pub(crate) fn personal_settings(&self, page: Page, cx: &mut Context<Self>) -> Div {
+        match page {
+            Page::Cosmos => self.pa_preferences(cx),
+            Page::Memory => self.memory_view(cx),
+            Page::Delegation => self.pa_panel.policy.as_ref().map_or_else(
+                || {
+                    col().child(self.button(
+                        "policy-edit",
+                        I::Pencil,
+                        "Delegation policy",
+                        PA(Action::Policy(policy::Edit::Open(self.settings.scope))),
+                        cx,
+                    ))
+                },
+                |ed| self.policy_page(ed, cx),
+            ),
+            _ => unreachable!(),
+        }
     }
     pub(crate) fn personal_panel(&self, width: Pixels, cx: &mut Context<Self>) -> Div {
         let tab = self.prefs.personal_tab.min(TABS.len() - 1);
@@ -254,7 +348,10 @@ impl Desk {
             },
             |(_, text)| text,
         );
+        // Do not mount the same editor Entity in both layers of the window.
         let body = match tab {
+            2 if self.menu == Menu::Settings(Page::Memory) => col(),
+            3 if matches!(self.menu, Menu::Settings(_)) => self.quick_settings(cx),
             0 => self.chat_threads(width, cx),
             1 => self.personal_activity(cx),
             2 => self.memory_view(cx),

@@ -49,6 +49,9 @@ impl Memory {
             text: cx.new(|cx| TextareaState::new(win, cx).rows(9)),
         }
     }
+    pub(super) fn editing(&self) -> bool {
+        self.form.is_some()
+    }
     pub(super) fn composing(&self, cx: &App) -> bool {
         self.text.read(cx).is_composing() || self.path.read(cx).is_composing()
     }

@@ -29,6 +29,7 @@ pub(super) struct Editor {
     draft: Policy,
     page: Page,
     error: Option<&'static str>,
+    saved: bool,
 }
 fn do_edit(e: Edit) -> Do {
     PA(Action::Policy(e))
@@ -68,23 +69,10 @@ fn item(id: impl Into<ElementId>, e: Edit, cx: &Context<Desk>) -> Stateful<Div> 
         .text_size(px(13.))
         .hover(|d| d.bg(cx.ink().interaction.hover))
 }
-fn name(c: &Choice) -> String {
-    if c.model.is_empty() {
-        return tr("Choose route").into();
+impl Editor {
+    pub(super) fn nested(&self) -> bool {
+        !matches!(self.page, Page::Main)
     }
-    let model = c
-        .model
-        .strip_prefix(&format!("agent:{}/", c.agent))
-        .unwrap_or(&c.model);
-    format!(
-        "{} · {}",
-        c.agent,
-        if model.is_empty() {
-            tr("Native default")
-        } else {
-            model
-        }
-    )
 }
 impl Desk {
     pub(super) fn edit_policy(&mut self, e: Edit, win: &mut Window, cx: &mut Context<Self>) {
@@ -106,6 +94,7 @@ impl Desk {
         let machine = &self.machines[ed.host];
         let data = &machine.data;
         ed.error = None;
+        ed.saved = false;
         match e {
             Edit::Open(_) => unreachable!(),
             Edit::Back => {
@@ -153,7 +142,7 @@ impl Desk {
                 } else if ed.draft.save(&home(), &self.hosts[ed.host]).is_err() {
                     ed.error = Some("Could not save policy");
                 } else {
-                    panel.policy = None;
+                    ed.saved = true;
                 }
             }
         }
@@ -162,16 +151,18 @@ impl Desk {
         let p = cx.ink();
         let machine = &self.machines[ed.host];
         let data = &machine.data;
-        let mut body = col().min_w_0().pt_2().gap_2().child(
-            item("policy-back", Edit::Back, cx)
-                .child(glyph(I::ChevronLeft, 15.))
-                .child(tr(match ed.page {
-                    Page::Main => "Delegation policy",
-                    Page::Hosts => "Host",
-                    Page::Models(_) => "Choose route",
-                    Page::Efforts(_) => "Reasoning",
-                })),
-        );
+        let mut body = col().min_w_0().pt_2().gap_2().when(ed.nested(), |d| {
+            d.child(
+                item("policy-back", Edit::Back, cx)
+                    .child(glyph(I::ChevronLeft, 15.))
+                    .child(tr(match ed.page {
+                        Page::Main => "Delegation policy",
+                        Page::Hosts => "Host",
+                        Page::Models(_) => "Choose route",
+                        Page::Efforts(_) => "Reasoning",
+                    })),
+            )
+        });
         let draft = &ed.draft;
         match ed.page {
             Page::Hosts => {
@@ -183,90 +174,20 @@ impl Desk {
                 }));
             }
             Page::Models(i) => {
-                let q = self
-                    .pa_panel
-                    .model_query
-                    .read(cx)
-                    .value()
-                    .trim()
-                    .to_lowercase();
-                body = body.child(Input::new(&self.pa_panel.model_query).bg(p.surface.input));
-                let mut groups = std::collections::BTreeMap::<String, Vec<Choice>>::new();
-                for a in &data.agents {
-                    for model in &a.routes {
-                        let Some(c) = data.catalog.metadata.get(model) else {
-                            continue;
-                        };
-                        if data.catalog.routing_blocked.contains(model)
-                            || !c.visible()
-                            || c.route.is_empty()
-                            || !format!(
-                                "{} {} {} {} {}",
-                                a.name, c.provider, model, c.id, c.display
-                            )
-                            .to_lowercase()
-                            .contains(&q)
-                        {
-                            continue;
-                        }
-                        let group = if c.provider == a.name {
-                            a.name.clone()
-                        } else {
-                            format!("{} · {}", a.name, c.provider)
-                        };
-                        groups.entry(group).or_default().push(Choice {
-                            agent: a.id.clone(),
-                            model: model.clone(),
-                            route: c.route.clone(),
-                            effort: None,
-                        });
-                    }
-                }
-                if groups.is_empty() {
-                    return body.child(hint("Model unavailable", p));
-                }
-                for (group, choices) in groups {
-                    body = body.child(label(group, p.foreground.muted).truncate().px_2().pt_1());
-                    for c in choices {
-                        let selected = active(draft)[i].route == c.route;
-                        let title = if c.agent == "cell" {
-                            c.model.clone()
-                        } else {
-                            tr(&data.catalog.metadata[&c.model].display).to_string()
-                        };
-                        body = body.child(
-                            item(format!("policy-route-{}", c.model), Edit::Model(c), cx)
-                                .child(div().min_w_0().flex_1().truncate().child(title.clone()))
-                                .when(selected, |d| d.child(glyph(I::Check, 14.)))
-                                .tooltip(move |w, cx| {
-                                    gpui_component::tooltip::Tooltip::new(title.clone())
-                                        .build(w, cx)
-                                }),
-                        );
-                    }
-                }
-                return body;
+                return body.child(self.settings_routes(
+                    data,
+                    None,
+                    Some(&active(draft)[i]),
+                    |c| do_edit(Edit::Model(c)),
+                    cx,
+                ));
             }
             Page::Efforts(i) => {
-                let c = &active(draft)[i];
-                let options = data
-                    .catalog
-                    .metadata
-                    .get(&c.model)
-                    .into_iter()
-                    .flat_map(levels)
-                    .map(Some);
-                return body.children(std::iter::once(None).chain(options).enumerate().map(
-                    |(j, v)| {
-                        item(("policy-level", j), Edit::Effort(v.cloned()), cx)
-                            .child(v.map_or_else(
-                                || tr("Inherit").into(),
-                                |s| tr(&model_menu::effort_label(s)).to_owned(),
-                            ))
-                            .when(c.effort.as_ref() == v, |d| {
-                                d.child(grow()).child(glyph(I::Check, 14.))
-                            })
-                    },
+                return body.child(self.settings_levels(
+                    data,
+                    &active(draft)[i],
+                    |v| do_edit(Edit::Effort(v)),
+                    cx,
                 ));
             }
             Page::Main => {}
@@ -298,6 +219,9 @@ impl Desk {
                         .child(tr(title))
                 }),
             ));
+        if ed.saved {
+            body = body.child(label(tr("Policy saved"), p.status.success));
+        }
         if let Some(err) = ed.error {
             body = body.child(label(tr(err), p.status.error));
         }
@@ -341,7 +265,11 @@ impl Desk {
                 if invalid {
                     card = card.child(label(tr("Model unavailable"), p.status.error).px_2());
                 }
-                let title = name(c);
+                let title = if c.model.is_empty() {
+                    tr("Choose route").into()
+                } else {
+                    format!("{} · {}", c.agent, model_title(data, &c.model))
+                };
                 card = card.child(
                     item(("policy-model", i), Edit::Models(i), cx)
                         .bg(p.surface.subtle)

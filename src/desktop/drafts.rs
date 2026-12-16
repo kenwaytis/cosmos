@@ -41,17 +41,41 @@ impl Draft {
             renamed: false,
             sending: false,
         };
+        if let Some(c) = data.route_defaults.as_ref().and_then(|m| m.get("cell")) {
+            draft.session.model.clone_from(&c.model);
+            draft.effort.clone_from(&c.effort);
+        }
         draft.resolve(data);
         draft
     }
+    fn inherit(&mut self, data: &Snapshot) {
+        self.session.personal = true;
+        self.session.follow_personal = data.route_defaults.is_some();
+        self.session.model.clear();
+        self.effort = None;
+        self.fast = None;
+        self.resolve(data);
+    }
     fn resolve(&mut self, data: &Snapshot) {
         let s = &mut self.session;
-        if s.model.is_empty() {
+        let inherited = data
+            .route_defaults
+            .as_ref()
+            .filter(|_| s.personal && s.follow_personal)
+            .and_then(|m| m.get("cosmos"));
+        if let Some(d) = inherited {
+            s.model.clone_from(&d.model);
+        } else if s.model.is_empty() || (s.follow_personal && data.route_defaults.is_some()) {
             s.model = data.models.first().cloned().unwrap_or_default();
         }
         if let Some(c) = data.catalog.metadata.get(&s.model) {
             s.effort = c
-                .level(self.effort.as_deref().unwrap_or_default())
+                .level(
+                    self.effort
+                        .as_deref()
+                        .or_else(|| inherited.and_then(|c| c.effort.as_deref()))
+                        .unwrap_or_default(),
+                )
                 .to_owned();
             s.fast = c.priority && self.fast.unwrap_or(c.preferences.fast);
         }
@@ -87,7 +111,7 @@ impl Draft {
             self.fingerprint(),
             (
                 &self.host,
-                &self.session.model,
+                (!self.session.follow_personal).then_some(&self.session.model),
                 &self.session.title,
                 &self.effort,
                 self.fast,
@@ -150,7 +174,7 @@ impl Drafts {
             d.clone()
         } else {
             let mut d = Draft::new(host, data.personal_path.clone(), data);
-            d.session.personal = true;
+            d.inherit(data);
             d.session.id = id.into();
             disk.items.push(d.clone());
             disk.write(dir)?;
@@ -250,7 +274,7 @@ impl Desk {
     pub fn open_personal(&mut self, win: &mut Window, cx: &mut Context<Self>) {
         let data = &self.machines[0].data;
         let mut d = Draft::new(&self.hosts[0], data.personal_path.clone(), data);
-        d.session.personal = true;
+        d.inherit(data);
         let id = d.session.id.clone();
         self.blanks.items.push(d);
         if !self.persist_blanks() {
@@ -384,14 +408,32 @@ impl Desk {
         if d.sending {
             return;
         }
+        let data = &self.machines[self.host].data;
         match field {
-            "model" if d.session.model != value => {
+            "inherit_personal" if d.session.personal => d.inherit(data),
+            "agent" => {
+                let Some(c) = data.route_defaults.as_ref().and_then(|m| m.get(&value)) else {
+                    return;
+                };
+                d.session.model.clone_from(&c.model);
+                d.session.follow_personal = false;
+                d.effort.clone_from(&c.effort);
+                d.fast = None;
+            }
+            "model" if d.session.model != value || d.session.follow_personal => {
+                d.session.follow_personal = false;
                 d.session.model = value;
                 d.effort = None;
                 d.fast = None;
             }
-            "fast" => d.fast = value.parse().ok(),
-            "effort" => d.effort = Some(value),
+            "fast" | "effort" => {
+                d.session.follow_personal = false;
+                if field == "fast" {
+                    d.fast = value.parse().ok();
+                } else {
+                    d.effort = (!value.is_empty()).then_some(value);
+                }
+            }
             "parameters" => {
                 d.effort = None;
                 d.fast = None;
@@ -424,7 +466,13 @@ impl Desk {
             personal: d.session.personal,
             id: self.id.clone(),
             path: d.session.path.clone(),
-            model: d.session.model.clone(),
+            model: if d.session.follow_personal
+                && self.machines[self.host].data.route_defaults.is_some()
+            {
+                String::new()
+            } else {
+                d.session.model.clone()
+            },
             effort: d.effort.clone(),
             fast: d.fast,
             text,
@@ -610,5 +658,63 @@ mod tests {
         winner.save(dir)?;
         assert_eq!(Drafts::load(dir)?.personal(&host).count(), 1);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::{Draft, Host, Snapshot};
+    use cosmos_agent::{Capability, delegation::Choice};
+
+    #[test]
+    fn old_personal_drafts_stay_pinned_and_new_ones_follow_only_cosmos() {
+        let mut data = Snapshot {
+            models: vec!["old".into()],
+            ..Default::default()
+        };
+        let mut old = Draft::new(&Host::default(), String::new(), &data);
+        old.session.personal = true;
+        old.text = "keep this".into();
+        let mut old: Draft = serde_json::from_str(&serde_json::to_string(&old).unwrap()).unwrap();
+        let cap = |route: &str| Capability {
+            id: "same".into(),
+            route: route.into(),
+            levels: vec!["low".into(), "high".into()],
+            preferences: cosmos_agent::ModelPreferences {
+                effort: Some("low".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let choice = |model: &str| Choice {
+            model: model.into(),
+            route: model.into(),
+            agent: "cell".into(),
+            effort: Some("high".into()),
+        };
+        data.catalog.metadata.insert("a".into(), cap("a"));
+        data.catalog.metadata.insert("b".into(), cap("b"));
+        data.route_defaults =
+            Some([("cosmos".into(), choice("a")), ("cell".into(), choice("b"))].into());
+        old.resolve(&data);
+        assert_eq!(old.session.model, "old");
+        let mut new = Draft::new(&Host::default(), String::new(), &data);
+        assert_eq!(new.session.model, "b");
+        new.inherit(&data);
+        assert_eq!(new.session.model, "a");
+        assert_eq!(new.session.effort, "high");
+        let version = new.version();
+        data.route_defaults.as_mut().unwrap().insert(
+            "cosmos".into(),
+            Choice {
+                effort: None,
+                ..choice("b")
+            },
+        );
+        new.resolve(&data);
+        assert_eq!(new.session.model, "b");
+        assert_eq!(new.session.effort, "low");
+        assert_eq!(version, new.version());
+        assert_eq!(old.text, "keep this");
     }
 }

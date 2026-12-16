@@ -9,7 +9,7 @@ pub(super) struct AgentMenu {
     scroll: ScrollHandle,
 }
 
-fn action(agent: &AgentInfo, session: Option<&Session>) -> Option<Do> {
+fn action(data: &Snapshot, agent: &AgentInfo, session: Option<&Session>) -> Option<Do> {
     if agent.id == "cell" && (agent.status == "Disabled" || agent.routes.is_empty()) {
         return Some(Do::Open(Menu::Settings(Page::Models)));
     }
@@ -20,6 +20,12 @@ fn action(agent: &AgentInfo, session: Option<&Session>) -> Option<Do> {
     let route = agent.routes.first()?;
     Some(if agent.routes.contains(&s.model) {
         Do::Open(Menu::Model)
+    } else if data
+        .route_defaults
+        .as_ref()
+        .is_some_and(|m| m.contains_key(&agent.id))
+    {
+        Do::Change("agent".into(), agent.id.clone())
     } else {
         Do::Change("model".into(), route.clone())
     })
@@ -67,7 +73,10 @@ impl Desk {
     fn agent_cursor(&self) -> Option<usize> {
         let rows = &self.data().agents;
         let current = self.current();
-        let enabled = |i: usize| rows.get(i).is_some_and(|a| action(a, current).is_some());
+        let enabled = |i: usize| {
+            rows.get(i)
+                .is_some_and(|a| action(self.data(), a, current).is_some())
+        };
         self.model_menu
             .agents
             .cursor
@@ -94,11 +103,11 @@ impl Desk {
             _ => j,
         });
         match key {
-            "enter" => return action(&rows[i], self.current()),
+            "enter" => return action(self.data(), &rows[i], self.current()),
             "up" | "down" | "home" | "end" => (),
             _ => return None,
         }
-        let next = candidates.find(|&j| action(&rows[j], self.current()).is_some())?;
+        let next = candidates.find(|&j| action(self.data(), &rows[j], self.current()).is_some())?;
         let menu = &mut self.model_menu.agents;
         menu.cursor = Some(next);
         menu.scroll.scroll_to_item(next);
@@ -127,7 +136,7 @@ impl Desk {
         }
         for (i, a) in self.data().agents.iter().enumerate() {
             let selected = current.is_some_and(|s| a.routes.contains(&s.model));
-            let choice = action(a, current);
+            let choice = action(self.data(), a, current);
             let tone = if a.routes.is_empty() || a.status == "Disabled" {
                 p.foreground.muted
             } else if a.status.starts_with("Probe ") {
@@ -151,6 +160,13 @@ impl Desk {
                 let route = current
                     .filter(|_| selected)
                     .map(|s| s.model.as_str())
+                    .or_else(|| {
+                        self.data()
+                            .route_defaults
+                            .as_ref()?
+                            .get(&a.id)
+                            .map(|c| c.model.as_str())
+                    })
                     .or_else(|| a.routes.first().map(String::as_str));
                 route
                     .and_then(|r| self.data().catalog.metadata.get(r))

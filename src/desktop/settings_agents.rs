@@ -146,6 +146,12 @@ impl Desk {
                 )
                 .child(label(a.version.clone(), p.foreground.secondary).truncate()),
         );
+        if machine.online {
+            panels.push(self.default_settings(n, &a.id, cx));
+            if self.route_picker_open() {
+                return panels;
+            }
+        }
         let mut diagnostics = stack()
             .gap_1()
             .p_3()

@@ -76,9 +76,13 @@ impl Desk {
                     .child(session_title(&task.title)),
             )
             .when(target.is_some(), |d| d.child(glyph(I::ChevronRight, 14.)));
-        let model = task
-            .model
-            .strip_prefix(&format!("agent:{}/", task.agent))
+        // Resolve display names on the receipt's Host only. The tooltip retains
+        // the original binding and actual model reported at execution time.
+        let model = target
+            .and_then(|n| self.machines[n].data.catalog.metadata.get(&task.model))
+            .filter(|c| c.profile)
+            .map(|c| c.display.as_str())
+            .or_else(|| task.model.strip_prefix(&format!("agent:{}/", task.agent)))
             .unwrap_or(&task.model);
         let executor = [task.agent.as_str(), model]
             .into_iter()
