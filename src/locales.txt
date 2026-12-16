@@ -863,3 +863,17 @@ Statement|原话或已确认|原話或已確認|発言・確認済み
 Candidate|候选推断|候選推斷|推測候補
 Forget|忘记|忘記|忘れる
 On|开|開|オン
+Deleting restarts main work context. Messages and backups remain.|删除会重新开始主工作上下文。历史消息和备份仍会保留。|刪除會重新開始主工作上下文。歷史訊息和備份仍會保留。|削除すると作業コンテキストがリセットされます。履歴とバックアップは残ります。
+End and discard|结束并丢弃|結束並捨棄|終了して破棄
+Memory only until you end or quit. No history, memory files, tools or indexing. The selected provider may retain and charge for requests.|仅在本窗口内存中保留，结束或退出后丢弃。不访问历史、记忆文件、工具或索引。所选供应商可能留存请求并收费。|僅在此視窗記憶體中保留，結束或退出後捨棄。不存取歷史、記憶檔案、工具或索引。所選供應商可能保留請求並收費。|終了までウィンドウのメモリにのみ保持します。履歴・記憶ファイル・ツール・索引は使いません。プロバイダーによる保存や課金の可能性があります。
+Temporary response unavailable|临时对话未能取得回复|臨時對話未能取得回覆|一時チャットの応答を取得できません
+Timeline|历史|歷史|履歴
+Search main history|搜索主对话历史|搜尋主對話歷史|メイン履歴を検索
+Other chats|其他对话|其他對話|ほかのチャット
+Temporary chat|临时对话|臨時對話|一時チャット
+Topics|话题|話題|トピック
+Topic|话题|話題|トピック
+No matching messages|没有匹配的消息|沒有符合的訊息|一致するメッセージはありません
+Newer messages|较新消息|較新訊息|新しいメッセージ
+Older messages|较早消息|較早訊息|古いメッセージ
+Search by keyword, date:YYYY-MM, project:name, task:ID or #ID|关键词、date:年-月、project:项目名、task:任务或 #消息编号|關鍵字、date:年-月、project:專案名、task:任務或 #訊息編號|キーワード、date:年-月、project:名前、task:ID または #メッセージ番号

@@ -1,0 +1,356 @@
+//! Disposable index of the committed, active path of ONE local main conversation.
+//! No independent journal, sidecar, persisted query or model input. The caller
+//! authorizes the session before loading entries; this module never opens a store.
+use crate::{Entry, Task, chat_messages, clip};
+use chrono::{DateTime, Local};
+use serde_json::json;
+use std::collections::HashMap;
+
+const PAGE: usize = 24;
+
+// A conservative boundary: an independent request gets its own anchor. Only
+// explicit short continuations close in time reuse the earlier topic. An anchor
+// is always a real message id, never a synthetic session or a journal edit.
+fn continuation(previous: &Entry, next: &Entry) -> bool {
+    if previous.at <= 0
+        || !(0..=30 * 60_000).contains(&next.at.saturating_sub(previous.at))
+        || next.text.len() > 120
+    {
+        return false;
+    }
+    let text = next
+        .text
+        .trim()
+        .trim_end_matches(['.', '。', '!', '！'])
+        .to_lowercase();
+    matches!(
+        text.as_str(),
+        "继续"
+            | "繼續"
+            | "好的"
+            | "可以"
+            | "接着说"
+            | "接著說"
+            | "続けて"
+            | "はい"
+            | "ok"
+            | "yes"
+            | "continue"
+            | "go on"
+            | "please continue"
+    )
+}
+
+struct Query<'a> {
+    words: Vec<&'a str>,
+    filters: Vec<(&'a str, &'a str)>,
+    ordinal: Option<usize>,
+}
+impl<'a> Query<'a> {
+    fn parse(query: &'a str) -> Self {
+        let mut q = Self {
+            words: vec![],
+            filters: vec![],
+            ordinal: None,
+        };
+        for word in query.split_whitespace() {
+            if let Some((field @ ("topic" | "message" | "date" | "task" | "project"), value)) =
+                word.split_once(':')
+                && !value.is_empty()
+            {
+                q.filters.push((field, value));
+            } else if let Some(id) = word.strip_prefix('#')
+                && let Some((node, number)) = id.split_once('.')
+                && node.parse::<i64>().is_ok()
+                && let Ok(n) = number.parse::<usize>()
+                && n > 0
+            {
+                q.filters.push(("message", node));
+                q.ordinal = Some(n - 1);
+            } else if let Some(id) = word.strip_prefix('#')
+                && id.parse::<i64>().is_ok()
+            {
+                q.filters.push(("message", id));
+            } else {
+                q.words.push(word);
+            }
+        }
+        q
+    }
+    fn accepts(&self, e: &Entry, topic: i64, tasks: &[&Task]) -> bool {
+        // A project and a task must match the SAME delegation, not two
+        // unrelated projects that happened to start in one turn.
+        if self
+            .filters
+            .iter()
+            .any(|(key, _)| matches!(*key, "task" | "project"))
+            && !tasks.iter().any(|t| {
+                self.filters.iter().all(|&(field, value)| match field {
+                    "project" => {
+                        t.path.to_lowercase().contains(value)
+                            || t.session.to_lowercase().contains(value)
+                    }
+                    "task" => {
+                        t.id.to_lowercase().contains(value)
+                            || t.title.to_lowercase().contains(value)
+                    }
+                    _ => true,
+                })
+            })
+        {
+            return false;
+        }
+        self.filters.iter().all(|&(field, value)| match field {
+            "topic" => value.parse() == Ok(topic),
+            "message" => value.parse() == Ok(e.id),
+            "date" => DateTime::from_timestamp_millis(e.at)
+                .filter(|_| e.at > 0)
+                .is_some_and(|at| {
+                    at.with_timezone(&Local)
+                        .format("%Y-%m-%d")
+                        .to_string()
+                        .starts_with(value)
+                }),
+            "project" | "task" => true,
+            _ => false,
+        })
+    }
+    // The offset must index the original text even when Unicode lowercasing
+    // expanded one character (e.g. İ). Don't send the full message over IPC.
+    fn offset(&self, text: &str) -> Option<usize> {
+        let Some(first) = self.words.first() else {
+            return Some(0);
+        };
+        let folded = text.to_lowercase();
+        let at = folded.find(first)?;
+        if !self.words[1..].iter().all(|word| folded.contains(word)) {
+            return None;
+        }
+        if text.is_ascii() {
+            return Some(at);
+        }
+        let mut end = 0;
+        text.char_indices().find_map(|(i, c)| {
+            end += c.to_lowercase().map(char::len_utf8).sum::<usize>();
+            (end > at).then_some(i)
+        })
+    }
+}
+
+pub fn search(entries: &[Entry], query: &str, before: i64) -> Vec<Entry> {
+    search_with_tasks(entries, query, before, "", &[])
+}
+
+/// Empty query lists topic anchors; `topic:N` lists messages under one anchor.
+/// A positive `before` is an exclusive node cursor. Never split an atomic batch
+/// between pages. `data.more` on the last hit indicates another page exists.
+pub fn search_with_tasks(
+    entries: &[Entry],
+    query: &str,
+    before: i64,
+    source: &str,
+    tasks: &[Task],
+) -> Vec<Entry> {
+    let query = query.trim().to_lowercase();
+    let q = Query::parse(&query);
+    let mut by_node: HashMap<i64, Vec<&Task>> = HashMap::new();
+    for task in tasks
+        .iter()
+        .filter(|t| !source.is_empty() && t.source == source && t.source_node > 0)
+    {
+        by_node.entry(task.source_node).or_default().push(task);
+    }
+    // Each span starts with its user input. Ignore non-message entries before
+    // the first input, but still allow old assistant-only histories to be read.
+    let entries = if before > 0 {
+        &entries[..entries.partition_point(|e| e.id < before)]
+    } else {
+        entries
+    };
+    let mut spans = vec![];
+    let mut topic = 0;
+    let mut previous = None;
+    for (i, e) in entries.iter().enumerate() {
+        if e.kind == "user"
+            || (spans.is_empty() && e.kind == "assistant" && !e.text.trim().is_empty())
+        {
+            if !previous.is_some_and(|p| continuation(p, e)) {
+                topic = e.id;
+            }
+            spans.push((i, topic));
+            previous = Some(e);
+        }
+    }
+    let mut out: Vec<Entry> = vec![];
+    let mut end = entries.len();
+    for (start, topic) in spans.into_iter().rev() {
+        let seed = &entries[start];
+        let tasks = by_node.get(&seed.id).map(Vec::as_slice).unwrap_or_default();
+        let span = &entries[start..end];
+        end = start;
+        let rows = if query.is_empty() {
+            if topic != seed.id {
+                continue;
+            }
+            &span[..1]
+        } else {
+            span
+        };
+        for e in rows.iter().rev() {
+            if !matches!(e.kind.as_str(), "user" | "assistant" | "tool")
+                || !q.accepts(e, topic, tasks)
+            {
+                continue;
+            }
+            let mut push = |text: &str, ordinal: Option<usize>| {
+                if q.ordinal.is_some() && ordinal != q.ordinal {
+                    return true;
+                }
+                let Some(offset) = q.offset(text) else {
+                    return true;
+                };
+                if out.len() >= PAGE
+                    && let Some(last) = out.last_mut()
+                    && last.id != e.id
+                {
+                    last.data["more"] = json!(true);
+                    return false;
+                }
+                let from = text.floor_char_boundary(offset.saturating_sub(24));
+                let snippet = clip(&text[from..], 420);
+                out.push(Entry {
+                    id: e.id,
+                    at: e.at,
+                    kind: e.kind.clone(),
+                    text: if from == 0 {
+                        snippet
+                    } else {
+                        format!("…{snippet}")
+                    },
+                    data: json!({"topic_id":topic,"ordinal":ordinal,"offset":offset}),
+                    ..Default::default()
+                });
+                true
+            };
+            if matches!(e.kind.as_str(), "user" | "assistant") && !e.text.trim().is_empty() {
+                if !push(&e.text, None) {
+                    return out;
+                }
+            } else if let Some(batch) = chat_messages(e) {
+                for (ordinal, text) in batch.iter().enumerate().rev() {
+                    if !push(text, Some(ordinal)) {
+                        return out;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn message(id: i64, kind: &str, text: &str) -> Entry {
+        Entry {
+            id,
+            kind: kind.into(),
+            text: text.into(),
+            at: 1_720_000_000_000 + id,
+            data: json!({"reasoning":"private"}),
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn anchors_survive_followups_but_not_new_requests_or_long_pauses() {
+        let mut entries = [
+            message(1, "user", "项目一"),
+            message(2, "assistant", "方案"),
+            message(3, "user", "继续！"),
+            message(4, "user", "项目二"),
+            message(5, "user", "continue"),
+        ];
+        entries[4].at += 3_600_000;
+        let ids = |query| {
+            search(&entries, query, 0)
+                .iter()
+                .map(|e| e.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(""), [5, 4, 1]);
+        assert_eq!(ids("topic:1"), [3, 2, 1]);
+        assert_eq!(ids("topic:1 #2"), [2]);
+        assert_eq!(ids("date:2024-07 项目"), [4, 1]);
+        assert!(ids("date:2023").is_empty());
+    }
+    #[test]
+    fn searches_complete_visible_text_but_not_reasoning_tools_or_wakes() {
+        let body = format!("İ {}中文关键词 GPUI", "旧".repeat(8192));
+        let entries = [
+            message(1, "user", "你好"),
+            message(2, "assistant", &body),
+            message(3, "tool", "private"),
+            message(4, "wake", "private"),
+            message(5, "summary", "private"),
+        ];
+        assert!(search(&entries, "private", 0).is_empty());
+        let result = search(&entries, "关键词 gpui", 0);
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].data["offset"], body.find("关键词").unwrap());
+        assert!(result[0].text.contains("关键词"));
+        assert!(!result[0].data.to_string().contains("private"));
+        assert!(search(&entries[..1], "关键词", 0).is_empty());
+    }
+    #[test]
+    fn tasks_must_be_attached_to_a_live_input_in_this_session() {
+        let entries = [
+            message(1, "user", "检查"),
+            message(2, "assistant", "完成"),
+            message(3, "user", "新请求"),
+        ];
+        let tasks = [Task {
+            source: "main".into(),
+            source_node: 1,
+            id: "build-5".into(),
+            title: "构建".into(),
+            path: "/src/App".into(),
+            result: "private".into(),
+            ..Default::default()
+        }];
+        let query = "task:构建 project:app message:2";
+        let result = search_with_tasks(&entries, query, 0, "main", &tasks);
+        assert_eq!(result.len(), 1);
+        assert!(!result[0].data.to_string().contains("private"));
+        assert!(search_with_tasks(&entries, query, 0, "other", &tasks).is_empty());
+        let two = [
+            tasks[0].clone(),
+            Task {
+                id: "test".into(),
+                path: "/lib".into(),
+                ..tasks[0].clone()
+            },
+        ];
+        assert!(search_with_tasks(&entries, "task:test project:app", 0, "main", &two).is_empty());
+        assert!(search_with_tasks(&entries[2..], "task:build", 0, "main", &tasks).is_empty());
+    }
+    #[test]
+    fn exact_cursor_never_splits_committed_chat_bubbles() {
+        let mut batch = message(4, "tool", "");
+        batch.parent = 3;
+        batch.data = json!({"name":"emit_chat","chat_call":3,"failed":false,"cancelled":false,
+            "args":json!({"key":"k","messages":[{"text":"one"},{"text":"two"}]}).to_string()});
+        batch.text = json!({"version":1,"branch":0,"owner":1,"call":3,"key":"k","digest":"M2iK9KyMcxapBWBCKpLVzWb/8N5wH1apYuYbEHNO15w=","result":4}).to_string();
+        let mut entries = vec![message(1, "user", "question"), batch];
+        entries.extend((5..5 + PAGE as i64 - 1).map(|id| message(id, "assistant", "answer")));
+        let page = search(&entries, "topic:1", 0);
+        assert_eq!(page.len(), PAGE + 1);
+        assert_eq!(page[PAGE].data["more"], true);
+        assert_eq!(page[PAGE].data["ordinal"], 0);
+        assert_eq!(page[PAGE - 1].text, "two");
+        assert_eq!(search(&entries, "#4.2", 0)[0].text, "two");
+        assert_eq!(search(&entries, "#4.1", 0).len(), 1);
+        assert_eq!(search(&entries, "topic:1", 4)[0].id, 1);
+        entries[1].data["failed"] = json!(true);
+        assert!(search(&entries, "two", 0).is_empty());
+    }
+}

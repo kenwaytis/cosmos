@@ -8,6 +8,7 @@ mod blobatar;
 mod drafts;
 mod home;
 mod identity;
+mod temporary;
 use home::Startup;
 use view::personal_panel;
 mod remote;
@@ -63,6 +64,7 @@ enum Menu {
 }
 #[derive(Clone)]
 enum Do {
+    Temporary(temporary::Action),
     Project(view::ProjectAction),
     Upgrade(updates::Action),
     Remote(usize, remote::Action),
@@ -267,6 +269,7 @@ const TIMELINE_ROW_HINT: Pixels = px(80.);
 
 struct Desk {
     identity: identity::Identity,
+    temporary: Option<temporary::Chat>,
     pa_panel: personal_panel::Panel,
     dock: view::task_dock::Dock,
     bench: view::workbench::Bench,
@@ -504,6 +507,7 @@ impl Desk {
         Self {
             updates,
             identity: Default::default(),
+            temporary: None,
             pa_panel: personal_panel::Panel::new(win, cx),
             dock: Default::default(),
             bench: Default::default(),
@@ -1016,6 +1020,12 @@ impl Desk {
         cx.notify();
     }
     fn act(&mut self, action: Do, win: &mut Window, cx: &mut Context<Self>) {
+        if self.temporary.is_some() {
+            if let Do::Temporary(a) = action {
+                self.temporary_action(a, win, cx);
+            }
+            return;
+        }
         if matches!(action, Do::Open(_) | Do::Select(..)) && theme::current_preview(cx).is_some() {
             theme::preview(None, cx);
         }
@@ -1030,6 +1040,7 @@ impl Desk {
             self.settings.picker = None;
         }
         match action {
+            Do::Temporary(_) => return,
             Do::InspectHit(id, seq) => {
                 self.act(Do::Select(self.host, id), win, cx);
                 self.act(Do::Tree(tree::Action::Locate(seq)), win, cx);

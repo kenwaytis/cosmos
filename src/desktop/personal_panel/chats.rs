@@ -3,27 +3,54 @@ use chrono::{DateTime, Local, NaiveDate};
 use cosmos_agent::transport::Client;
 use std::time::Duration;
 
-// Independent, read-only IPC: slow history scans never occupy the active
-// conversation's pump, and project results never enter the panel cache.
+// Never display (or act on) hits from a previous session, branch or query.
+#[derive(Clone, PartialEq)]
+struct Scope {
+    id: String,
+    branch: i64,
+    head: i64,
+    query: String,
+    before: i64,
+    tasks: usize,
+}
 #[derive(Default)]
 pub(super) struct History {
+    scope: Option<Scope>,
     search: Option<Task<()>>,
-    hits: HashMap<String, String>,
-    previews: HashMap<String, (i64, Option<String>)>,
-    loading: bool,
+    hits: Vec<Entry>,
+    pages: Vec<i64>,
+    failed: bool,
+    generation: u64,
+    others: bool,
 }
-fn snippets(ids: &HashSet<String>, hits: Vec<(String, Entry)>) -> HashMap<String, String> {
-    let mut result = HashMap::new();
-    for (id, e) in hits {
-        if ids.contains(&id)
-            && (matches!(e.kind.as_str(), "user" | "assistant") || e.data["chat_ordinal"].is_u64())
-        {
-            result
-                .entry(id)
-                .or_insert_with(|| timeline::single_line(&e.text));
-        }
+#[derive(Clone)]
+pub(crate) enum Operation {
+    Others,
+    Retry,
+    Newer,
+    Older,
+    Locate(usize),
+    Quote(usize),
+    Topic(usize),
+}
+use Operation as Op;
+
+impl History {
+    fn action(&self, op: Op) -> Do {
+        PA(Action::History(self.generation, op))
     }
-    result
+    pub(super) fn invalidate(&mut self) {
+        self.scope = None;
+        self.search = None;
+        self.hits.clear();
+        self.failed = false;
+        self.generation = self.generation.wrapping_add(1);
+    }
+    pub(super) fn reset(&mut self) {
+        self.invalidate();
+        self.pages.clear();
+        self.others = false;
+    }
 }
 
 fn group(ms: i64, today: NaiveDate) -> (&'static str, String) {
@@ -37,115 +64,195 @@ fn group(ms: i64, today: NaiveDate) -> (&'static str, String) {
         _ => ("Earlier", at.format("%m/%d").to_string()),
     }
 }
-fn message(e: &Entry) -> Option<String> {
-    if matches!(e.kind.as_str(), "assistant" | "user") && !e.text.trim().is_empty() {
-        Some(timeline::single_line(&e.text))
-    } else {
-        cosmos_agent::chat_messages(e)?
-            .last()
-            .map(|s| timeline::single_line(s))
+fn reference(hit: &Entry) -> String {
+    match hit.data["ordinal"].as_u64() {
+        Some(n) => format!("#{}.{}", hit.id, n + 1),
+        None => format!("#{}", hit.id),
     }
 }
-fn matches_chat(query: &str, title: &str, preview: &str) -> bool {
-    query.is_empty()
-        || title.to_lowercase().contains(query)
-        || preview.to_lowercase().contains(query)
+fn anchor(rows: &[timeline::Row], snapshot: &Snapshot, hit: &Entry) -> Option<usize> {
+    let ordinal = hit.data["ordinal"].as_u64();
+    let offset = hit.data["offset"].as_u64().unwrap_or_default() as usize;
+    let mut first = None;
+    for (ix, row) in rows.iter().enumerate() {
+        if row.entry(snapshot).is_none_or(|e| e.id != hit.id) {
+            continue;
+        }
+        match &row.part {
+            timeline::Part::Chat { ordinal: n, .. } if ordinal == Some(*n as u64) => {
+                return Some(ix);
+            }
+            timeline::Part::Body(range) if ordinal.is_none() => {
+                if range.contains(&offset) {
+                    return Some(ix);
+                }
+                first.get_or_insert(ix);
+            }
+            _ => {}
+        }
+    }
+    first
 }
 impl Desk {
-    pub(super) fn search_chats(&mut self, cx: &mut Context<Self>) {
+    fn history_scope(&self, cx: &App) -> Option<Scope> {
+        let s = self.current()?;
+        if !self.personal()
+            || self.prefs.personal_tab != 0
+            || self.pa_panel.history.others
+            || !self.hosts[0].ssh.is_empty()
+            || self.id != self.identity.main_id
+            || self.id != self.data().id
+            || !self.machines[0].online
+            || self.identity.needs_review()
+            || self.blank().is_some()
+            || s.head <= 0
+        {
+            return None;
+        }
+        let panel = &self.pa_panel;
+        Some(Scope {
+            id: s.id.clone(),
+            branch: s.branch,
+            head: s.head,
+            query: panel.query.read(cx).value().trim().to_owned(),
+            before: panel.history.pages.last().copied().unwrap_or_default(),
+            tasks: self.data().tasks.len(),
+        })
+    }
+    fn fetch_history(&mut self, cx: &mut Context<Self>) {
+        let scope = self.history_scope(cx);
         let history = &mut self.pa_panel.history;
-        history.hits.clear();
-        history.search = None;
-        let query = self.pa_panel.query.read(cx).value().trim().to_owned();
-        if query.is_empty() || !self.machines[0].online || !self.hosts[0].ssh.is_empty() {
+        if scope == history.scope {
             return;
         }
-        let ids = self.machines[0]
-            .data
-            .sessions
-            .iter()
-            .filter(|s| s.personal)
-            .map(|s| s.id.clone())
-            .collect::<HashSet<_>>();
-        if ids.is_empty() {
-            return;
-        }
+        history.invalidate();
+        cx.notify();
+        let Some(scope) = scope else { return };
+        history.scope = Some(scope.clone());
+        let generation = history.generation;
         let runtime = self.pool.runtime.handle().clone();
         let host = self.hosts[0].clone();
+        // Read-only IPC on a separate connection, never the active reply pump.
         history.search = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(Duration::from_millis(350))
+                .timer(Duration::from_millis(260))
                 .await;
             let job = runtime.spawn(async move {
                 let mut client = Client::connect(&host).await?;
-                let reply = client.call(Request::Search { query }).await?;
-                Ok::<_, anyhow::Error>(snippets(&ids, reply.hits))
+                let reply = client
+                    .call(Request::Timeline {
+                        id: scope.id,
+                        query: scope.query,
+                        before: scope.before,
+                    })
+                    .await?;
+                Ok::<_, anyhow::Error>(reply.entries)
             });
             let result = job.await;
             let _ = this.update(cx, |desk, cx| {
-                let history = &mut desk.pa_panel.history;
-                if let Ok(Ok(hits)) = result {
-                    history.hits = hits;
+                let current = desk.history_scope(cx);
+                let h = &mut desk.pa_panel.history;
+                if generation != h.generation {
+                    return;
                 }
-                history.search = None;
+                if current != h.scope {
+                    h.invalidate();
+                } else {
+                    h.search = None;
+                    match result {
+                        Ok(Ok(hits)) => h.hits = hits,
+                        _ => h.failed = true,
+                    }
+                }
                 cx.notify();
             });
         }));
     }
-    fn preview_chats(&mut self, heads: Vec<(String, i64)>, cx: &mut Context<Self>) {
-        if self.pa_panel.history.loading
-            || !self.personal()
-            || !self.machines[0].online
-            || !self.hosts[0].ssh.is_empty()
-        {
+    pub(super) fn history_action(
+        &mut self,
+        generation: u64,
+        op: Op,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self.history_scope(cx);
+        let h = &mut self.pa_panel.history;
+        if generation != h.generation {
             return;
         }
-        self.pa_panel.history.loading = true;
-        let host = self.hosts[0].clone();
-        let job = self.pool.runtime.spawn(async move {
-            let mut previews = HashMap::new();
-            let mut client = Client::connect(&host).await.ok();
-            for (id, node) in heads {
-                let text = if let Some(client) = &mut client {
-                    client
-                        .call(Request::Preview {
-                            id: id.clone(),
-                            node,
-                        })
-                        .await
-                        .ok()
-                        .filter(|r| r.head == node)
-                        .and_then(|r| message(&r.preview?))
-                } else {
-                    None
-                };
-                previews.insert(id, (node, text));
+        if matches!(op, Op::Others) {
+            h.others = !h.others;
+            h.invalidate();
+            self.pa_panel.actions = None;
+            return;
+        }
+        if current.is_none() || h.scope != current {
+            return;
+        }
+        match op {
+            Op::Others => unreachable!(),
+            Op::Newer => {
+                h.pages.pop();
             }
-            previews
-        });
-        cx.spawn(async move |this, cx| {
-            let previews = job.await.unwrap_or_default();
-            let _ = this.update(cx, |desk, cx| {
-                let history = &mut desk.pa_panel.history;
-                history.loading = false;
-                history.previews.extend(previews);
-                cx.notify();
-            });
-        })
-        .detach();
+            Op::Older => {
+                if let Some(last) = h.hits.last().filter(|e| e.data["more"] == true) {
+                    h.pages.push(last.id);
+                }
+            }
+            Op::Retry => {}
+            Op::Topic(i) | Op::Locate(i) | Op::Quote(i) => {
+                let Some(hit) = h.hits.get(i) else {
+                    return;
+                };
+                if matches!(op, Op::Topic(_)) {
+                    if let Some(id) = hit.data["topic_id"].as_i64() {
+                        self.pa_panel.query.update(cx, |input, cx| {
+                            input.set_value(format!("topic:{id}"), win, cx)
+                        });
+                    }
+                    return;
+                }
+                let Some(ix) = anchor(&self.timeline.rows, &self.machines[0].data, hit) else {
+                    return;
+                };
+                if matches!(op, Op::Quote(_)) {
+                    let quote = format!(
+                        "> {} · {}\n\n",
+                        reference(hit),
+                        clip(&timeline::single_line(&hit.text), 180)
+                    );
+                    if self.editor.read(cx).is_composing() || self.sending() {
+                        return;
+                    }
+                    self.editor.update(cx, |editor, cx| {
+                        editor.set_selected_range(0..0, cx);
+                        editor.insert(quote, win, cx);
+                        editor.focus(win, cx);
+                    });
+                    self.capture_reply(cx);
+                } else if ix < self.list.item_count() {
+                    self.rail_jump = None;
+                    self.list.pause_following_tail();
+                    self.list.scroll_to(ListOffset {
+                        item_ix: ix,
+                        offset_in_item: px(0.),
+                    });
+                }
+                return;
+            }
+        }
+        h.invalidate();
+        self.pa_panel.scroll[0].set_offset(point(px(0.), px(0.)));
     }
-    pub(super) fn chat_threads(&self, width: Pixels, cx: &mut Context<Self>) -> Div {
+    fn topic_index(&self, cx: &mut Context<Self>) -> Div {
         let p = cx.ink();
         let panel = &self.pa_panel;
-        let query = panel.query.read(cx).value().trim().to_lowercase();
-        let tools = row()
-            .gap_2()
-            .mt(px(20.))
-            .mb(px(16.))
+        let h = &panel.history;
+        let scope = self.history_scope(cx);
+        let mut body = col()
             .child(
                 row()
-                    .min_w_0()
-                    .flex_1()
+                    .mt_2()
                     .h(px(35.))
                     .px(px(11.))
                     .gap(px(7.))
@@ -163,17 +270,175 @@ impl Desk {
                         ),
                     ),
             )
-            .child(
-                self.button("pa-new", I::SquarePen, "", PA(Action::New), cx)
-                    .size(px(34.))
-                    .border_1()
+            .child(hint(
+                "Search by keyword, date:YYYY-MM, project:name, task:ID or #ID",
+                p,
+            ));
+        if scope.is_none() {
+            return body.child(hint(
+                if self.blank().is_some() || self.current().is_some_and(|s| s.head == 0) {
+                    "No messages yet"
+                } else if !self.machines[0].online {
+                    "Offline"
+                } else {
+                    "Loading…"
+                },
+                p,
+            ));
+        }
+        if h.scope != scope || h.search.is_some() {
+            return body.child(hint("Loading…", p));
+        }
+        if h.failed {
+            return body.child(self.button(
+                "history-retry",
+                I::RefreshCw,
+                "Retry",
+                h.action(Op::Retry),
+                cx,
+            ));
+        }
+        let topics = panel.query.read(cx).value().trim().is_empty();
+        if topics {
+            body = body.child(header("Topics", p));
+        }
+        if !h.pages.is_empty() {
+            body = body.child(self.button(
+                "history-newer",
+                I::ChevronLeft,
+                "Newer messages",
+                h.action(Op::Newer),
+                cx,
+            ));
+        }
+        if h.hits.is_empty() {
+            return body.child(hint(
+                if topics {
+                    "No messages yet"
+                } else {
+                    "No matching messages"
+                },
+                p,
+            ));
+        }
+        let today = Local::now().date_naive();
+        for (i, hit) in h.hits.iter().enumerate() {
+            let (heading, time) = group(hit.at, today);
+            let stamp = if heading == "Earlier" {
+                DateTime::from_timestamp_millis(hit.at)
+                    .map(|d| d.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string())
+                    .unwrap_or_default()
+            } else {
+                format!("{} {time}", tr(heading))
+            };
+            let speaker = if hit.kind == "user" {
+                tr("You")
+            } else {
+                &self.identity.name
+            };
+            let reference = reference(hit);
+            let key = format!("history-{reference}");
+            let info = format!("{stamp}  ·  {speaker}  {reference}");
+            body = body.child(
+                col()
+                    .py_1()
+                    .border_b_1()
                     .border_color(p.border.default)
-                    .rounded(px(10.))
-                    .tooltip(|w, cx| {
-                        gpui_component::tooltip::Tooltip::new(tr("New chat")).build(w, cx)
-                    }),
+                    .child(
+                        click(key.clone(), h.action(Op::Locate(i)), cx)
+                            .flex_col()
+                            .items_start()
+                            .rounded_md()
+                            .p_2()
+                            .gap_1()
+                            .hover(|d| d.bg(p.interaction.hover))
+                            .child(label(info, p.foreground.muted).max_w_full().truncate())
+                            .child(
+                                label(timeline::single_line(&hit.text), p.foreground.primary)
+                                    .text_size(px(14.))
+                                    .line_height(px(20.))
+                                    .max_w_full()
+                                    .line_clamp(2),
+                            ),
+                    )
+                    .child(
+                        row()
+                            .child(self.button(
+                                format!("{key}-topic"),
+                                I::MessageCircle,
+                                "Topic",
+                                h.action(Op::Topic(i)),
+                                cx,
+                            ))
+                            .child(self.button(
+                                format!("{key}-quote"),
+                                I::SquarePen,
+                                "Quote",
+                                h.action(Op::Quote(i)),
+                                cx,
+                            )),
+                    ),
             );
-        let mut body = col().child(tools);
+        }
+        if h.hits.last().is_some_and(|e| e.data["more"] == true) {
+            body = body.child(self.button(
+                "history-older",
+                I::ChevronRight,
+                "Older messages",
+                h.action(Op::Older),
+                cx,
+            ));
+        }
+        body
+    }
+    pub(super) fn chat_threads(&self, width: Pixels, cx: &mut Context<Self>) -> Div {
+        let panel = &self.pa_panel;
+        let h = &panel.history;
+        let main = self.id == self.identity.main_id && !self.identity.needs_review();
+        if h.scope != self.history_scope(cx) {
+            let desk = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = desk.update(cx, |desk, cx| desk.fetch_history(cx));
+            });
+        }
+        let p = cx.ink();
+        let mut body = col().mt_3().child(
+            row()
+                .justify_between()
+                .child(self.button(
+                    "pa-temp",
+                    I::SquarePen,
+                    "Temporary chat",
+                    PA(Action::Temporary),
+                    cx,
+                ))
+                .when(main, |d| {
+                    d.child(self.button("pa-live", I::ArrowDown, "", Do::Bottom, cx))
+                }),
+        );
+        if main {
+            body = body.child(
+                self.button(
+                    "pa-others",
+                    if h.others {
+                        I::ChevronDown
+                    } else {
+                        I::ChevronRight
+                    },
+                    "Other chats",
+                    h.action(Op::Others),
+                    cx,
+                )
+                .justify_start(),
+            );
+            if !h.others {
+                return body.child(self.topic_index(cx));
+            }
+        }
+        body = body.child(
+            self.button("pa-new", I::SquarePen, "New chat", PA(Action::New), cx)
+                .justify_start(),
+        );
         if self.identity.needs_review() {
             body = body.child(hint("Choose another main conversation first", p));
         }
@@ -192,31 +457,8 @@ impl Desk {
                 std::cmp::Reverse(s.updated),
             )
         });
-        // Bound speculative reads even for profiles with thousands of chats.
-        if !panel.history.loading && self.machines[0].online && query.is_empty() {
-            let heads = sessions
-                .iter()
-                .filter(|s| s.head > 0 && s.id != self.data().id && s.state != "running")
-                .take(32)
-                .filter(|s| {
-                    panel
-                        .history
-                        .previews
-                        .get(&s.id)
-                        .is_none_or(|(head, _)| *head != s.head)
-                })
-                .map(|s| (s.id.clone(), s.head))
-                .collect::<Vec<_>>();
-            if !heads.is_empty() {
-                let desk = cx.weak_entity();
-                cx.defer(move |cx| {
-                    let _ = desk.update(cx, |d, cx| d.preview_chats(heads, cx));
-                });
-            }
-        }
-        let p = cx.ink();
+        // No cross-session search, cached hits or speculative preview reads.
         let mut previous = "";
-        let mut any = false;
         let mut ids = HashSet::new();
         for s in sessions {
             if !ids.insert(&s.id) {
@@ -232,48 +474,20 @@ impl Desk {
                 session_title(&s.title)
             };
             let status = self.status(0, s);
-            let preview = panel
-                .history
-                .hits
-                .get(&s.id)
-                .cloned()
-                .or_else(|| {
-                    draft
-                        .map(|d| d.text.as_str())
-                        .or_else(|| self.drafts.get(&(0, s.id.clone())).map(String::as_str))
-                        .filter(|v| !v.trim().is_empty())
-                        .map(timeline::single_line)
-                })
-                .or_else(|| {
-                    (s.id == self.data().id)
-                        .then(|| self.data().entries.iter().rev().find_map(message))
-                        .flatten()
-                })
-                .or_else(|| {
-                    panel
-                        .history
-                        .previews
-                        .get(&s.id)
-                        .filter(|(head, _)| *head == s.head)
-                        .and_then(|(_, text)| text.clone())
-                })
+            let preview = draft
+                .map(|d| d.text.as_str())
+                .or_else(|| self.drafts.get(&(0, s.id.clone())).map(String::as_str))
+                .filter(|v| !v.trim().is_empty())
+                .map(timeline::single_line)
                 .unwrap_or_else(|| {
-                    if main && draft.is_some() && self.welcome() {
-                        tr("Hi, I'm {name}.").replace("{name}", &self.identity.name)
-                    } else if draft.is_some() {
+                    if draft.is_some() {
                         tr("No messages yet").to_owned()
-                    } else if main && s.title != "New session" {
-                        session_title(&s.title)
                     } else {
                         tr(status.title()).to_owned()
                     }
                 });
-            if !panel.history.hits.contains_key(&s.id) && !matches_chat(&query, &title, &preview) {
-                continue;
-            }
-            any = true;
             let (heading, time) = group(s.updated, today);
-            if !main && query.is_empty() && previous != heading {
+            if !main && previous != heading {
                 body = body.child(header(heading, p));
                 previous = heading;
             }
@@ -283,11 +497,7 @@ impl Desk {
             let menu_id = s.id.clone();
             let item = click(
                 format!("pa-thread-{}", s.id),
-                if selected {
-                    Do::Open(Menu::Closed)
-                } else {
-                    Do::Select(0, s.id.clone())
-                },
+                PA(Action::OpenChat(s.id.clone())),
                 cx,
             )
             .relative()
@@ -431,16 +641,7 @@ impl Desk {
                 )
             }
         }
-        body.when(!any, |d| {
-            d.child(hint(
-                if panel.history.search.is_some() {
-                    "Loading…"
-                } else {
-                    "No matching chats"
-                },
-                p,
-            ))
-        })
+        body
     }
     pub(super) fn personal_activity(&self, cx: &Context<Self>) -> Div {
         let p = cx.ink();
@@ -588,34 +789,39 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
-    use super::{Entry, Local, group, matches_chat, message};
+    use super::{
+        Entry, Local, Snapshot, anchor, group,
+        timeline::{Part, Row},
+    };
     #[test]
-    fn search_includes_only_personal_messages_and_committed_chat_snippets() {
-        let hit = |id: &str, kind: &str, text: &str| {
-            (
-                id.to_owned(),
-                Entry {
-                    kind: kind.into(),
-                    text: text.into(),
-                    ..Default::default()
-                },
-            )
+    fn locate_uses_the_original_message_and_committed_bubble_ordinal() {
+        let mut hit = Entry {
+            id: 3,
+            data: serde_json::json!({"ordinal":1}),
+            ..Default::default()
         };
-        let mut batch = hit("a", "tool", "delivered");
-        batch.1.data = serde_json::json!({"chat_ordinal":0});
-        let result = super::snippets(
-            &["a".to_owned(), "b".to_owned()].into(),
-            vec![
-                hit("project", "user", "out of scope"),
-                hit("a", "tool", "hidden"),
-                batch,
-                hit("b", "assistant", "newest"),
-                hit("b", "user", "older"),
-            ],
-        );
-        assert_eq!(result.len(), 2);
-        assert_eq!(result["a"], "delivered");
-        assert_eq!(result["b"], "newest");
+        let s = Snapshot {
+            entries: vec![hit.clone()],
+            ..Default::default()
+        };
+        let rows = [0, 1].map(|ordinal| Row {
+            source: 0,
+            part: Part::Chat {
+                result: 0,
+                ordinal,
+                text: String::new(),
+            },
+        });
+        assert_eq!(anchor(&rows, &s, &hit), Some(1));
+        hit.id = 4;
+        assert_eq!(anchor(&rows, &s, &hit), None);
+        hit.id = 3;
+        hit.data = serde_json::json!({"offset":9});
+        let rows = [0..5, 5..10].map(|r| Row {
+            source: 0,
+            part: Part::Body(r),
+        });
+        assert_eq!(anchor(&rows, &s, &hit), Some(1));
     }
     #[test]
     fn groups_follow_local_calendar_not_a_24_hour_window() {
@@ -628,18 +834,5 @@ mod tests {
             group(ms, day.succ_opt().unwrap().succ_opt().unwrap()).0,
             "Earlier"
         );
-    }
-    #[test]
-    fn previews_exclude_internal_calls_and_support_multilingual_search() {
-        let mut e = Entry {
-            kind: "call".into(),
-            text: "hidden".into(),
-            ..Default::default()
-        };
-        assert!(message(&e).is_none());
-        e.kind = "assistant".into();
-        e.text = "Hello\n世界".into();
-        assert!(matches_chat("hello 世界", "", &message(&e).unwrap()));
-        assert!(matches_chat("工作", "工作进度", ""));
     }
 }

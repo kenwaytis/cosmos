@@ -14,7 +14,7 @@ mod preferences;
 mod routes;
 
 const TABS: [(I, &str); 4] = [
-    (I::MessageCircle, "Chats"),
+    (I::MessageCircle, "Timeline"),
     (I::Activity, "Activity"),
     (I::Brain, "Memory"),
     (I::SlidersHorizontal, "Settings"),
@@ -25,10 +25,13 @@ pub(crate) enum Action {
     Route(routes::Edit),
     Tab(usize),
     New,
+    Temporary,
+    History(u64, chats::Operation),
     Menu(String),
     Receipts(String),
     Manage(Menu),
     Main(String),
+    OpenChat(String),
     Customize,
     Edit,
     Preset(usize),
@@ -67,11 +70,11 @@ impl Panel {
             }
         })
         .detach();
-        let query = cx.new(|cx| InputState::new(win, cx).placeholder(tr("Search chats")));
+        let query = cx.new(|cx| InputState::new(win, cx).placeholder(tr("Search main history")));
         cx.subscribe(&query, |desk, _, event, cx| {
             if matches!(event, InputEvent::Change) {
                 desk.pa_panel.actions = None;
-                desk.search_chats(cx);
+                desk.pa_panel.history.reset();
                 desk.pa_panel.scroll[0].set_offset(point(px(0.), px(0.)));
                 cx.notify();
             }
@@ -126,11 +129,16 @@ fn hint(text: &'static str, p: &Ink) -> Div {
 }
 impl Desk {
     pub(crate) fn focus_chat_search(&self, win: &mut Window, cx: &mut Context<Self>) {
+        if self.id != self.identity.main_id || self.identity.needs_review() {
+            return;
+        }
         self.pa_panel
             .query
             .update(cx, |input, cx| input.focus(win, cx));
     }
     pub(crate) fn open_chats(&mut self, cx: &mut Context<Self>) {
+        self.pa_panel.history.reset();
+        self.pa_panel.scroll[0].set_offset(point(px(0.), px(0.)));
         self.pa_tab(0, cx);
     }
     fn pa_tab(&mut self, tab: usize, cx: &mut Context<Self>) {
@@ -140,6 +148,9 @@ impl Desk {
         self.pa_panel.preview = false;
         self.pa_panel.pose = None;
         self.prefs.personal_tab = tab;
+        if tab != 0 {
+            self.pa_panel.history.invalidate();
+        }
         if tab == 2 {
             self.refresh_memory(cx);
         }
@@ -169,6 +180,11 @@ impl Desk {
             }
             Action::Policy(e) => self.edit_policy(e, win, cx),
             Action::Tab(tab) => self.pa_tab(tab, cx),
+            Action::History(generation, op) => self.history_action(generation, op, win, cx),
+            Action::Temporary => {
+                self.pa_panel.history.reset();
+                self.begin_temporary(win, cx);
+            }
             Action::New => {
                 self.pa_panel
                     .query
@@ -186,9 +202,22 @@ impl Desk {
                 self.pa_panel.actions = None;
                 self.act(Do::Open(menu), win, cx);
             }
+            Action::OpenChat(id) => {
+                self.pa_panel.actions = None;
+                self.pa_panel.history.reset();
+                self.pa_panel.scroll[0].set_offset(point(px(0.), px(0.)));
+                if id != self.id {
+                    self.act(Do::Select(0, id), win, cx);
+                }
+            }
             Action::Main(id) => {
                 self.pa_panel.actions = None;
-                self.make_main(&id);
+                if self.make_main(&id) {
+                    self.pa_panel.history.reset();
+                    self.pa_panel
+                        .query
+                        .update(cx, |q, cx| q.set_value("", win, cx));
+                }
             }
             Action::Memory(op) => self.memory_action(op, win, cx),
             Action::Customize => {

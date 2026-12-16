@@ -76,6 +76,7 @@ enum Event {
     },
 }
 struct Index {
+    reset: bool,
     // Last visible personal message along this branch. Never persisted.
     message: i64,
     text_bytes: usize,
@@ -318,6 +319,14 @@ impl Journal {
                             }
                         }
                     }
+                    let reset = s.personal
+                        && e.kind == "summary"
+                        && e.data["epoch"] == 1
+                        && e.data["reason"] == "reset";
+                    if reset {
+                        self.native.clear();
+                        self.personal_digests.clear();
+                    }
                     let group = chat::group(&e);
                     let message = if !s.personal {
                         0
@@ -356,6 +365,7 @@ impl Journal {
                         s.usage = e.data["usage"].clone();
                     }
                     self.nodes.push(Index {
+                        reset,
                         message,
                         text_bytes: e.text.len(),
                         at: e.at,
@@ -1025,6 +1035,12 @@ impl Store {
                 && matches!(l.node(node).kind.as_str(), "tool" | "wake"),
             "No evidence on this path"
         );
+        ensure!(
+            !l.path_to(l.session.head, l.node(node).cursor)
+                .iter()
+                .any(|&n| l.node(n).reset),
+            "Evidence predates reset"
+        );
         l.preview(node)
     }
     pub fn preview(&self, id: &str, node: i64) -> Result<Entry> {
@@ -1272,6 +1288,11 @@ impl Store {
         let l = self.log(id)?;
         let head = l.node(l.session.head);
         let mut ids = l.path_to(head.parent, after);
+        if l.session.personal
+            && let Some(reset) = ids.iter().rposition(|&id| l.node(id).reset)
+        {
+            ids.drain(..reset);
+        }
         ids.retain(|id| {
             l.node(*id).text_bytes > 0
                 && matches!(

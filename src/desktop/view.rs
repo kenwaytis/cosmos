@@ -1,5 +1,7 @@
 #[path = "personal_panel.rs"]
 pub(super) mod personal_panel;
+#[path = "temporary_view.rs"]
+mod temporary_view;
 use super::*;
 #[path = "session_status.rs"]
 mod session_status;

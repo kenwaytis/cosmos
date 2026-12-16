@@ -12,6 +12,7 @@ pub use chat::chat_messages;
 mod context;
 pub mod continuity;
 pub mod delegation;
+pub mod history;
 pub mod i18n;
 pub mod peer;
 pub mod personal_files;
@@ -545,6 +546,16 @@ pub enum ImageRef {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
+    Temporary {
+        route: String,
+        nonce: String,
+        messages: Vec<String>,
+    },
+    Timeline {
+        id: String,
+        query: String,
+        before: i64,
+    },
     Continuity {
         id: String,
         action: continuity::Control,
@@ -740,6 +751,8 @@ impl Request {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Reply {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<Entry>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub host_version: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]

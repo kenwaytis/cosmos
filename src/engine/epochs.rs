@@ -20,6 +20,37 @@ impl Engine {
         ensure!(continuity::main(&id), "Main conversation required");
         match action {
             Control::Inspect => {}
+            Control::DeleteMarkdown { path, fingerprint } => {
+                let mut st = self.lock();
+                let s = st.store.get(&id).ok();
+                ensure!(
+                    s.as_ref().is_none_or(|s| s.personal && s.queued == 0)
+                        && !st.runs.contains_key(&id)
+                        && continuity::main(&id),
+                    "Wait for this turn to finish"
+                );
+                let mut book = Book::load(&id)?;
+                let original = personal_files::read_memory(&path)?;
+                ensure!(original.fingerprint == fingerprint, "Memory changed");
+                if let Some(s) = s {
+                    let fresh = context::Initialization::personal(&s.path, &st.config.instructions);
+                    let mut epoch =
+                        continuity::checkpoint(&[], fresh, &[], Boundary::Reset, &book.policy, 0)?;
+                    epoch.data["floor"] = json!(s.head);
+                    metrics::clear_prefix(&id)?;
+                    st.store.append(&id, epoch)?;
+                    st.rev += 1;
+                    st.config_epoch += 1;
+                    book.advance(&s);
+                    book.notes.retain(|n| !original.text.contains(&n.text));
+                    book.commit(&id)?;
+                }
+                let key = personal_files::delete_memory(&path, &fingerprint)?;
+                return Ok(Reply {
+                    text: key,
+                    ..Default::default()
+                });
+            }
             Control::Configure {
                 settings,
                 version,

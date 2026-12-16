@@ -4,6 +4,7 @@ mod network;
 mod remember;
 mod routes;
 mod runtime;
+mod temporary;
 mod title;
 use crate::{store::Store, tools::Progress, *};
 
@@ -352,6 +353,50 @@ impl Engine {
         };
         ensure!(!self.shutdown.is_cancelled(), "host stopping");
         match req {
+            Request::Temporary {
+                route,
+                nonce,
+                messages,
+            } => return self.temporary(route, nonce, messages).await,
+            Request::Timeline { id, query, before } => {
+                let (plan, tasks, branch) = {
+                    let st = self.lock();
+                    let s = st.store.get(&id)?;
+                    ensure!(
+                        query.len() <= 1024 && s.personal && continuity::main(&id),
+                        "Main conversation required"
+                    );
+                    (
+                        st.store.history(&id, 0)?,
+                        st.store
+                            .tasks()
+                            .filter(|t| t.source == id)
+                            .cloned()
+                            .collect::<Vec<_>>(),
+                        s.branch,
+                    )
+                };
+                let owner = id.clone();
+                let entries = tokio::task::spawn_blocking(move || -> Result<_> {
+                    let rows = plan.load(|e| {
+                        if e.kind != "tool" {
+                            e.data = Value::Null;
+                        }
+                    })?;
+                    Ok(history::search_with_tasks(
+                        &rows, &query, before, &owner, &tasks,
+                    ))
+                })
+                .await??;
+                ensure!(
+                    self.lock().store.get(&id)?.branch == branch && continuity::main(&id),
+                    "Conversation changed"
+                );
+                return Ok(Reply {
+                    entries,
+                    ..Default::default()
+                });
+            }
             Request::Continuity { id, action } => return self.control(id, action).await,
             Request::PersonalFolder => {
                 return Ok(Reply {
@@ -810,6 +855,8 @@ impl Engine {
         match req {
             Request::Discover
             | Request::PersonalFolder
+            | Request::Temporary { .. }
+            | Request::Timeline { .. }
             | Request::Continuity { .. }
             | Request::Register { .. }
             | Request::UndoMemory { .. }

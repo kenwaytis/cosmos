@@ -187,6 +187,10 @@ pub(crate) fn settings(id: &str) -> Settings {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Control {
+    DeleteMarkdown {
+        path: String,
+        fingerprint: String,
+    },
     Inspect,
     Configure {
         settings: Settings,

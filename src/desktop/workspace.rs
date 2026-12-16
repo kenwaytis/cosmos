@@ -1134,6 +1134,13 @@ fn title_bar(win: &Window, p: &Ink, navigation: Option<Div>) -> impl IntoElement
 
 impl Render for Desk {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(chat) = &self.temporary {
+            let mut shell = col().size_full().bg(cx.ink().surface.canvas);
+            if CUSTOM_TITLE_BAR {
+                shell = shell.child(title_bar(win, cx.ink(), None));
+            }
+            return shell.child(self.temporary_view(chat, cx));
+        }
         self.sync_model_editor(win, cx);
         self.sync_tools(win, cx);
         let personal = self.personal();

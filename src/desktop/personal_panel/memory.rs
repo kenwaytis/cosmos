@@ -214,11 +214,40 @@ impl Desk {
                 let text = memory.text.read(cx).value().to_string();
                 memory.busy = true;
                 memory.feedback = Feedback::default();
+                let deletion = if deleting && !self.identity.main_id.is_empty() {
+                    let host = self.hosts[0].clone();
+                    let id = self.identity.main_id.clone();
+                    let f = original.clone().unwrap();
+                    Some(self.pool.runtime.spawn(async move {
+                        anyhow::ensure!(host.ssh.is_empty(), "Local profile required");
+                        let mut c = cosmos_agent::transport::Client::connect(&host).await?;
+                        let r = c
+                            .call(Request::Continuity {
+                                id,
+                                action: cosmos_agent::continuity::Control::DeleteMarkdown {
+                                    path: f.path,
+                                    fingerprint: f.fingerprint,
+                                },
+                            })
+                            .await?;
+                        anyhow::ensure!(r.error.is_empty(), "{}", r.error);
+                        Ok::<_, anyhow::Error>(r.text)
+                    }))
+                } else {
+                    None
+                };
                 let job = cx.background_executor().spawn(async move {
                     let result = match (key, &original) {
                         (Some(key), _) => files::undo_memory(&key).map(|()| None),
                         (_, Some(f)) if deleting => {
-                            files::delete_memory(&f.path, &f.fingerprint).map(Some)
+                            if let Some(job) = deletion {
+                                job.await
+                                    .map_err(anyhow::Error::from)
+                                    .and_then(|x| x)
+                                    .map(Some)
+                            } else {
+                                files::delete_memory(&f.path, &f.fingerprint).map(Some)
+                            }
                         }
                         (_, Some(f)) => {
                             files::save_memory(&f.path, Some(&f.fingerprint), &text).map(Some)
@@ -281,7 +310,7 @@ impl Desk {
                     .child(header("Delete memory?", p))
                     .child(label(f.path.clone(), p.foreground.primary))
                     .child(hint(
-                        "Deleting memory does not erase messages, summaries or backups.",
+                        "Deleting restarts main work context. Messages and backups remain.",
                         p,
                     )),
                 Form::Edit(f) => body.child(label(f.path.clone(), p.foreground.primary)),
