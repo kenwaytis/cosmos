@@ -8,7 +8,8 @@ use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
 // The transcript owns its width. Overlays can use only the space outside it.
 const CONTENT_WIDTH: f32 = 720.;
 const PADDING: f32 = 18.;
-pub(in crate::view) const HEADER_HEIGHT: f32 = 84.;
+// Clearance belongs to row zero, so history can scroll under the floating header.
+const HEADER_CLEARANCE: f32 = 84.;
 
 pub(in crate::view) fn gutter(width: Pixels) -> Pixels {
     ((width - px(CONTENT_WIDTH)) / 2.).max(px(PADDING))
@@ -262,19 +263,20 @@ impl Desk {
             .timeline
             .message_times(ix)
             .and_then(|(prev, at)| separator(prev, at, Local::now().date_naive()));
+        let gap = if ix == 0 {
+            HEADER_CLEARANCE + if stamp.is_some() { 22. } else { 12. }
+        } else if stamp.is_some() {
+            22.
+        } else {
+            spacing(&rows[ix - 1], r, s)
+        };
         let mut item = col()
             .min_w_0()
             .w_full()
             .max_w(px(CONTENT_WIDTH + 2. * PADDING))
             .px(px(PADDING))
             .overflow_hidden()
-            .pt(px(if stamp.is_some() {
-                22.
-            } else if ix == 0 {
-                96. - HEADER_HEIGHT
-            } else {
-                spacing(&rows[ix - 1], r, s)
-            }))
+            .pt(px(gap))
             .when(ix + 1 == rows.len(), |d| d.pb(px(20.)))
             .when_some(stamp, |d, time| {
                 d.child(

@@ -1297,11 +1297,6 @@ impl Render for Desk {
                 );
                 remaining = 1.;
             } else {
-                // The toolbar is independent of task count, wrapping and folding.
-                // Scrolled rows stop below it even when only a summary fits.
-                if chat {
-                    body = body.pt(px(conversation::chat::HEADER_HEIGHT));
-                }
                 let mut messages = col()
                     .relative()
                     .flex_1()

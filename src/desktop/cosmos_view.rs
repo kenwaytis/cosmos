@@ -166,10 +166,10 @@ impl Desk {
                     .top_0()
                     .left_0()
                     .right_0()
-                    .h(px(if face.is_some() { 96. } else { 64. }))
+                    .h(px(76.))
                     .bg(linear_gradient(
                         180.,
-                        linear_color_stop(p.surface.canvas, 0.12),
+                        linear_color_stop(p.surface.canvas, 0.),
                         linear_color_stop(p.surface.canvas.opacity(0.), 1.),
                     )),
             )
