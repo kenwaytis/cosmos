@@ -667,7 +667,7 @@ Main conversation unavailable · choose another conversation|主对话不可用�
 Could not load personal-identity.json|无法读取 personal-identity.json|無法讀取 personal-identity.json|personal-identity.json を読み込めません
 Draft saved on another branch|草稿保存在另一条分支上|草稿已儲存於其他分支|別のブランチに下書きが保存されました
 Draft changed in another window|另一窗口修改了草稿，请重新加载|另一個視窗修改了草稿，請重新載入|別のウィンドウで下書きが変更されました
-Quote reply|引用回复|引用回覆|引用して返信
+Quote|引用|引用|引用
 Unread messages|以下是未读消息|以下是未讀訊息|ここから未読
 Working|正在处理|正在處理|作業中
 Typing…|正在输入…|正在輸入…|入力中…

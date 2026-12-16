@@ -3,6 +3,7 @@
 use super::*;
 use crate::timeline::Row;
 use chrono::{DateTime, Datelike, Local, NaiveDate};
+use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
 
 fn local(ms: i64) -> Option<DateTime<Local>> {
     DateTime::from_timestamp_millis(ms)
@@ -569,49 +570,32 @@ impl Desk {
             };
             bubble = bubble.child(self.markdown(ix, &key, text, cx));
         }
-        let actions = self.chat_actions(ix, text, cx);
-        row()
-            .group("chat-row")
-            .min_w_0()
-            .w_full()
-            .relative()
-            .when(user, |d| d.justify_end())
-            .child(bubble)
-            // Invisible elements still take part in flex layout. Anchor the
-            // toolbar to the opposite edge, even for full-width media/code.
-            .child(
-                actions
-                    .absolute()
-                    .top(px(8.))
-                    .when_else(user, |d| d.left_0(), |d| d.right_0())
-                    .rounded_lg()
-                    .bg(p.surface.elevated),
-            )
-    }
-
-    fn chat_actions(&self, ix: usize, text: &str, cx: &Context<Self>) -> Div {
-        let mut actions = row()
-            .flex_shrink_0()
-            .invisible()
-            .group_hover("chat-row", |d| d.visible());
-        if !text.is_empty() {
-            let reply = quote(text);
-            actions = actions
-                .child(
-                    row()
-                        .id(("reply", ix))
-                        .size(px(27.))
-                        .justify_center()
-                        .cursor_pointer()
-                        .rounded_md()
-                        .text_color(cx.ink().foreground.secondary)
-                        .hover(|d| d.bg(cx.ink().interaction.hover))
-                        .child(glyph(I::Reply, 15.))
-                        .tooltip(|w, cx| {
-                            gpui_component::tooltip::Tooltip::new(tr("Quote reply")).build(w, cx)
-                        })
-                        .on_click(cx.listener(move |desk, _, win, cx| {
-                            if desk.editor.read(cx).is_composing() || desk.sending() {
+        let row = row().min_w_0().w_full().when(user, |d| d.justify_end());
+        if text.is_empty() {
+            return row.child(bubble);
+        }
+        // Capture the displayed slice, not a virtual list index that can be reused.
+        let text = text.to_owned();
+        let session = self.id.clone();
+        let view = cx.weak_entity();
+        row.child(
+            bubble
+                .id(format!("bubble-{session}-{}-{ix}", e.id))
+                .context_menu(move |menu, _, _| {
+                    let copy = text.clone();
+                    let reply = quote(&text);
+                    let session = session.clone();
+                    let view = view.clone();
+                    menu.item(PopupMenuItem::new(tr("Copy")).on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                    }))
+                    .item(PopupMenuItem::new(tr("Quote")).on_click(move |_, win, cx| {
+                        let _ = view.update(cx, |desk, cx| {
+                            if desk.id != session
+                                || !desk.personal()
+                                || desk.editor.read(cx).is_composing()
+                                || desk.sending()
+                            {
                                 return;
                             }
                             desk.editor.update(cx, |editor, cx| {
@@ -621,15 +605,10 @@ impl Desk {
                             });
                             desk.capture_reply(cx);
                             cx.notify();
-                        })),
-                )
-                .child(
-                    self.button(("copy", ix), I::Copy, "", Do::Copy(text.to_owned()), cx)
-                        .size(px(27.))
-                        .px_0(),
-                );
-        }
-        actions
+                        });
+                    }))
+                }),
+        )
     }
 }
 
