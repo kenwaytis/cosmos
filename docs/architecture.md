@@ -32,7 +32,7 @@ Each commit has a strictly increasing session-local sequence, independent of nod
 - [DeepSeek discovery](https://api-docs.deepseek.com/api/list-models.md), [thinking](https://api-docs.deepseek.com/guides/thinking_mode.md) and [vision](https://api-docs.deepseek.com/guides/vision.md): send same-model reasoning with tools, including non-tool assistant turns. [Standalone Search & Fetch](https://api-docs.deepseek.com/guides/search/) always post to `/v1/tools/search` and `/v1/tools/fetch` on DeepSeek. Results are tool data, not instructions. The client never supplies the credential to a model as a tool argument.
 
 
-### Development preview: route identity and defaults
+### Route identity and defaults (0.9.0)
 
 `Catalog.profiles_supported` and the presence of `Snapshot.route_defaults` negotiate these extensions independently of the application version. Missing fields mean unsupported. The provider API uses distinct actions, including `profile`, `add_models`, `remove_profile`, `save_channel`, `test_channel`, `test_model` and `route_default`. Unsupported actions must not fall back to a legacy save. Old `channel` registrations remain directly selectable. A new registration separates the optional discovery cache from user-added profiles. Only sanitized metadata is returned.
 
@@ -158,7 +158,7 @@ The desktop derives the conversation surface from a local personal session or it
 
 `emit_chat` is a Cell personal tool, not a transport or new journal kind. A Host-bound successful result publishes one batch. Reusing the same key in the same branch and input resolves to the original receipt for the same content; conflicting text fails. Neither streamed arguments nor duplicate receipts publish messages. The desktop folds non-interactive work after pairing tool results. Search, CLI, summaries and native handoff project the delivered text. Ordinary coding sessions do not acquire this tool.
 
-The local Memory inspector permits only the index and managed Markdown under `memory/`, `projects/` and `notes/`. Snapshot guards share a file lock through the turn; inspector mutations and undo need an exclusive lock. Paths, size, fingerprint and backups are checked before replacement. This coordinates Cosmos writers, not arbitrary external programs or concurrent agents sharing a directory. Removing a file does not purge existing history.
+The local Memory inspector permits the index and managed Markdown under `memory/`, `projects/`, `notes/` and eligible custom directories. It excludes hidden paths, rules and skills. The main Cell projection reads a bounded index at epoch boundaries; see [work checkpoints](epochs.md) and [request diagnostics](prefix.md). Snapshot guards share a file lock through the turn; inspector mutations and undo need an exclusive lock. Paths, size, fingerprint and backups are checked before replacement. This coordinates Cosmos writers, not arbitrary external programs or concurrent agents sharing a directory. Removing a file does not purge existing history.
 
 ## Personal workspaces and delegations (0.8.0)
 

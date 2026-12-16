@@ -1,5 +1,17 @@
 # What has been exercised
 
+## 0.9.0 · Native settings, document memory and usage
+
+Linux x86-64 with separate private profiles, loopback HTTP/SSE fixtures, native GPUI on Xvfb/Mesa. The screenshots are application captures, not HTML. Names, conversations, model usage and destinations are test fixtures. No installed profile or paid endpoint was used.
+
+- [Memory](settings-090/memory.png): created a document from title and content, verified the generated path and index on disk, and reopened its preview. Confirmed the loopback destination before enabling extraction. A new turn produced one document update. Typed into the composer while the request was pending and after completion; the draft stayed focused and the success link expired. No extraction ran for the earlier text.
+- [Context](settings-090/context.png) · [Manual handoff](settings-090/organized.png): checked unknown and configured capacities, expanded estimates, switch and stepped threshold, idle picker, organization and reset confirmation. The optimized fixture reported 14,634 → 6,315 tokens, a reduction of 8,319 (56.8%). The controls above the action row remained pixel-identical before and after completion and after visiting Memory and returning. These are fixture measurements, not a performance claim.
+- [Usage](settings-090/usage.png) · [Request](settings-090/request.png): compared a 14-request ledger with the trend tooltip (3,584 cached + 2,296 uncached input, 224 output). Verified separate source rows, latest ten, all-request search and nested Escape. One append retained 100% of the previous logical prefix while the provider reported 256/420 cached tokens (61.0%) and unknown writes.
+- Locked suites: 287 tests passed with two opt-in probes excluded; 161 passed headless with the SSH probe excluded. Desktop separately passed 125 tests plus the updater test. The native long-answer probe passed separately (item 1, offset 7,388 px, displacement 240 px). Format, diff whitespace, strict all-target Clippy with and without default features, optimized production builds and both musl cross-builds were checked.
+- The Host tests include advancing an isolated idle timestamp and restarting twice without further dialogue, hard window protection with idle work disabled, reset and task ownership, temporary isolation, legacy consent, correction/disable/delete during a pending response, provider retries and external executor counter reconciliation. Tests do not assess a live model's judgment or the accuracy of an external provider's counters.
+- `tests/ssh_loopback.sh` passed the idle and busy 0.7.2 → 0.9.0 cutover cases with an isolated local sshd, disposable keys and the candidate x86-64 musl Host. The original temporary directory failed strict public-key access; the rerun used a private directory under a protected parent without changing the test or SSH policy.
+- Local testing is not evidence of Windows/macOS rendering, a physical ARM64 device, hardware IME, all theme/locale combinations or crash consistency under power loss. See the [workflow](https://github.com/kenwaytis/cosmos/actions/workflows/ci.yml) for the separate build and packaging checks.
+
 ## Main personal timeline · local 0.8.4 integration
 
 Linux GNU x86-64, disposable profiles and loopback providers only. Local commits build on `71046a1`; not a published update. [Usage and opt-in](recollection.md) · [Epochs](epochs.md) · [History](history.md) · [Prefix experiment](prefix.md).
