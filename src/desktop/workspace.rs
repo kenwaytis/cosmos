@@ -1401,11 +1401,13 @@ impl Render for Desk {
             }
             main = if chat {
                 main.relative()
-                    .when(dock.inset, |d| d.pt(dock.reserve))
+                    .when(dock.inset && !full_inspector, |d| {
+                        d.child(self.task_dock(&dock, cx))
+                    })
                     .child(body)
                     .when(!full_inspector, |d| {
                         d.child(self.chat_header(s, face, width, cx))
-                            .child(self.task_dock(&dock, cx))
+                            .when(!dock.inset, |d| d.child(self.task_dock(&dock, cx)))
                     })
             } else {
                 main.child(header).child(body)
@@ -1631,7 +1633,7 @@ impl Render for Desk {
                 // chat controls in a separate strip above the full-width pane.
                 let strip = div()
                     .relative()
-                    .h(dock.reserve)
+                    .min_h(px(78.))
                     .flex_shrink_0()
                     .when_some(self.current(), |d, s| {
                         d.child(self.chat_header(s, None, width, cx))

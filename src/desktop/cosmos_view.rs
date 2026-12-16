@@ -135,25 +135,23 @@ impl Desk {
         } else {
             session_title(&s.title)
         };
-        let mut left = floating()
-            .max_w((width * 0.35).min((width - px(226.)).max(px(44.))))
-            .child(
-                click("chats", Do::PersonalChats, cx)
-                    .min_w_0()
-                    .h_full()
-                    .px_3()
-                    .gap_2()
-                    .rounded_full()
-                    .hover(|d| d.bg(p.interaction.hover))
-                    .child(glyph(I::Menu, 16.))
-                    .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_size(px(13.))
-                            .child(title),
-                    ),
-            );
+        let mut left = floating().max_w(task_dock::switcher_width(width)).child(
+            click("chats", Do::PersonalChats, cx)
+                .min_w_0()
+                .h_full()
+                .px_3()
+                .gap_2()
+                .rounded_full()
+                .hover(|d| d.bg(p.interaction.hover))
+                .child(glyph(I::Menu, 16.))
+                .child(
+                    div()
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_size(px(13.))
+                        .child(title),
+                ),
+        );
         if !CUSTOM_TITLE_BAR {
             left = left.child(self.button("bar", I::PanelLeft, "", Do::ToggleBar, cx));
         }

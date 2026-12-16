@@ -8,6 +8,7 @@ pub(super) mod chat;
 mod question_view;
 #[path = "task_cards.rs"]
 mod task_cards;
+pub(super) use task_cards::task_status;
 
 pub(super) fn column() -> Div {
     col().w_full().min_w_0().max_w(px(858.)).px_7()

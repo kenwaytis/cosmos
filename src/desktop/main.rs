@@ -774,7 +774,7 @@ impl Desk {
                 }
                 self.reconcile(n, win, cx);
                 if n == 0 {
-                    self.sync_dock(win, cx);
+                    self.sync_dock(cx);
                 }
                 if refresh_tree {
                     self.request(Request::Tree {
@@ -1231,7 +1231,7 @@ impl Desk {
                 }));
                 if self.personal() {
                     self.prefs.personal_session = self.id.clone();
-                    self.sync_dock(win, cx);
+                    self.sync_dock(cx);
                 } else if let Some(s) = self.current().filter(|s| !s.personal) {
                     self.prefs.recent_project = Some((self.hosts[n].name.clone(), s.path.clone()));
                 }

@@ -39,8 +39,36 @@ pub(super) fn execution_tip(task: &Receipt) -> String {
     )
 }
 
-const ENTRY: f32 = 63.;
-const WIDTH: f32 = 198.;
+const WIDTH: f32 = 304.;
+
+// Leave room for the chat switcher even when its title fills the pill.
+pub(super) fn switcher_width(width: Pixels) -> Pixels {
+    (width * 0.35).min((width - px(226.)).max(px(44.)))
+}
+
+// Without an explicit title the Host stores a byte-clipped first line of
+// the delegation. Prefer its first meaningful clause over a cut-off prompt.
+fn short_title(raw: &str) -> String {
+    let text = timeline::single_line(raw);
+    if !text.ends_with('…') && text.chars().count() <= 56 {
+        return text;
+    }
+    let summary = text.strip_prefix('请').unwrap_or(&text).trim();
+    let clause = summary
+        .split(['。', '；', ';', '！', '？', '，', ','])
+        .next()
+        .unwrap_or_default();
+    if (6..=42).contains(&clause.chars().count()) {
+        return clause.to_owned();
+    }
+    let prefix = summary.chars().take(40).collect::<String>();
+    let end = prefix
+        .rsplit_once(' ')
+        .map(|(head, _)| head)
+        .filter(|s| s.len() >= 24)
+        .unwrap_or(&prefix);
+    format!("{}…", end.trim_end_matches('…').trim_end())
+}
 
 #[derive(Default)]
 pub(crate) struct Dock {
@@ -121,7 +149,7 @@ impl Dock {
         self.folded = !self.folded;
     }
 
-    fn update(&mut self, source: &str, branch: i64, tasks: &[Receipt], fold_new: bool) {
+    fn update(&mut self, source: &str, branch: i64, tasks: &[Receipt]) {
         if self.source != source || self.branch != branch {
             self.clear();
             self.source = source.to_owned();
@@ -137,7 +165,7 @@ impl Dock {
         if let Some(first) = live {
             if self.since.is_none() || self.active == 0 {
                 self.expiry = None;
-                self.folded = fold_new;
+                self.folded = false;
                 self.scroll = ScrollHandle::default();
                 // Include siblings which finished before the first sync, but
                 // don't replay old completed work on attach or branch change.
@@ -177,49 +205,40 @@ impl Dock {
 
     // Relative to the chat viewport, not the window or the inspector.
     pub(super) fn geometry(&self, width: Pixels, height: Pixels) -> Geometry {
-        let compact = width < px(1320.);
-        let top = px(if compact { 14. } else { 23. });
+        // A centered 756px transcript needs a clear gutter on both sides.
+        // Otherwise let flex layout reserve the actual wrapped list height.
         let right = px(if width < px(590.) { 10. } else { 24. });
-        let list = if self.expanded() {
-            px(ENTRY * self.rows.len() as f32 + 6.)
-                .min(px(245.))
-                .min(height * if height < px(520.) { 0.25 } else { 0.32 })
-        } else {
-            px(0.)
-        };
-        let reserve = top + px(38.) + list + px(14.);
+        let available = width - right - px(28.) - switcher_width(width);
         Geometry {
-            top,
             right,
-            list,
-            reserve,
-            inset: compact && self.expanded(),
-            hide_face: !self.rows.is_empty() && width < px(590.),
+            width: available.min(px(WIDTH)),
+            list: if self.expanded() {
+                (height * 0.38).min(px(370.))
+            } else {
+                px(0.)
+            },
+            inset: !self.rows.is_empty() && width < px(756. + 2. * (WIDTH + 40.)),
+            hide_face: !self.rows.is_empty() && width < px(810.),
         }
     }
 }
 
 pub(super) struct Geometry {
-    top: Pixels,
     right: Pixels,
+    width: Pixels,
     list: Pixels,
-    pub reserve: Pixels,
     pub inset: bool,
     pub hide_face: bool,
 }
 
 impl Desk {
-    pub(crate) fn sync_dock(&mut self, win: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn sync_dock(&mut self, cx: &mut Context<Self>) {
         if !self.personal() {
             return;
         }
         let branch = self.current().unwrap().branch;
-        self.dock.update(
-            &self.id,
-            branch,
-            &self.machines[0].data.tasks,
-            self.prefs.right_open && win.viewport_size().width < px(740.),
-        );
+        self.dock
+            .update(&self.id, branch, &self.machines[0].data.tasks);
         if self.dock.active == 0 && !self.dock.rows.is_empty() && self.dock.expiry.is_none() {
             // Only dwell on a real terminal transition. Repeated snapshots
             // don't reset the timer; a new cohort cancels the old dismissal.
@@ -254,11 +273,9 @@ impl Desk {
         let tasks = &self.machines[0].data.tasks;
         let side = self.prefs.right_open;
         let expanded = dock.expanded();
-        let waiting = dock
-            .rows
-            .first()
-            .is_some_and(|r| tasks[r.index].state == "waiting");
-        let mut head = row().h(px(36.)).flex_shrink_0().px(px(3.)).gap(px(3.));
+        let compact = !expanded && dock.active > 0;
+        let status_only = compact && (g.width < px(244.) || tr("Active tasks").chars().count() > 6);
+        let mut head = row().h(px(52.)).flex_shrink_0().px(px(6.)).gap(px(5.));
         if !dock.rows.is_empty() {
             let title = if dock.active > 0 {
                 "Active tasks"
@@ -270,15 +287,18 @@ impl Desk {
             head = head
                 .child(
                     click("pa-fold-tasks", Do::FoldTasks, cx)
-                        .h(px(30.))
+                        .h(px(38.))
                         .rounded_full()
                         .px(px(9.))
                         .gap(px(7.))
+                        .when(status_only, |d| d.px(px(3.)).gap(px(3.)))
                         .min_w_0()
-                        .when(expanded, |d| d.flex_1())
+                        .flex_1()
                         .hover(|d| d.bg(p.interaction.hover))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(div().min_w_0().truncate().child(tr(title)))
+                        .when(!status_only, |d| {
+                            d.child(div().min_w_0().truncate().child(tr(title)))
+                        })
                         .when(dock.active > 0, |d| {
                             d.child(
                                 label(dock.active.to_string(), p.accent.text)
@@ -288,8 +308,17 @@ impl Desk {
                                     .bg(p.accent.subtle),
                             )
                         })
-                        .when(!expanded && waiting, |d| d.child(dot(p.status.warning)))
-                        .when(expanded, |d| d.child(grow()))
+                        .when(compact, |d| {
+                            let (state, color) = self.dock_status(&tasks[dock.rows[0].index], p);
+                            d.child(dot(color)).child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(color)
+                                    .child(tr(state)),
+                            )
+                        })
+                        .child(div().flex_grow_1())
                         .child(glyph(
                             if expanded {
                                 I::ChevronUp
@@ -303,15 +332,20 @@ impl Desk {
         }
         head = head.child(
             self.button("chat-panel", I::PanelRight, "", Do::TogglePersonal, cx)
-                .size(px(30.))
+                .size(px(38.))
                 .px_0()
                 .rounded_full()
                 .when(side, |d| d.bg(p.accent.subtle).text_color(p.accent.text)),
         );
-        col()
-            .absolute()
-            .top(g.top)
-            .right(g.right)
+        let sheet = col()
+            .flex_shrink_0()
+            .when(!dock.rows.is_empty(), |d| {
+                d.w(if expanded {
+                    g.width
+                } else {
+                    g.width.min(px(264.))
+                })
+            })
             .occlude()
             .rounded(px(20.))
             .shadow_md()
@@ -322,47 +356,47 @@ impl Desk {
             .border_color(p.border.default)
             .child(head)
             .when(expanded, |d| {
-                d.w(px(WIDTH)).child(
+                d.child(
                     col()
                         .id("pa-dock-entries")
-                        .h(g.list)
+                        .max_h(g.list)
                         .px(px(6.))
                         .pb(px(6.))
                         .overflow_y_scroll()
                         .track_scroll(&dock.scroll)
-                        .children(
-                            dock.rows
-                                .iter()
-                                .enumerate()
-                                .map(|(i, slot)| self.dock_row(slot, i == 0, cx)),
-                        ),
+                        .children(dock.rows.iter().map(|slot| self.dock_row(slot, cx))),
                 )
-            })
+            });
+        col()
+            .w_full()
+            .items_end()
+            .flex_shrink_0()
+            .pt(px(14.))
+            .pr(g.right)
+            .pb(px(10.))
+            .when(!g.inset, |d| d.absolute().top_0().right_0())
+            .child(sheet)
     }
 
-    fn dock_row(&self, slot: &Slot, first: bool, cx: &Context<Self>) -> Stateful<Div> {
-        let p = cx.ink();
-        let tasks = &self.machines[0].data.tasks;
-        let task = &tasks[slot.index];
-        let label = &tasks[slot.receipts[0]].title;
-        let number = slot.number;
+    fn dock_status(&self, task: &Receipt, p: &Ink) -> (&'static str, Hsla) {
         let state = if !self.machines[0].online && !task.finished() {
             "offline"
         } else {
             &task.state
         };
-        let (title, icon, color) = match state {
-            "waiting" => ("Waiting for reply", I::CircleQuestionMark, p.status.warning),
-            "running" => ("running", I::LoaderCircle, p.accent.text),
-            "queued" => ("Queued", I::Clock, p.status.info),
-            "idle" => ("Completed", I::CircleCheck, p.foreground.muted),
-            "failed" => ("Failed", I::CircleX, p.status.error),
-            "interrupted" => ("interrupted", I::TriangleAlert, p.status.warning),
-            "stopped" => ("stopped", I::Square, p.foreground.muted),
-            "cancelled" => ("Cancelled", I::Square, p.foreground.muted),
-            "offline" => ("Offline", I::Unplug, p.foreground.muted),
-            _ => ("Result unknown", I::CircleQuestionMark, p.foreground.muted),
-        };
+        match state {
+            "waiting" => ("Waiting for reply", p.status.warning),
+            "running" => ("running", p.status.info),
+            _ => conversation::task_status(state, p),
+        }
+    }
+
+    fn dock_row(&self, slot: &Slot, cx: &Context<Self>) -> Stateful<Div> {
+        let p = cx.ink();
+        let tasks = &self.machines[0].data.tasks;
+        let task = &tasks[slot.index];
+        let number = slot.number;
+        let (title, color) = self.dock_status(task, p);
         let id = format!("dock-{}-{}", task.host, task.session);
         let target = self.task_target(task);
         let entry = if let Some(n) = target {
@@ -375,6 +409,29 @@ impl Desk {
         } else {
             leaf(&task.path)
         };
+        let label = slot
+            .receipts
+            .iter()
+            .map(|&i| tasks[i].title.as_str())
+            .chain(
+                target
+                    .and_then(|n| {
+                        self.machines[n]
+                            .data
+                            .sessions
+                            .iter()
+                            .find(|s| s.id == task.session)
+                    })
+                    .map(|s| s.title.as_str()),
+            )
+            .map(str::trim)
+            .find(|s| {
+                !s.is_empty()
+                    && *s != task.session
+                    && *s != "New session"
+                    && !s.starts_with("Cosmos Personal Agent delegation")
+            })
+            .unwrap_or(&project);
         let tip = format!(
             "{} · {} · {} · {}\n{}",
             task.host,
@@ -383,69 +440,57 @@ impl Desk {
             tr(title),
             execution_tip(task)
         );
-        let status_icon = if state == "running" {
-            gpui::svg()
-                .path(icon.path())
-                .size(px(13.))
-                .flex_shrink_0()
-                .text_color(color)
-                .with_timed_transformation(gpui::TimedTransformation::rotation(
-                    Duration::from_millis(1600),
-                    gpui::Transformation::default(),
-                ))
-                .into_any_element()
-        } else {
-            glyph(icon, 13.).into_any_element()
-        };
         entry
-            .h(px(ENTRY))
+            .flex_col()
+            .w_full()
             .flex_shrink_0()
-            .px_2()
-            .gap_1()
-            .when(!first, |d| d.border_t_1().border_color(p.border.default))
-            .when(state == "waiting", |d| {
-                d.bg(p.status.warning.alpha(0.09)).rounded(px(11.))
-            })
+            .px(px(12.))
+            .py(px(15.))
+            .gap(px(8.))
+            .border_t_1()
+            .border_color(p.border.default)
             .when(target.is_some(), |d| {
                 d.hover(|d| d.bg(p.interaction.hover).rounded(px(11.)))
             })
             .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
             .child(
-                col()
-                    .min_w_0()
-                    .flex_1()
-                    .gap(px(5.))
+                row()
+                    .w_full()
+                    .items_start()
+                    .gap_2()
                     .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .truncate()
+                        grow()
+                            .text_size(px(16.))
+                            .line_height(px(25.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .line_clamp(3)
                             .when(task.finished(), |d| d.text_color(p.foreground.secondary))
-                            .child(session_title(label)),
+                            .child(short_title(label)),
                     )
+                    .when(target.is_some(), |d| {
+                        d.child(
+                            row()
+                                .h(px(25.))
+                                .text_color(p.foreground.muted)
+                                .child(glyph(I::ChevronRight, 14.)),
+                        )
+                    }),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .gap_2()
+                    .text_color(p.foreground.muted)
+                    .child(grow().truncate().child(format!("{project} · {number:02}")))
                     .child(
                         row()
-                            .gap_1()
-                            .text_size(px(11.5))
-                            .line_height(px(17.))
-                            .text_color(p.foreground.muted)
-                            .child(grow().truncate().child(format!("{project} · {number:02}")))
-                            .child(
-                                row()
-                                    .text_color(color)
-                                    .gap(px(4.))
-                                    .flex_shrink_0()
-                                    .child(status_icon)
-                                    .child(tr(title)),
-                            ),
+                            .text_color(color)
+                            .gap(px(6.))
+                            .flex_shrink_0()
+                            .child(dot(color))
+                            .child(tr(title)),
                     ),
             )
-            .when(target.is_some(), |d| {
-                d.child(
-                    row()
-                        .text_color(p.foreground.muted)
-                        .child(glyph(I::ChevronRight, 14.)),
-                )
-            })
     }
 }
 
@@ -465,6 +510,31 @@ mod tests {
             started: n,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn preserve_titles_and_summarize_clipped_requests() {
+        assert_eq!(
+            super::short_title("检查窄窗口下长任务标题与右侧栏同时显示时的换行效果"),
+            "检查窄窗口下长任务标题与右侧栏同时显示时的换行效果"
+        );
+        assert_eq!(
+            super::short_title("请添加回到底部按钮，完成后检查窄屏和滚动状态…"),
+            "添加回到底部按钮"
+        );
+    }
+
+    #[test]
+    fn waiting_refresh_keeps_manual_fold() {
+        let mut dock = Dock::default();
+        let mut tasks = [task(1, "a", "running"), task(2, "b", "queued")];
+        dock.update("main", 2, &tasks);
+        dock.toggle();
+        tasks[1].state = "waiting".into();
+        dock.update("main", 2, &tasks);
+        assert!(!dock.expanded());
+        assert_eq!(dock.rows[0].index, 1);
+        assert_eq!(dock.active, 2);
     }
 
     #[test]
@@ -488,7 +558,7 @@ mod tests {
             task(7, "a", "idle"),
         ];
         let mut dock = Dock::default();
-        dock.update("main", 2, &tasks, false);
+        dock.update("main", 2, &tasks);
         assert_eq!(dock.active, 3);
         assert_eq!(dock.rows.len(), 3);
         assert_eq!(dock.rows[0].index, 1);
@@ -500,12 +570,12 @@ mod tests {
             5
         );
         dock.fold();
-        dock.update("main", 2, &tasks, false);
+        dock.update("main", 2, &tasks);
         assert!(!dock.expanded());
-        dock.update("other", 2, &tasks, false);
+        dock.update("other", 2, &tasks);
         assert_eq!(dock.active, 1);
         assert!(dock.expanded());
-        dock.update("main", 3, &tasks, false);
+        dock.update("main", 3, &tasks);
         assert!(dock.rows.is_empty());
     }
 
@@ -520,26 +590,27 @@ mod tests {
             task(2, "a", "idle"),
             task(3, "b", "running"),
         ];
-        dock.update("main", 2, &tasks, true);
+        dock.update("main", 2, &tasks);
         assert_eq!(dock.rows.len(), 2);
-        assert!(!dock.expanded());
-        dock.toggle();
-        tasks[2].state = "idle".into();
-        dock.update("main", 2, &tasks, false);
-        assert_eq!(dock.active, 0);
         assert!(dock.expanded());
+        dock.fold();
+        tasks[2].state = "idle".into();
+        dock.update("main", 2, &tasks);
+        assert_eq!(dock.active, 0);
+        assert!(!dock.expanded());
         tasks.push(Receipt {
             source_node: 20,
             ..task(4, "c", "running")
         });
-        dock.update("main", 2, &tasks, false);
+        dock.update("main", 2, &tasks);
         assert_eq!(dock.rows.len(), 1);
         assert_eq!(dock.rows[0].index, 3);
+        assert!(dock.expanded());
         tasks[3].state = "failed".into();
-        dock.update("main", 2, &tasks, false);
+        dock.update("main", 2, &tasks);
         assert_eq!(dock.active, 0);
         dock.clear();
-        dock.update("main", 2, &tasks, false);
+        dock.update("main", 2, &tasks);
         assert!(dock.rows.is_empty());
     }
 
@@ -547,17 +618,17 @@ mod tests {
     fn split_view_keeps_the_whole_dock_left_of_the_inspector() {
         let mut dock = Dock::default();
         let tasks = [task(1, "work", "running")];
-        dock.update("main", 2, &tasks, false);
+        dock.update("main", 2, &tasks);
         let viewport = px(1660.);
         let divider = viewport - px(341.);
         for left in [px(0.), px(254.)] {
             let g = dock.geometry(divider - left, px(720.));
             assert_eq!(divider - g.right, px(1295.));
-            assert_eq!(divider - g.right - px(super::WIDTH), px(1097.));
+            assert_eq!(divider - g.right - g.width, px(991.));
             assert!(g.list > px(0.));
         }
         dock.fold();
-        dock.update("main", 2, &tasks, false);
+        dock.update("main", 2, &tasks);
         assert_eq!(dock.geometry(divider, px(720.)).list, px(0.));
     }
 
@@ -567,18 +638,19 @@ mod tests {
         let tasks: Vec<_> = (0..20)
             .map(|n| task(n, &n.to_string(), "running"))
             .collect();
-        dock.update("main", 2, &tasks, false);
-        for w in [320., 390., 850., 1280., 1339.] {
+        dock.update("main", 2, &tasks);
+        for w in [320., 390., 850., 1280., 1339., 1444., 1800.] {
             let g = dock.geometry(px(w), px(796.));
-            assert_eq!(g.inset, w < 1320.);
-            assert_eq!(g.list, px(245.));
+            assert_eq!(g.inset, w < 1444.);
+            assert!(g.width + g.right + super::switcher_width(px(w)) + px(28.) <= px(w));
+            assert_eq!(g.list, px(796. * 0.38));
             assert_eq!(g.right, px(if w < 590. { 10. } else { 24. }));
             dock.fold();
             let folded = dock.geometry(px(w), px(796.));
-            assert_eq!((g.top, g.right), (folded.top, folded.right));
+            assert_eq!(g.right, folded.right);
             assert_eq!(folded.list, px(0.));
             dock.toggle();
         }
-        assert_eq!(dock.geometry(px(700.), px(500.)).list, px(125.));
+        assert_eq!(dock.geometry(px(700.), px(500.)).list, px(190.));
     }
 }

@@ -33,7 +33,7 @@ pub(super) fn memory_changes(e: &Entry) -> Option<&[Value]> {
     .then_some(changes)
 }
 
-pub(super) fn task_status(state: &str, p: &Ink) -> (&'static str, Hsla) {
+pub(in crate::view) fn task_status(state: &str, p: &Ink) -> (&'static str, Hsla) {
     match state {
         "waiting" => ("Waiting for your answer", p.status.waiting),
         "running" => ("running", p.status.running),
