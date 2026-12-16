@@ -305,7 +305,19 @@ impl Desk {
                 if let Some(changes) = task_cards::memory_changes(e) {
                     self.memory_notice(item, ix, changes, cx)
                 } else if side(r, s).is_some() {
-                    item.child(self.bubble(ix, e, text, cx))
+                    // Only Host receipts for this exact input are actionable.
+                    // Keep them in the same list row so neither read counts nor
+                    // persisted message anchors change when a task arrives.
+                    item.child(self.bubble(ix, e, text, cx)).children(
+                        self.timeline.tasks(s, e).map(|task| {
+                            div()
+                                .id(format!("inline-{}", task.id))
+                                .w_full()
+                                .max_w(px(420.))
+                                .mt_2()
+                                .child(self.task_card(task, cx))
+                        }),
+                    )
                 } else {
                     // Preserve source attribution, errors, and wake/task notices.
                     self.message(item, ix, e, text, cx)
@@ -552,7 +564,15 @@ impl Desk {
         } else if group.iter().any(|r| phase(r) != Phase::Done) {
             (I::CircleQuestionMark, p.foreground.muted, "Result unknown")
         } else {
-            (I::CircleCheck, p.foreground.secondary, "Completed")
+            // A successful peer call only means that the request was delivered.
+            // The target can still be waiting for the user or even fail later.
+            match focus.map(|r| self.timeline.row_tool(r, s, running).name) {
+                Some("start_session") => (I::ArrowUpRight, p.foreground.secondary, "Delegate work"),
+                Some("send_message") => {
+                    (I::ArrowUpRight, p.foreground.secondary, "Coordinate work")
+                }
+                _ => (I::CircleCheck, p.foreground.secondary, "Completed"),
+            }
         };
         let pill = self
             .disclosure(ix, cx)

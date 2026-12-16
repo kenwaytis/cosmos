@@ -48,15 +48,17 @@ fn items<'a>(
     projects: bool,
 ) -> Vec<Item> {
     let mut sessions = sessions.filter(|(_, s, _)| !s.personal).collect::<Vec<_>>();
-    sessions.sort_by_key(|&(n, s, state)| {
-        (
-            !projects && state != Status::Waiting,
-            !projects && !state.active(),
-            Reverse(s.updated),
-            n,
-            &s.id,
-        )
-    });
+    sessions.sort_by_key(|&(n, s, _)| (Reverse(s.updated), n, &s.id));
+    if !projects {
+        // Union, not a quota: a long-running job must not disappear, and a
+        // busy machine must not evict a recently visited idle session either.
+        let mut index = 0;
+        sessions.retain(|(_, _, state)| {
+            index += 1;
+            index <= 4 || state.active()
+        });
+        sessions.sort_by_key(|(_, _, state)| (*state != Status::Waiting, !state.active()));
+    }
     let mut paths = HashMap::new();
     let mut rows: Vec<Item> = Vec::new();
     for (n, s, state) in sessions {
@@ -68,8 +70,6 @@ fn items<'a>(
                 row.count += 1;
                 continue;
             }
-        } else if rows.len() >= 4 && !state.active() {
-            break;
         }
         rows.push(Item {
             session: s.id.clone(),
@@ -469,7 +469,8 @@ mod tests {
             }),
             false,
         );
-        assert_eq!(rows.len(), 31);
+        assert_eq!(rows.len(), 35);
+        assert_eq!(rows[31].session, "499");
         assert_eq!(rows[0].session, "0");
         for row in rows {
             let action = Target::Session(row.host, row.session.clone()).action();
