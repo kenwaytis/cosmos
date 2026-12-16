@@ -261,7 +261,7 @@ async fn probe(providers: &Providers, mut m: Model) -> Result<()> {
     );
     let mut answer = model::Answer::default();
     let meter = metrics::Meter::default();
-    let completion = model::complete(providers, &m, request, &mut answer, &meter, |_| {});
+    let completion = model::complete(providers, &m, request, &mut answer, &meter, |_| {}, None);
     ensure!(
         matches!(
             tokio::time::timeout(Duration::from_secs(45), completion).await,

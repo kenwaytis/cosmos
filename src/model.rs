@@ -304,7 +304,9 @@ pub(crate) async fn complete(
     answer: &mut Answer,
     meter: &crate::metrics::Meter,
     mut changed: impl FnMut(&Answer),
+    diagnostic: Option<(&str, bool)>,
 ) -> Result<()> {
+    let diagnostic = diagnostic.map(|(id, compact)| metrics::Probe::new(id, compact, m, &b));
     let mut rejected = None;
     for attempt in 0..4 {
         let mut req = p.http.post(&m.url);
@@ -340,7 +342,7 @@ pub(crate) async fn complete(
         }
         let result = async {
             let req = payload(req, m, &b);
-            let timing = meter.request();
+            let mut timing = meter.request(diagnostic.clone());
             let r = req.send().await?;
             let request_id = r
                 .headers()
@@ -388,6 +390,9 @@ pub(crate) async fn complete(
                 anyhow::bail!("HTTP {status} {request_id}: {}", clip(&text, 1800))
             }
             let decoded = decode(r, m, answer, &mut changed, &timing).await;
+            if let Some(probe) = &mut timing.probe {
+                probe.success = decoded.is_ok();
+            }
             drop(timing);
             if let Err(e) = &decoded
                 && m.api == "chatgpt"

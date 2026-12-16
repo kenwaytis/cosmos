@@ -729,12 +729,16 @@ impl Engine {
             if let Some((key, plan, m, root, personal, cfg)) = projection {
                 let sid = id.clone();
                 let measured = tokio::task::spawn_blocking(move || -> Result<_> {
-                    let entries = plan.load(|_| {})?;
+                    let mut entries = plan.load(|_| {})?;
+                    let primary = personal && continuity::main(&sid);
+                    if primary {
+                        continuity::excerpts(&mut entries);
+                    }
                     Ok(context::measure(
                         &entries,
                         &m,
                         root,
-                        tools::scoped(&cfg, personal),
+                        continuity::tools(&cfg, personal, primary),
                         &sid,
                     ))
                 })
@@ -1531,6 +1535,7 @@ impl Engine {
             );
         }
         let m = &model;
+        let primary = s.personal && continuity::main(id);
         let manual = item.mode == "compact";
         let mut pending_input = (!manual && !item.peer()).then_some(item.text);
         let mut pressure = 0;
@@ -1592,7 +1597,10 @@ impl Engine {
                 let delta = self.lock().store.latest_input(id)?;
                 entries.extend(tokio::task::spawn_blocking(move || delta.load(|_| {})).await??);
             }
-            let defs = tools::scoped(&cfg, s.personal);
+            if primary {
+                continuity::excerpts(&mut entries);
+            }
+            let defs = continuity::tools(&cfg, s.personal, primary);
             let plan = context::project(&entries, m, &root.message, &defs, manual, pressure)?;
             let compact = plan.compact;
             ensure!(
@@ -1616,7 +1624,7 @@ impl Engine {
             update(&answer);
             let result = tokio::select! {
                 _=cancel.cancelled()=>Err(anyhow::anyhow!("cancelled")),
-                result = model::complete(&self.providers, m, request, &mut answer, meter, update) => result,
+                result = model::complete(&self.providers, m, request, &mut answer, meter, update,primary.then_some((id,compact))) => result,
             };
             if result.is_err() {
                 update(&answer);
@@ -1799,6 +1807,12 @@ impl Engine {
                 {
                     let token = self.lock().runs[id].token.clone();
                     self.peer(&token, &call.name, args).await.map(|r| r.text)
+                }
+                Ok(args) if s.personal && call.name == "read_evidence" && continuity::main(id) => {
+                    let node = args["node"].as_i64().unwrap_or(0);
+                    self.lock().store.evidence(id, node).and_then(|e| {
+                        continuity::evidence(e, args["offset"].as_u64().unwrap_or_default())
+                    })
                 }
                 Ok(args) if matches!(call.name.as_str(), "web_search" | "web_fetch") => {
                     web::run(&self.providers, call.name == "web_search", &args, cancel).await

@@ -28,6 +28,7 @@ pub(super) async fn generate(engine: Engine, id: String, session_route: String, 
         &mut answer,
         &meter,
         |_| {},
+        None,
     );
     if !matches!(
         timeout(Duration::from_secs(30), completion).await,

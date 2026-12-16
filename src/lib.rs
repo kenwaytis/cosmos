@@ -10,6 +10,7 @@ pub use auth::quota;
 mod chat;
 pub use chat::chat_messages;
 mod context;
+mod continuity;
 pub mod delegation;
 pub mod i18n;
 pub mod peer;

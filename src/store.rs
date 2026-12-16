@@ -1010,6 +1010,16 @@ impl Store {
         ensure!(node > 0, "root has no message");
         Ok(log.plan(vec![node]))
     }
+    pub fn evidence(&self, id: &str, node: i64) -> Result<Entry> {
+        let l = self.log(id)?;
+        ensure!(
+            node > 0
+                && l.path_to(l.session.head, 0).contains(&node)
+                && matches!(l.node(node).kind.as_str(), "tool" | "wake"),
+            "No evidence on this path"
+        );
+        l.preview(node)
+    }
     pub fn preview(&self, id: &str, node: i64) -> Result<Entry> {
         self.log(id)?.preview(node)
     }

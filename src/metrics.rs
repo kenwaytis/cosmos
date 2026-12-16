@@ -1,5 +1,8 @@
 //! Host-owned cumulative counters. Only snapshots cross the wire / journal boundary;
 //! in particular an Instant is never reconstructed from a wall clock.
+mod prefix;
+pub(crate) use prefix::Probe;
+pub use prefix::{PrefixReport, clear_prefix, recent_prefix};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -126,6 +129,7 @@ struct Report {
     input: Option<u64>,
     output: Option<u64>,
     cached: Option<u64>,
+    written: Option<u64>,
 }
 impl Report {
     fn read(v: &Value) -> Self {
@@ -139,6 +143,7 @@ impl Report {
             input,
             output,
             cached: v["cached"].as_u64(),
+            written: v["raw"]["cache_creation_input_tokens"].as_u64(),
         }
     }
 }
@@ -284,9 +289,9 @@ impl Meter {
         c.tool_start.get_or_insert_with(Instant::now);
         Tool(self.clone())
     }
-    pub fn request(&self) -> Attempt<'_> {
+    pub fn request(&self, probe: Option<Probe>) -> Attempt<'_> {
         self.lock().model = Some((Instant::now(), Stream::default()));
-        Attempt(self)
+        Attempt { meter: self, probe }
     }
 }
 pub(crate) struct Tool(Meter);
@@ -302,10 +307,13 @@ impl Drop for Tool {
     }
 }
 // Drop runs even when select! cancels a send or an unfinished stream.
-pub(crate) struct Attempt<'a>(&'a Meter);
+pub(crate) struct Attempt<'a> {
+    meter: &'a Meter,
+    pub probe: Option<Probe>,
+}
 impl Attempt<'_> {
     pub fn observe(&self, at: Instant, weight: u64, usage: &Value, visible_tokens: Option<u64>) {
-        let mut c = self.0.lock();
+        let mut c = self.meter.lock();
         let (_, stream) = c.model.as_mut().unwrap();
         stream.observe(at, weight);
         if usage.is_object() {
@@ -316,10 +324,14 @@ impl Attempt<'_> {
 }
 impl Drop for Attempt<'_> {
     fn drop(&mut self) {
-        let mut c = self.0.lock();
+        let mut c = self.meter.lock();
         let (start, stream) = c.model.take().unwrap();
         c.totals.model_us += micros(start, Instant::now());
         stream.include(&mut c.totals, start, true);
+        drop(c);
+        if let Some(probe) = self.probe.take() {
+            probe.finish(stream.report);
+        }
     }
 }
 
