@@ -6,8 +6,11 @@ use super::*;
 #[path = "session_status.rs"]
 mod session_status;
 use session_status::{Status, Summary};
+#[path = "memory_notice.rs"]
+mod memory_notice;
 #[path = "metrics_bar.rs"]
 mod metrics_bar;
+pub(crate) use memory_notice::Notice;
 #[path = "right_bar.rs"]
 mod right_bar;
 #[path = "sidebars.rs"]

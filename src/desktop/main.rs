@@ -274,6 +274,7 @@ struct Desk {
     temporary: Option<temporary::Chat>,
     pa_panel: personal_panel::Panel,
     usage_view: usage_view::UsageView,
+    memory_notice: view::Notice,
     dock: view::task_dock::Dock,
     bench: view::workbench::Bench,
     media: media::Media,
@@ -513,6 +514,7 @@ impl Desk {
             temporary: None,
             pa_panel: personal_panel::Panel::new(win, cx),
             usage_view: usage_view::UsageView::new(win, cx),
+            memory_notice: Default::default(),
             dock: Default::default(),
             bench: Default::default(),
             media: Default::default(),
@@ -801,12 +803,17 @@ impl Desk {
                         .iter()
                         .find(|s| s.id == d.id)
                         .is_some_and(|s| Some(s.last) != self.tree.cursor);
+                let receipt_changed = n == 0
+                    && (connected || prev.data.revision != d.revision || prev.data.id != d.id);
                 prev.data = d;
                 if active {
                     self.sync_branch(win, cx);
                     self.sync_question(win, cx);
                 }
                 self.reconcile(n, win, cx);
+                if receipt_changed {
+                    self.sync_memory_notice(cx);
+                }
                 if n == 0 {
                     self.sync_dock(cx);
                 }

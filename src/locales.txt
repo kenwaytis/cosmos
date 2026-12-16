@@ -717,7 +717,7 @@ Tell me what's on your mind. I can also bring in the agents in your projects to 
 Message {name}…|发消息给 {name}…|傳訊息給 {name}…|{name} にメッセージ…
 Cosmos can automatically coordinate work on this Host.|Cosmos 可以自动协调此 Host 上的工作。|Cosmos 可以自動協調此 Host 上的工作。|Cosmos はこのホストで作業を自動的に調整できます。
 Personal memory is busy; retry after the current turn|记忆正在使用中，请等本轮结束后重试|記憶使用中，請在本輪結束後重試|メモリは使用中です。現在のターンの終了後に再試行してください
-invalid personal Markdown path|请填写 memory/、projects/ 或 notes/ 下的 Markdown 文件路径|請填寫 memory/、projects/ 或 notes/ 下的 Markdown 檔案路徑|memory/、projects/、notes/ 内の Markdown パスを指定してください
+invalid personal Markdown path|请填写有效的记忆 Markdown 文件路径|請填寫有效的記憶 Markdown 檔案路徑|有効なメモリ Markdown ファイルのパスを指定してください
 no changes|没有改动|沒有變更|変更はありません
 Checking project results…|正在核对项目结果…|正在核對專案結果…|プロジェクトの結果を確認中…
 file changed; reload before editing|文件已变化，请重新读取后再编辑|檔案已變更，請重新讀取後編輯|ファイルが更新されました。再読み込みしてください
@@ -831,36 +831,14 @@ Model ID overridden in config.toml|config.toml 已覆盖模型 ID|config.toml �
 Host default|主机默认模型|主機預設模型|ホストの既定モデル
 Set as Host default|设为主机默认|設為主機預設|ホストの既定に設定
 Refresh completed · check provider status|已完成刷新，请检查供应商状态。|已完成重新整理，請檢查供應商狀態。|更新完了。プロバイダーの状態を確認してください。
-Memory and context|记忆与上下文|記憶與上下文|記憶とコンテキスト
 Active memory|主动记忆|主動記憶|自動記憶
-Idle organization|空闲时无感整理|閒置時自動整理|待機時に自動整理
 Input budget threshold|输入预算阈值|輸入預算閾值|入力予算のしきい値
 Recent turns|近期原文轮数|近期原文輪數|直近のターン数
-Background extraction|后台提取|背景擷取|バックグラウンド抽出
 Minimum interval (minutes)|最短间隔（分钟）|最短間隔（分鐘）|最短間隔（分）
-Excerpt budget (bytes)|每批摘录预算（字节）|每批摘錄預算（位元組）|抜粋上限（バイト）
-Requests per UTC day|每日请求上限（UTC）|每日請求上限（UTC）|1 日のリクエスト上限（UTC）
-Keyword recall|关键词召回|關鍵字召回|キーワード想起
 Organize context now|立即整理上下文|立即整理上下文|今すぐ整理
-Restart working context|重新开始当前工作上下文|重新開始目前工作上下文|作業コンテキストをリセット
-Review and save|检查并保存|檢查並儲存|確認して保存
-I understand, confirm|我已了解，确认|我已瞭解，確認|理解して確定
 Request diagnostics|请求诊断|請求診斷|リクエスト診断
-Local prefix % ≠ provider cache. Input / read / write / uncached / output. — means unknown.|本地前缀稳定率 ≠ 供应商缓存命中。输入 / 缓存读 / 写 / 未缓存 / 输出。— 表示未知。|本機前綴穩定率 ≠ 供應商快取命中。輸入 / 快取讀 / 寫 / 未快取 / 輸出。— 表示未知。|接頭部の維持率はキャッシュ率とは異なります。入力 / 読み出し / 書き込み / 未キャッシュ / 出力。— は不明。
-New messages will go to the selected endpoint for memory extraction. This may cost money. No tools.|新消息将发送至所选端点以提取记忆，可能产生费用，不执行工具。|新訊息將傳至所選端點以擷取記憶，可能產生費用，不執行工具。|新しいメッセージを記憶抽出のため選択した送信先へ送ります。課金の可能性があります。ツールは実行しません。
-No new background extraction. Existing memories are kept.|不再后台提取，保留已有记忆。|不再背景擷取，保留已有記憶。|バックグラウンド抽出を行わず、既存の記憶を保持します。
-Keep recent turns and a local handoff. No model call.|保留近期原文和本地交接记录，不调用模型。|保留近期原文和本機交接記錄，不呼叫模型。|最近の会話とローカル引き継ぎを保持します。モデルは呼び出しません。
-Keep history, tasks and long-term memory. Drop short-term context.|保留历史、任务和长期记忆，清空短期工作上下文。|保留歷史、任務和長期記憶，清空短期工作上下文。|履歴、タスク、長期記憶を保持し、短期コンテキストを消去します。
-Forget all extracted memories|忘记全部提取记忆|忘記全部擷取記憶|抽出した記憶をすべて削除
-Disable extraction and recall, restart work context. History and Markdown remain.|关闭提取与召回，重新开始工作上下文；不删除历史和 Markdown。|關閉擷取與召回，重新開始工作上下文；不刪除歷史和 Markdown。|抽出と想起を停止し作業をリセットします。履歴と Markdown は残ります。
-Update memory|更新记忆|更新記憶|記憶を更新
-Restart working context to prevent stale recall. History remains.|将重新开始工作上下文，避免旧记忆回灌。保留历史。|將重新開始工作上下文，避免舊記憶回流。保留歷史。|古い記憶の再利用を防ぐため作業をリセットします。履歴は残ります。
-Keyword matches are sent as data to the main conversation model, including after a model switch.|匹配记忆将作为资料发送给主对话模型，切换模型后也会发送。|符合的記憶將作為資料傳給主對話模型，切換模型後也會傳送。|一致した記憶はモデル変更後もメイン会話のモデルに資料として送られます。
 Cell only. External agents manage their own prompts, caches and retention.|仅支持 Cell。外部执行器自行管理提示、缓存和保留策略。|僅支援 Cell。外部執行器自行管理提示、快取和保留策略。|Cell 専用です。外部エージェントはプロンプト、キャッシュ、保持を独自に管理します。
-Only new messages after activation. No tools. Model usage may incur charges.|仅提取启用后的新消息。不使用工具。调用模型可能产生费用。|僅擷取啟用後的新訊息。不使用工具。呼叫模型可能產生費用。|有効化後の新しいメッセージのみ。ツールなし。モデル利用に費用がかかる場合があります。
 No compatible model|暂无兼容模型|暫無相容模型|対応モデルなし
-Statement|原话或已确认|原話或已確認|発言・確認済み
-Candidate|候选推断|候選推斷|推測候補
 Forget|忘记|忘記|忘れる
 On|开|開|オン
 Deleting restarts main work context. Messages and backups remain.|删除会重新开始主工作上下文。历史消息和备份仍会保留。|刪除會重新開始主工作上下文。歷史訊息和備份仍會保留。|削除すると作業コンテキストがリセットされます。履歴とバックアップは残ります。
@@ -877,3 +855,194 @@ No matching messages|没有匹配的消息|沒有符合的訊息|一致するメ
 Newer messages|较新消息|較新訊息|新しいメッセージ
 Older messages|较早消息|較早訊息|古いメッセージ
 Search by keyword, date:YYYY-MM, project:name, task:ID or #ID|关键词、date:年-月、project:项目名、task:任务或 #消息编号|關鍵字、date:年-月、project:專案名、task:任務或 #訊息編號|キーワード、date:年-月、project:名前、task:ID または #メッセージ番号
+Usage|使用情况|使用情況|使用状況
+Memory model|记忆模型|記憶模型|メモリモデル
+New folder|新建文件夹|新增資料夾|新規フォルダー
+Documents|文档|文件|ドキュメント
+Idle time|空闲时间|閒置時間|アイドル時間
+Automatic organization|自动整理|自動整理|自動整理
+Reset context|重置上下文|重設上下文|コンテキストをリセット
+Provider|供应商|供應商|プロバイダー
+Usage trend|用量趋势|用量趨勢|使用量の推移
+Tokens|Tokens|Tokens|トークン
+Organizing memory…|正在整理记忆…|正在整理記憶…|メモリを整理中…
+Updated {count} memories|已更新 {count} 条记忆|已更新 {count} 則記憶|メモリを {count} 件更新しました
+View changes|查看本次变更 ›|查看本次變更 ›|今回の変更を表示 ›
+Memory update incomplete|记忆整理未完成|記憶整理未完成|メモリの整理は未完了です
+View reason|查看原因|查看原因|理由を表示
+Memory model unavailable|记忆模型不可用，请检查模型设置。|記憶模型無法使用，請檢查模型設定。|メモリモデルを利用できません。設定を確認してください。
+Memory request failed|记忆模型请求失败|記憶模型請求失敗|メモリモデルへのリクエストに失敗しました
+Invalid memory response|记忆模型的响应格式无效|記憶模型的回應格式無效|メモリモデルの応答形式が無効です
+Cannot save memory|无法保存记忆，请检查文档和可用空间。|無法儲存記憶，請檢查文件與可用空間。|メモリを保存できません。文書と空き容量を確認してください。
+Memory conversation too long|本轮对话超出记忆模型的安全容量|本輪對話超出記憶模型的安全容量|会話がメモリモデルの安全な容量を超えています
+Cannot read conversation|无法读取对话|無法讀取對話|会話を読み込めません
+invalid memory folder|文件夹名称无效|資料夾名稱無效|フォルダー名が無効です
+cannot remove memory folder|无法移除记忆文件夹|無法移除記憶資料夾|メモリフォルダーを削除できません
+missing or linked memory path|记忆路径不存在或含链接|記憶路徑不存在或含連結|メモリのパスが存在しないか、リンクを含んでいます
+Update your local Host to manage memory.|请更新本机 Host 后管理记忆。|請更新本機 Host 後管理記憶。|メモリを管理するにはローカル Host を更新してください。
+Search document titles or content|搜索文档标题或内容|搜尋文件標題或內容|文書のタイトルや内容を検索
+Markdown supported…|支持 Markdown 格式…|支援 Markdown 格式…|Markdown 形式に対応…
+e.g. Communication preferences|例如：沟通偏好|例如：溝通偏好|例：会話の好み
+Project memories|项目记忆|專案記憶|プロジェクトのメモリ
+Lessons learned|经验与教训|經驗與教訓|経験と教訓
+Enter a title and content.|请填写标题和内容。|請填寫標題和內容。|タイトルと内容を入力してください。
+Use a title of up to 60 characters.|标题最多 60 个字符。|標題最多 60 個字元。|タイトルは60文字以内にしてください。
+This folder already has a document with that name.|该文件夹中已有同名文档。|該資料夾中已有同名文件。|このフォルダには同じ名前の文書があります。
+Enter a different folder name.|请填写不同的文件夹名称。|請填寫不同的資料夾名稱。|別のフォルダ名を入力してください。
+Use a folder name of up to 45 characters.|文件夹名称最多 45 个字符。|資料夾名稱最多 45 個字元。|フォルダ名は45文字以内にしてください。
+Select a memory document.|请选择一份记忆文档。|請選擇一份記憶文件。|メモリ文書を選択してください。
+Deleted. Memory index updated.|已删除，记忆索引已同步|已刪除，記憶索引已同步|削除し、メモリ索引を更新しました
+Saved. Memory index updated.|已保存，记忆索引已同步|已儲存，記憶索引已同步|保存し、メモリ索引を更新しました
+Delete folder|删除文件夹|刪除資料夾|フォルダを削除
+No documents yet|暂无文档|暫無文件|文書はまだありません
+No matching memories|未找到相关记忆|找不到相關記憶|一致するメモリはありません
+Pinned|置顶|置頂|固定
+Edit index|编辑索引|編輯索引|索引を編集
+Edit or move|编辑或移动|編輯或移動|編集または移動
+Saved memories|已保存的记忆|已儲存的記憶|保存したメモリ
+{n} documents|{n} 份文档|{n} 份文件|文書 {n} 件
+Add|新增|新增|追加
+Memories are stored separately from chats. You and Cosmos edit the same documents.|记忆和聊天记录分开保存。你和 Cosmos 编辑的是同一份文档。|記憶和聊天記錄分開儲存。你和 Cosmos 編輯的是同一份文件。|メモリとチャット履歴は別々に保存されます。あなたと Cosmos は同じ文書を編集します。
+Index links · Managed automatically|索引链接 · 自动维护|索引連結 · 自動維護|索引リンク · 自動管理
+Document links · Managed automatically|文档链接　自动维护|文件連結　自動維護|文書リンク · 自動管理
+Edit core memories. Cosmos manages the document links below.|编辑核心记忆。下方文档链接由 Cosmos 自动维护。|編輯核心記憶。下方文件連結由 Cosmos 自動維護。|コアメモリを編集します。下の文書リンクは Cosmos が自動管理します。
+Title|标题|標題|タイトル
+Save to|保存位置|儲存位置|保存先
+Content|内容|內容|内容
+{folder} contains {n} documents. Move or delete them first.|{folder} 中有 {n} 份文档。请先移动或删除这些文档。|{folder} 中有 {n} 份文件。請先移動或刪除這些文件。|{folder} に文書が {n} 件あります。先に移動または削除してください。
+{folder} contains subfolders. Remove them first.|{folder} 中有子文件夹。请先移除子文件夹。|{folder} 中有子資料夾。請先移除子資料夾。|{folder} にサブフォルダがあります。先に削除してください。
+{folder} is empty. Deletion cannot be undone.|{folder} 为空，删除后无法恢复。|{folder} 為空，刪除後無法復原。|{folder} は空です。削除すると元に戻せません。
+Create memory|新建记忆|建立記憶|メモリを作成
+Edit memory index|编辑记忆索引|編輯記憶索引|メモリ索引を編集
+Rename folder|重命名文件夹|重新命名資料夾|フォルダ名を変更
+Folder name|文件夹名称|資料夾名稱|フォルダ名
+Delete this memory?|删除这份记忆？|刪除這份記憶？|このメモリを削除しますか？
+This will delete “{title}” and its index link. Chat history is not affected.|将删除「{title}」和对应的索引链接，聊天记录不受影响。|將刪除「{title}」和對應的索引連結，聊天記錄不受影響。|「{title}」と索引リンクを削除します。チャット履歴には影響しません。
+Confirm deletion|确认删除|確認刪除|削除する
+Delete folder?|删除文件夹？|刪除資料夾？|フォルダを削除しますか？
+All|全部|全部|すべて
+All requests|全部请求|全部請求|すべてのリクエスト
+All types|全部类型|全部類型|すべての種類
+By provider and configuration|按供应商和配置查看|依供應商與設定檢視|プロバイダーと設定別
+By requests|按请求次数|依請求次數|リクエスト数順
+By total usage|按总用量|依總用量|総使用量順
+Cache hit rate is weighted by known input.|缓存命中率按已知输入量加权。|快取命中率依已知輸入量加權。|キャッシュヒット率は既知の入力量で重み付けしています。
+Cache write|缓存写入|快取寫入|キャッシュ書き込み
+Coding Agent|Coding Agent|Coding Agent|Coding Agent
+Context compaction|上下文整理|上下文整理|コンテキスト整理
+Context handoff|上下文接力|上下文接力|コンテキスト引き継ぎ
+Could not load usage.|无法加载使用情况。|無法載入使用情況。|使用状況を読み込めませんでした。
+Engineering task|工程任务|工程任務|開発タスク
+First request|首次请求|首次請求|初回リクエスト
+Follow-up|追加对话|追加對話|会話の追加
+History changed|历史已更改|歷史已變更|履歴の変更
+Input tokens|输入 Tokens|輸入 Tokens|入力トークン
+Instructions changed|指令已更改|指令已變更|指示の変更
+Keep at least one series visible|至少保留一个系列|至少保留一個系列|少なくとも 1 つの系列を表示してください
+Last 30 days|最近 30 天|最近 30 天|過去 30 日間
+Last 7 days|最近 7 天|最近 7 天|過去 7 日間
+Local prefix stability|本地前缀稳定率|本機前綴穩定率|ローカル接頭辞の安定率
+Local prefix stability is not the provider cache hit rate.|本地前缀稳定率不等于供应商缓存命中率。|本機前綴穩定率不等於供應商快取命中率。|ローカル接頭辞の安定率はプロバイダーのキャッシュヒット率とは異なります。
+Memory organization|记忆整理|記憶整理|記憶整理
+No matches|没有匹配项|沒有符合項目|一致なし
+No requests|无请求|無請求|リクエストなし
+No requests match these filters.|没有符合条件的请求。|沒有符合條件的請求。|条件に一致するリクエストはありません。
+Output tokens|输出 Tokens|輸出 Tokens|出力トークン
+Parameters changed|参数已更改|參數已變更|パラメーターの変更
+Provider · configuration|供应商 · 配置|供應商 · 設定|プロバイダー · 設定
+Recent requests|最近请求|最近請求|最近のリクエスト
+Request source|请求来源|請求來源|リクエスト元
+Request type|请求类型|請求類型|リクエストの種類
+Requests|请求次数|請求次數|リクエスト数
+Route changed|路线已更改|路線已變更|ルートの変更
+Same history|历史未更改|歷史未變更|履歴の変更なし
+Search model, source or provider|搜索模型、来源或供应商|搜尋模型、來源或供應商|モデル・送信元・プロバイダーを検索
+Shorter history|历史缩短|歷史縮短|履歴の短縮
+Some fields were not reported. Totals include only known values.|部分用量字段未返回，仅汇总已知值。|部分用量欄位未回傳，僅加總已知值。|未報告の項目があるため、既知の値のみ集計しています。
+Some usage is unknown|部分用量未知|部分用量未知|一部の使用量が不明
+The executor did not report usage|执行器未提供用量|執行器未提供用量|実行環境から使用量の報告がありません
+Time|时间|時間|時刻
+Title generation|生成标题|產生標題|タイトル生成
+Tools changed|工具已更改|工具已變更|ツールの変更
+Usage by model|模型用量分布|模型用量分佈|モデル別使用量
+Usage is unknown for this selection.|当前筛选范围的用量未知。|目前篩選範圍的用量未知。|この範囲の使用量は不明です。
+Usage unknown|用量未知|用量未知|使用量不明
+Uses the page filters. Only usage and diagnostics are recorded, not request bodies.|沿用页面筛选条件 · 仅展示用量与诊断，不记录请求正文。|沿用頁面篩選條件 · 僅顯示用量與診斷，不記錄請求內文。|ページの絞り込み条件を使用します。使用量と診断のみを記録し、リクエスト本文は記録しません。
+View all|查看全部|檢視全部|すべて表示
+View model details|查看模型明细|檢視模型明細|モデルの詳細を表示
+{n} requests|{n} 次请求|{n} 次請求|リクエスト {n} 件
+{n} requests reported no usage and count only as requests.|有 {n} 次请求未返回用量，仅计入请求次数。|有 {n} 次請求未回傳用量，僅計入請求次數。|{n} 件のリクエストは使用量が不明のため、件数にのみ含まれます。
+Current conversation|当前对话|目前對話|現在の会話
+Updated|更新于|更新於|更新
+Last updated|上次更新|上次更新|前回の更新
+Context is what Cosmos can directly reference when replying.|上下文是 Cosmos 在回复时能直接参考的内容。|上下文是 Cosmos 在回覆時能直接參考的內容。|コンテキストとは、Cosmos が返信時に直接参照できる内容です。
+Model window size unknown|模型窗口大小未知|模型視窗大小未知|モデルのウィンドウサイズは不明です
+Latest request|最近一次请求|最近一次請求|直近のリクエスト
+{p} of model window|占模型窗口的 {p}|佔模型視窗的 {p}|モデルのウィンドウの {p}
+Last organized|上次整理|上次整理|前回の整理
+No organization yet.|尚未整理。|尚未整理。|まだ整理されていません。
+Input at last organization: {a} → {b} Tokens.|上次整理前后，输入从 {a} 变为 {b} Tokens。|上次整理前後，輸入從 {a} 變為 {b} Tokens。|前回の整理前後の入力：{a} → {b} Tokens。
+Update unavailable. Showing the last data.|暂时无法更新，显示的是上次数据。|暫時無法更新，顯示的是上次資料。|更新できないため前回のデータを表示しています。
+Context breakdown · estimated|上下文组成 · 估算|上下文組成 · 估算|コンテキストの内訳 · 推定
+System instructions and tools|系统指令及工具定义|系統指令及工具定義|システム指示とツール定義
+Long-term memory|长期记忆|長期記憶|長期記憶
+History summary|历史摘要|歷史摘要|履歴の要約
+Recent conversation|近期对话|近期對話|直近の会話
+Tool results|工具结果|工具結果|ツールの結果
+Automatically organize context|自动整理上下文|自動整理上下文|コンテキストを自動整理
+Organize older turns while idle without interrupting conversation or deleting history.|在空闲时整理较早的对话，不会删除聊天记录或打断交流。|閒置時整理較早的對話，不會刪除聊天記錄或打斷交流。|待機時に古い会話を整理します。履歴の削除や会話の中断はありません。
+Automatic organization is off. Necessary organization still runs near the window limit so the conversation can continue.|已关闭自动整理。为保证对话能继续，接近容量上限时仍会进行必要整理。|已關閉自動整理。為確保對話能繼續，接近容量上限時仍會進行必要整理。|自動整理はオフです。上限に近づくと、会話を続けるために必要な整理のみ行います。
+Automatic threshold|自动整理阈值|自動整理閾值|自動整理のしきい値
+At {n}%, wait for the conversation to be idle before organizing.|达到 {n}% 后，等待对话空闲再整理。|達到 {n}% 後，等待對話閒置再整理。|{n}% に達すると会話の待機状態を待って整理します。
+Runs once per idle period. No new conversation means no repeat.|连续空闲只触发一次。没有新对话就不会重复整理。|連續閒置只觸發一次。沒有新對話就不會重複整理。|連続する待機中は一度だけ実行し、新しい会話がなければ繰り返しません。
+Keep recent turns|保留近期对话|保留近期對話|直近の会話を保持
+Keep the latest turns verbatim. Auto adapts to conversation length and available space.|整理时保留近期原文，自动模式根据对话长度和可用容量调整。|整理時保留近期原文，自動模式依對話長度和可用容量調整。|直近の会話を原文のまま保持します。自動モードでは会話の長さと空き容量に応じて調整します。
+Auto (recommended)|自动（推荐）|自動（建議）|自動（推奨）
+Last {n} turns|最近 {n} 轮|最近 {n} 輪|直近の {n} ターン
+Custom…|自定义…|自訂…|カスタム…
+1 minute|1 分钟|1 分鐘|1 分
+{n} minutes|{n} 分钟|{n} 分鐘|{n} 分
+1 hour|1 小时|1 小時|1 時間
+{n} hours|{n} 小时|{n} 小時|{n} 時間
+Idle time (minutes)|空闲时间（分钟）|閒置時間（分鐘）|待機時間（分）
+Keep recent turns (count)|保留近期对话（轮）|保留近期對話（輪）|保持する直近のターン数
+Enter a positive whole number.|请输入正整数。|請輸入正整數。|正の整数を入力してください。
+Confirm|确认|確認|確定
+Manual actions|手动操作|手動操作|手動操作
+Organize context|整理上下文|整理上下文|コンテキストの整理
+Summarize older turns and keep chat history.|将较早的对话整理为摘要，保留聊天记录。|將較早的對話整理為摘要，保留聊天記錄。|古い会話を要約し、チャット履歴は残します。
+Organize now|立即整理|立即整理|今すぐ整理
+Organizing…|整理中…|整理中…|整理中…
+Organizing context…|正在整理上下文…|正在整理上下文…|コンテキストを整理中…
+Organized|整理完成|整理完成|整理完了
+✓ Organized|✓ 整理完成|✓ 整理完成|✓ 整理完了
+Organization failed. The previous context was kept.|本次整理未完成，原有内容已保留。|本次整理未完成，原有內容已保留。|整理できませんでした。元の内容は保持されています。
+Released {n} Tokens, a {p} reduction.|已释放 {n} Tokens，用量减少 {p}。|已釋放 {n} Tokens，用量減少 {p}。|{n} Tokens を解放し、使用量が {p} 減りました。
+Nothing needs organizing yet.|暂无需要整理的内容。|暫無需要整理的內容。|今は整理する内容がありません。
+Reset…|重置…|重設…|リセット…
+Start fresh while keeping chat history and long-term memory.|从全新的上下文开始，保留聊天记录和长期记忆。|從全新的上下文開始，保留聊天記錄和長期記憶。|チャット履歴と長期記憶を残し、新しいコンテキストで始めます。
+Reset context?|重置上下文？|重設上下文？|コンテキストをリセットしますか？
+Cosmos will no longer directly reference the previous conversation.|Cosmos 将不再直接参考此前的对话内容。|Cosmos 將不再直接參考此前的對話內容。|Cosmos は以前の会話を直接参照しなくなります。
+Chat history and long-term memory will not be deleted.|聊天记录和长期记忆不会删除。|聊天記錄和長期記憶不會刪除。|チャット履歴と長期記憶は削除されません。
+Running tasks will continue.|正在执行的任务将继续运行。|正在執行的任務將繼續執行。|実行中のタスクは継続します。
+Cleared short-term context will not be reintroduced automatically.|刚重置的短期对话不会被自动引入。|剛重設的短期對話不會被自動引入。|リセットした短期の会話は自動で再読み込みされません。
+Confirm reset|确认重置|確認重設|リセットを確定
+Context reset. System instructions and long-term memory were kept.|已重置上下文，保留系统指令和长期记忆。|已重設上下文，保留系統指令和長期記憶。|コンテキストをリセットし、システム指示と長期記憶を残しました。
+Memory preferences|记忆偏好|記憶偏好|記憶の設定
+Cosmos remembers your preferences, important information and decisions from everyday conversations.|Cosmos 会从日常交流中主动记住你的偏好、重要信息和决定。|Cosmos 會從日常交流中主動記住你的偏好、重要資訊和決定。|Cosmos は日常の会話から好み、重要な情報や決定事項を記憶します。
+When off, you can still say “Please remember this.”|关闭时，你仍可以直接说“请记住这件事”。|關閉時，你仍可以直接說「請記住這件事」。|オフでも「これを覚えて」と直接頼めます。
+Active memory settings|主动记忆设置|主動記憶設定|自動記憶の設定
+Enable active memory?|开启主动记忆？|開啟主動記憶？|自動記憶を有効にしますか？
+Choose a separate model for memory. This does not change the chat model.|独立选择整理记忆的模型，不影响当前聊天模型。|獨立選擇整理記憶的模型，不影響目前聊天模型。|記憶整理用のモデルを別に選びます。チャットモデルは変わりません。
+Send to {destination}|发送至 {destination}|傳送至 {destination}|送信先：{destination}
+Thinking intensity|思考强度|思考強度|思考の強度
+Organization frequency|整理频率|整理頻率|整理の頻度
+Only runs for new conversations. The selected interval is the minimum time between calls.|仅在有新对话时整理，所选时间为两次调用的最短间隔。|僅在有新對話時整理，所選時間為兩次呼叫的最短間隔。|新しい会話がある場合のみ整理します。選択した時間は呼び出しの最短間隔です。
+Only new messages after activation, excluding temporary chats. Excerpts go to the selected model and may incur charges. Turning this off keeps existing memories.|仅处理开启后的新消息，不含临时对话。消息摘录会发送至所选模型，可能产生费用。关闭后保留已有记忆。|僅處理開啟後的新訊息，不含臨時對話。訊息摘錄會傳送至所選模型，可能產生費用。關閉後保留已有記憶。|有効化後の新しいメッセージのみ処理し、一時チャットは除外します。抜粋が選択したモデルに送られ、料金が発生する場合があります。オフにしても既存の記憶は残ります。
+Enable|确认开启|確認開啟|有効にする
+Updated 1 memory|已更新 1 条记忆|已更新 1 則記憶|メモリを 1 件更新しました
+Context usage will appear after the first message.|发送第一条消息后，这里会显示上下文用量。|傳送第一則訊息後，這裡會顯示上下文用量。|最初のメッセージを送るとコンテキスト使用量が表示されます。
+Main conversation required|需要主对话|需要主要對話|メインチャットが必要です
+Settings changed; reload|设置已更改，请刷新。|設定已變更，請重新整理。|設定が変更されました。再読み込みしてください。
+Wait for this turn to finish|请等待当前轮次结束。|請等待目前輪次結束。|現在のターンが終わるまでお待ちください。
+1 document|1 份文档|1 份文件|1 件のドキュメント

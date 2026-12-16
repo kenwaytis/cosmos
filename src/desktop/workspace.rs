@@ -415,7 +415,7 @@ impl Desk {
                 .min_w_0()
                 .justify_center()
                 .flex_shrink_0()
-                .child(area.child(capsule))
+                .child(area.children(self.receipt_hint(cx)).child(capsule))
                 .into_any_element();
         }
         let input = input
@@ -1563,6 +1563,14 @@ impl Render for Desk {
                     if k.key == "escape" {
                         s.close_zoom(cx);
                     }
+                    cx.stop_propagation();
+                    w.prevent_default();
+                    return;
+                }
+                if s.memory_modal_key(k, w, cx)
+                    || s.usage_modal_key(k, w, cx)
+                    || s.work_modal_key(k, w, cx)
+                {
                     cx.stop_propagation();
                     w.prevent_default();
                     return;
