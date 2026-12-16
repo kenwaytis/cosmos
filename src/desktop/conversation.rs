@@ -375,40 +375,60 @@ impl Desk {
             .collect::<Vec<_>>();
         let session = id.clone();
         let row_id = format!("{key}-{host}-{id}-{ix}");
-        let configure = move |body: gpui_component::text::TextView| {
-            body.image_source(move |uri| {
+        let bubble = self.personal() && (key == "chat" || key.starts_with("chat-"));
+        let style = bubble.then(|| chat::bubble_style(cx));
+        let configure = move |state: &Entity<gpui_base::TextViewState>| {
+            let picture = move |uri: &SharedUri| {
                 Self::picture(
                     Source::markdown(host, &id, uri.as_ref(), personal_reply),
                     view.clone(),
                 )
-            })
-            .link(|link, _| {
+            };
+            let link = |link: &gpui_base::text::Link, _: &App| {
                 (link.url.starts_with("cosmos-zoom:") || targets::parse(&link.url).is_some())
                     .then(|| link.clone())
-            })
-            .on_link_click(move |url, event, _, cx| {
-                if event.is_right_click() {
-                    return;
-                }
-                let _ = desk.update(cx, |d, cx| {
-                    if host != d.host || session != d.id {
+            };
+            let open =
+                move |url: &SharedString, event: &ClickEvent, _: &mut Window, cx: &mut App| {
+                    if event.is_right_click() {
                         return;
                     }
-                    if let Some(i) = url
-                        .strip_prefix("cosmos-zoom:")
-                        .and_then(|n| n.parse::<usize>().ok())
-                    {
-                        if let Some(Some(src)) = images.get(i) {
-                            d.zoom(src, cx);
+                    let _ = desk.update(cx, |d, cx| {
+                        if host != d.host || session != d.id {
+                            return;
                         }
-                    } else {
-                        d.open_target(url, cx);
-                    }
-                });
-            })
-            .selectable(true)
-            .w_full()
-            .min_w_0()
+                        if let Some(i) = url
+                            .strip_prefix("cosmos-zoom:")
+                            .and_then(|n| n.parse::<usize>().ok())
+                        {
+                            if let Some(Some(src)) = images.get(i) {
+                                d.zoom(src, cx);
+                            }
+                        } else {
+                            d.open_target(url, cx);
+                        }
+                    });
+                };
+            if let Some(style) = style {
+                gpui_base::TextView::new(state)
+                    .style(style)
+                    .image_source(picture)
+                    .link(link)
+                    .on_link_click(open)
+                    .selectable(true)
+                    .w_full()
+                    .min_w_0()
+                    .into_any_element()
+            } else {
+                gpui_component::text::TextView::new(state)
+                    .image_source(picture)
+                    .link(link)
+                    .on_link_click(open)
+                    .selectable(true)
+                    .w_full()
+                    .min_w_0()
+                    .into_any_element()
+            }
         };
         div()
             .w_full()

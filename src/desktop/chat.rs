@@ -23,9 +23,44 @@ fn quote(text: &str) -> String {
     format!("> {}\n\n", clip(&single_line(text), 180))
 }
 
+// Base exposes heading padding; the compatibility facade only changes font
+// size, leaving a document-sized section break above each heading.
+pub(super) fn bubble_style(cx: &App) -> gpui_base::TextViewStyle {
+    let p = cx.ink();
+    let mut table = StyleRefinement::default().rounded_md();
+    table.overflow.x = Some(Overflow::Scroll);
+    gpui_base::TextViewStyle::from_theme(cx.global::<gpui_base::Theme>())
+        .with_link(p.text.link)
+        .with_link_hover(p.text.link_hover)
+        .with_code_background(p.code.background)
+        .with_inline_code(HighlightStyle {
+            background_color: Some(p.code.inline_background),
+            ..Default::default()
+        })
+        .with_code_block(StyleRefinement::default().rounded_md())
+        .with_table(table)
+        .with_table_head(
+            StyleRefinement::default()
+                .bg(p.surface.subtle)
+                .text_color(p.foreground.primary),
+        )
+        .with_table_row_hover(p.interaction.hover)
+        .with_paragraph_gap(rems(0.5))
+        .with_heading(|level| {
+            StyleRefinement::default()
+                .pt_0()
+                .text_size(px(match level {
+                    1 => 18.,
+                    2 => 17.,
+                    _ => 16.,
+                }))
+                .line_height(px(23.))
+        })
+}
+
 fn wide(text: &str) -> bool {
-    text.len() > 1800
-        || text.contains("```")
+    text.contains("```")
+        || text.contains("![")
         || text.contains("~~~")
         || text
             .lines()
@@ -102,28 +137,20 @@ fn report_summary<'a>(texts: impl Iterator<Item = &'a str>) -> Report {
     report
 }
 
-impl Desk {
-    fn connected(&self, ix: usize) -> bool {
-        let s = self.data();
-        let rows = &self.timeline.rows;
-        if ix == 0 || ix >= rows.len() || self.timeline.unread == Some(ix) {
-            return false;
-        }
-        let prev = &rows[ix - 1];
-        let cur = &rows[ix];
-        let Some(user) = side(cur, s) else {
-            return false;
-        };
-        if side(prev, s) != Some(user) {
-            return false;
-        }
-        let a = prev.entry(s).unwrap();
-        let b = cur.entry(s).unwrap();
-        a.at.abs_diff(b.at) < 5 * 60_000
-            && separator(Some(a.at), b.at).is_none()
-            && self.timeline.tasks(s, a).next().is_none()
+// Work belongs to the assistant, including the first capsule after a user turn.
+fn spacing(previous: &Row, current: &Row, s: &Snapshot) -> f32 {
+    let a = side(previous, s);
+    let b = side(current, s);
+    if (a == Some(true)) != (b == Some(true)) {
+        16.
+    } else if a.is_none() || b.is_none() {
+        6.
+    } else {
+        5.
     }
+}
 
+impl Desk {
     pub(super) fn chat_item(&self, ix: usize, cx: &Context<Self>) -> AnyElement {
         let s = self.data();
         let rows = &self.timeline.rows;
@@ -134,22 +161,16 @@ impl Desk {
         let e = r.entry(s);
         let prev = ix.checked_sub(1).and_then(|i| rows.get(i));
         let stamp = e.and_then(|e| separator(prev.and_then(|r| r.entry(s)).map(|e| e.at), e.at));
-        let grouped = self.connected(ix);
-        let compact = grouped
-            || matches!(r.part, Part::Work(_) | Part::Pending)
-            || (side(r, s) == Some(false) && prev.is_some_and(|v| matches!(v.part, Part::Work(_))));
         let mut item = col()
             .min_w_0()
             .w_full()
-            .max_w(px(880.))
-            .px(px(28.))
+            .max_w(px(756.))
+            .px(px(18.))
             .overflow_hidden()
             .pt(px(if ix == 0 {
                 if self.dock.inset { 8. } else { 96. }
-            } else if compact && stamp.is_none() {
-                5.
             } else {
-                21.
+                spacing(&rows[ix - 1], r, s)
             }))
             .when(ix + 1 == rows.len(), |d| d.pb(px(20.)))
             .when_some(stamp, |d, time| {
@@ -501,30 +522,22 @@ impl Desk {
         let image = matches!(&self.timeline.rows[ix].part, Part::Body(range) if range.start == 0)
             && e.data["images"].as_array().is_some_and(|v| !v.is_empty());
         let picture = image && text.is_empty();
-        let before = self.connected(ix);
-        let after = self.connected(ix + 1);
         let mut bubble = col()
             .min_w_0()
             .overflow_hidden()
             .rounded(px(20.))
-            .when(!full, |d| d.max_w(relative(0.8)))
+            .when(!full, |d| d.max_w(relative(if user { 0.8 } else { 0.85 })))
             .when(full, |d| d.w_full())
-            .when(before && user, |d| d.rounded_tr(px(7.)))
-            .when(before && !user, |d| d.rounded_tl(px(7.)))
-            .when(after && user, |d| d.rounded_br(px(7.)))
-            .when(after && !user, |d| d.rounded_bl(px(7.)))
             .when(!picture, |d| {
-                d.px(px(if full { 24. } else { 16. }))
-                    .py(px(if full { 20. } else { 11. }))
-                    .bg(if user {
-                        p.accent.subtle
-                    } else {
-                        p.surface.subtle
-                    })
+                d.px(px(15.)).py(px(11.)).bg(if user {
+                    p.accent.subtle
+                } else {
+                    p.surface.subtle
+                })
             })
             .text_size(px(15.))
-            .line_height(px(24.))
-            .gap_2();
+            .line_height(px(22.))
+            .gap(px(8.));
         if image {
             bubble = self.attachments(bubble, e, cx);
         }
@@ -540,11 +553,19 @@ impl Desk {
             .group("chat-row")
             .min_w_0()
             .w_full()
-            .gap_1()
-            .when(user, |d| d.flex_row_reverse())
-            .when(full, |d| d.flex_col().items_end())
+            .relative()
+            .when(user, |d| d.justify_end())
             .child(bubble)
-            .child(actions)
+            // Invisible elements still take part in flex layout. Anchor the
+            // toolbar to the opposite edge, even for full-width media/code.
+            .child(
+                actions
+                    .absolute()
+                    .top(px(8.))
+                    .when_else(user, |d| d.left_0(), |d| d.right_0())
+                    .rounded_lg()
+                    .bg(p.surface.elevated),
+            )
     }
 
     fn chat_actions(&self, ix: usize, e: &Entry, text: &str, cx: &Context<Self>) -> Div {
@@ -608,6 +629,39 @@ impl Desk {
 mod tests {
     use super::{Local, quote, separator, wide};
     use chrono::TimeZone;
+
+    #[test]
+    fn role_and_activity_gaps() {
+        use super::{Entry, Part, Row, Snapshot, spacing};
+        let s = Snapshot {
+            entries: ["user", "assistant"]
+                .map(|kind| Entry {
+                    kind: kind.into(),
+                    ..Default::default()
+                })
+                .into(),
+            ..Default::default()
+        };
+        let user = Row {
+            source: 0,
+            part: Part::Body(0..1),
+        };
+        let reply = Row {
+            source: 1,
+            part: Part::Body(0..1),
+        };
+        let work = Row {
+            source: 1,
+            part: Part::Work(vec![]),
+        };
+        for row in [&reply, &work] {
+            assert_eq!(spacing(&user, row, &s), 16.);
+            assert_eq!(spacing(row, &user, &s), 16.);
+        }
+        assert_eq!(spacing(&reply, &reply, &s), 5.);
+        assert_eq!(spacing(&work, &reply, &s), 6.);
+        assert!(!super::wide(&"中文".repeat(500)));
+    }
 
     #[test]
     fn reports_keep_mixed_and_incomplete_results_honest() {

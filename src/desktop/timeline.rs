@@ -501,8 +501,7 @@ impl Timeline {
         let mut first = first;
         if chat {
             first = dirty.min(self.project_chat(s, first));
-            // The old tail loses its bottom inset on append. Its bubble can
-            // also gain or lose a connected corner as its neighbour changes.
+            // The old tail loses its bottom inset on append.
             if self.rows.len() != old_len {
                 first = first.min(dirty.saturating_sub(1));
             }

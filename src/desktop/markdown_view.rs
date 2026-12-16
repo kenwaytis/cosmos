@@ -1,8 +1,8 @@
 use gpui::{App, IntoElement, ListState, RenderOnce, Window};
 use gpui_base::TextViewState;
-use gpui_component::text::TextView;
 use std::{cell::Cell, rc::Rc};
 
+type Configure = Box<dyn FnOnce(&gpui::Entity<TextViewState>) -> gpui::AnyElement>;
 // A list asks for readiness immediately after laying out each row, including
 // rows measured only for overdraw. Never cache an empty first parse as final.
 #[derive(Clone, Default)]
@@ -21,7 +21,7 @@ impl MarkdownRows {
         ix: usize,
         id: String,
         text: String,
-        configure: impl FnOnce(TextView) -> TextView + 'static,
+        configure: impl FnOnce(&gpui::Entity<TextViewState>) -> gpui::AnyElement + 'static,
     ) -> impl IntoElement {
         MarkdownRow {
             rows: self.clone(),
@@ -39,7 +39,7 @@ struct MarkdownRow {
     ix: usize,
     id: String,
     text: String,
-    configure: Box<dyn FnOnce(TextView) -> TextView>,
+    configure: Configure,
 }
 
 impl RenderOnce for MarkdownRow {
@@ -53,7 +53,7 @@ impl RenderOnce for MarkdownRow {
                 self.rows.0.set(Some(self.ix));
             }
         });
-        (self.configure)(TextView::new(&state))
+        (self.configure)(&state)
     }
 }
 
@@ -80,7 +80,7 @@ fn native_scroll_into_long_answer() {
                             ix,
                             "answer".into(),
                             "A long paragraph in the answer.\n\n".repeat(200),
-                            |v| v,
+                            |state| gpui_component::text::TextView::new(state).into_any_element(),
                         ))
                         .into_any_element()
                 } else {
