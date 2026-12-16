@@ -375,7 +375,7 @@ pub fn measure(
     c
 }
 
-fn cost(e: &Entry) -> u64 {
+pub(crate) fn cost(e: &Entry) -> u64 {
     let mut n = estimate(&e.text) + 12;
     for update in e.data["context"].as_array().into_iter().flatten() {
         n += estimate(update["content"].as_str().unwrap_or_default()) + 12;

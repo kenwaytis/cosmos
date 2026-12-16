@@ -10,7 +10,7 @@ pub use auth::quota;
 mod chat;
 pub use chat::chat_messages;
 mod context;
-mod continuity;
+pub mod continuity;
 pub mod delegation;
 pub mod i18n;
 pub mod peer;
@@ -542,6 +542,10 @@ pub enum ImageRef {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
+    Continuity {
+        id: String,
+        action: continuity::Control,
+    },
     Image {
         id: String,
         source: ImageRef,

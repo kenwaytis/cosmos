@@ -1,3 +1,4 @@
+mod epochs;
 pub(crate) mod managed;
 mod network;
 mod routes;
@@ -20,6 +21,8 @@ fn redact(entry: &mut Entry) {
         data.remove("personal_digest");
         data.remove("account");
         data.remove("anchor");
+        data.remove("root");
+        data.remove("quotes");
         // A committed answer and its call nodes occupy consecutive IDs in
         // one atomic append. Provider call IDs alone are not session-unique.
         if entry.kind == "assistant"
@@ -347,6 +350,7 @@ impl Engine {
         };
         ensure!(!self.shutdown.is_cancelled(), "host stopping");
         match req {
+            Request::Continuity { id, action } => return self.control(id, action).await,
             Request::PersonalFolder => {
                 return Ok(Reply {
                     text: tokio::task::spawn_blocking(personal_files::ensure).await??,
@@ -709,7 +713,7 @@ impl Engine {
                                     key,
                                     st.store.model_path(&id)?,
                                     m,
-                                    st.store.initialization(&id)?.message,
+                                    st.store.initialization(&id)?,
                                     session.personal,
                                     st.config.clone(),
                                 ));
@@ -734,6 +738,7 @@ impl Engine {
                     if primary {
                         continuity::excerpts(&mut entries);
                     }
+                    let root = continuity::effective_root(&mut entries, root)?.message;
                     Ok(context::measure(
                         &entries,
                         &m,
@@ -803,6 +808,7 @@ impl Engine {
         match req {
             Request::Discover
             | Request::PersonalFolder
+            | Request::Continuity { .. }
             | Request::Register { .. }
             | Request::UndoMemory { .. }
             | Request::Coordinate { .. }
@@ -1362,6 +1368,13 @@ impl Engine {
                     Ok(None) => {
                         st.runs.remove(&id);
                         let _ = st.store.finish(&id, "idle", delivery.take());
+                        if st.store.get(&id).is_ok_and(|s| s.personal) && continuity::main(&id) {
+                            let engine = self.clone();
+                            let source = id.clone();
+                            tokio::spawn(async move {
+                                let _ = engine.rotate(&source, continuity::Boundary::Idle).await;
+                            });
+                        }
                         return;
                     }
                     Err(e) => {
@@ -1544,6 +1557,7 @@ impl Engine {
             ensure!(!cancel.is_cancelled(), "cancelled");
             let plan = self.lock().store.model_path(id)?;
             let mut entries = tokio::task::spawn_blocking(move || plan.load(|_| {})).await??;
+            let root = continuity::effective_root(&mut entries, root.clone())?;
             loop {
                 if let Some(input) = pending_input.take() {
                     let project = s.path.clone();
@@ -1601,7 +1615,55 @@ impl Engine {
                 continuity::excerpts(&mut entries);
             }
             let defs = continuity::tools(&cfg, s.personal, primary);
-            let plan = context::project(&entries, m, &root.message, &defs, manual, pressure)?;
+            let plan = if primary {
+                let usage = context::measure(&entries, m, root.message.clone(), defs.clone(), id);
+                let limit = continuity::limit(m);
+                if manual || pressure > 0 || usage.used >= limit {
+                    ensure!(
+                        summaries < 3,
+                        "Context too large. Shorten the message or switch models."
+                    );
+                    let fresh = context::Initialization::personal(&s.path, &cfg.instructions);
+                    let mode = if manual {
+                        continuity::Boundary::Manual
+                    } else {
+                        continuity::Boundary::Pressure(pressure + summaries)
+                    };
+                    let mut st = self.lock();
+                    let tasks = st
+                        .store
+                        .tasks()
+                        .filter(|t| t.source == *id)
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    let next = continuity::checkpoint(
+                        &entries,
+                        fresh,
+                        &tasks,
+                        mode,
+                        &continuity::settings(id),
+                        limit.saturating_sub(usage.tools + usage.system),
+                    )?;
+                    ensure!(!cancel.is_cancelled(), "cancelled");
+                    st.store.append(id, next)?;
+                    st.rev += 1;
+                    if manual {
+                        break;
+                    }
+                    summaries += 1;
+                    pressure = 0;
+                    continue;
+                }
+                context::Plan {
+                    messages: std::iter::once(root.message.clone())
+                        .chain(model::history(&entries, m))
+                        .collect(),
+                    compact: false,
+                    retain: 0,
+                }
+            } else {
+                context::project(&entries, m, &root.message, &defs, manual, pressure)?
+            };
             let compact = plan.compact;
             ensure!(
                 !compact || summaries < 2,

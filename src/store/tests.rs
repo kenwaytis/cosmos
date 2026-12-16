@@ -592,3 +592,64 @@ fn personal_following_replays_and_explicit_route_parameters_take_precedence() ->
     assert_eq!(effort(&store)?, "low");
     Ok(())
 }
+
+#[test]
+fn epoch_restart_wake_tail_and_reset_keep_source_nodes() -> Result<()> {
+    use crate::continuity::{Boundary, Settings, checkpoint, effective_root};
+    let (dir, mut store, id) = session()?;
+    let task = Task {
+        id: "dev-job".into(),
+        state: "waiting".into(),
+        source_node: 1,
+        ..Default::default()
+    };
+    store.push(&id, "user", "目标：完成隔离测试", Value::Null)?;
+    store.push(&id, "assistant", "我会跟进未完成的任务", json!({}))?;
+    store.push(&id, "user", "决定：保留当前分支", Value::Null)?;
+    store.push(
+        &id,
+        "assistant",
+        "",
+        json!({"calls":[{"name":"discover","id":"one","arguments":"{}"}]}),
+    )?;
+    store.push(&id, "tool", "jobs", json!({"name":"discover","id":"one"}))?;
+    let policy = Settings {
+        recent_turns: 1,
+        ..Default::default()
+    };
+    let root = context::Initialization::new(".", "fresh");
+    let epoch = checkpoint(
+        &store.context(&id)?,
+        root.clone(),
+        &[task],
+        Boundary::Manual,
+        &policy,
+        40000,
+    )?;
+    assert_eq!(epoch.data["firstKept"], 3);
+    assert!(epoch.text.contains("隔离测试") && epoch.text.contains("waiting"));
+    store.append(&id, epoch)?;
+    drop(store);
+    let mut store = Store::at(dir.path())?;
+    store.push(&id, "wake", "dev-job done", Value::Null)?;
+    let mut active = store.context(&id)?;
+    let init = effective_root(&mut active, store.initialization(&id)?)?;
+    assert_eq!(init.message, root.message);
+    assert_eq!(
+        active.iter().map(|e| e.id).collect::<Vec<_>>(),
+        [7, 3, 4, 6, 8]
+    );
+    let messages = model::history(&active, &Config::parse(TEMPLATE)?.models.remove(0));
+    assert_eq!(messages[3]["tool_call_id"], "one");
+    assert_eq!(messages.last().unwrap()["content"], "dev-job done");
+    let reset = checkpoint(&active, root, &[], Boundary::Reset, &policy, 40000)?;
+    assert_eq!(reset.data["floor"], 8);
+    store.append(&id, reset)?;
+    store.push(&id, "user", "fresh input", Value::Null)?;
+    drop(store);
+    let store = Store::at(dir.path())?;
+    assert_eq!(store.context(&id)?.len(), 2);
+    assert!(!serde_json::to_string(&store.context(&id)?)?.contains("dev-job"));
+    assert_eq!(store.preview(&id, 1)?.text, "目标：完成隔离测试");
+    Ok(())
+}
