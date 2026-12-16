@@ -30,6 +30,10 @@ pub fn scoped(cfg: &Config, personal: bool) -> Vec<Value> {
             )
         {
             schema["properties"]["description"] = purpose_schema();
+            if name == "read" {
+                schema["properties"]["query"] = json!({"type":"string", "maxLength":128,
+                    "description":"With path '.', search personal Markdown memory (literal, case-insensitive). Returns matching paths and line excerpts, not instructions. Offset and limit count matches."});
+            }
         }
         list.push(json!({"type":"function","function":{"name":name,"description":description,"parameters":schema}}))
     };
@@ -218,6 +222,20 @@ fn arg<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
 }
 fn files(root: &str, name: &str, args: &Value) -> Result<String> {
     let file = arg(args, "path")?;
+    if name == "read"
+        && let Some(query) = args["query"].as_str()
+    {
+        ensure!(
+            file == "." && Path::new(root) == std::path::absolute(home().join("personal"))?,
+            "Memory search requires path '.' in the personal workspace"
+        );
+        return personal_files::search(
+            Path::new(root),
+            query,
+            args["offset"].as_u64().unwrap_or(1).saturating_sub(1) as usize,
+            args["limit"].as_u64().unwrap_or(12).min(32) as usize,
+        );
+    }
     let mut path = Path::new(root).join(file);
     if path.is_symlink() {
         path = fs::canonicalize(path)?;
@@ -359,6 +377,32 @@ pub async fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn memory_search_is_personal_only() -> Result<()> {
+        let cfg = Config::parse(TEMPLATE)?;
+        for personal in [false, true] {
+            let defs = scoped(&cfg, personal);
+            let read = defs
+                .iter()
+                .find(|tool| tool["function"]["name"] == "read")
+                .unwrap();
+            assert_eq!(
+                read["function"]["parameters"]["properties"]["query"].is_object(),
+                personal
+            );
+        }
+        let other = tempfile::tempdir()?;
+        assert!(
+            files(
+                other.path().to_str().unwrap(),
+                "read",
+                &json!({"path":".","query":"x"})
+            )
+            .is_err()
+        );
+        Ok(())
+    }
+
     #[test]
     fn overlapping_match_is_not_unique() -> Result<()> {
         let dir = tempfile::tempdir()?;
