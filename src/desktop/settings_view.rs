@@ -218,15 +218,35 @@ fn personal_match(page: Page, q: &str) -> bool {
             "Preview avatar states",
         ],
         Page::Memory => &[
-            "Memory and context",
+            "Memory model",
+            "New folder",
+            "Documents",
             "Active memory",
-            "Organize context now",
-            "Request diagnostics",
             "Memory index",
             "Working notes",
             "Edit memory",
             "Delete memory",
             "Memory changes",
+        ],
+        Page::Context => &[
+            "Organize context now",
+            "Reset context",
+            "Input budget threshold",
+            "Context length",
+            "Idle time",
+            "Recent turns",
+            "Automatic organization",
+        ],
+        Page::Usage => &[
+            "Request diagnostics",
+            "Model",
+            "Provider",
+            "Active memory",
+            "Coding Agent",
+            "Cache hit rate",
+            "Cache reads",
+            "Usage trend",
+            "Tokens",
         ],
         Page::Delegation => &[
             "Host",
@@ -532,6 +552,8 @@ impl Desk {
             let ic = match category {
                 Page::Cosmos => I::Atom,
                 Page::Memory => I::Brain,
+                Page::Context => I::MessageSquare,
+                Page::Usage => I::ChartColumn,
                 Page::Delegation => I::GitFork,
                 Page::General => I::SlidersHorizontal,
                 Page::Appearance => I::Palette,
@@ -543,7 +565,7 @@ impl Desk {
             let active = selected && page == category;
             nav = nav.child(
                 stack()
-                    .when(matches!(category, Page::Models | Page::Appearance), |d| {
+                    .when(matches!(category, Page::Models | Page::Usage), |d| {
                         d.mt_2().pt_3().border_t_1().border_color(p.border.default)
                     })
                     .child(
@@ -603,9 +625,9 @@ impl Desk {
         let p = cx.ink();
         let mut body = stack()
             .w_full()
-            .px_6()
-            .pt_4()
-            .pb_6()
+            .px(px(28.))
+            .pt(px(22.))
+            .pb(px(36.))
             .gap_4()
             .when(compact, |d| d.px_3());
         let mut found = false;
@@ -627,7 +649,11 @@ impl Desk {
                     Page::Agents => self.agents(&q, cx),
                     Page::Hosts => self.connections(&q, cx),
                     Page::Keys => self.shortcuts(&q, cx),
-                    Page::Cosmos | Page::Memory | Page::Delegation => {
+                    Page::Cosmos
+                    | Page::Memory
+                    | Page::Context
+                    | Page::Usage
+                    | Page::Delegation => {
                         if !personal_match(category, &q) {
                             continue;
                         }
@@ -710,7 +736,7 @@ impl Desk {
                 )
         };
         let header = line()
-            .h(px(60.))
+            .h(px(55.))
             .pl_6()
             .pr_3()
             .border_b_1()
@@ -740,9 +766,24 @@ impl Desk {
                 )
             })
             .child(self.button("close-settings", I::X, "", Do::Open(Menu::Closed), cx));
+        // Keep search, nested editors and asynchronous refreshes from moving a
+        // detail page. Each handle survives both tab changes and palette updates.
+        let scroll = match page {
+            Page::Memory if !search => &self.settings.detail_scroll[0],
+            Page::Context if !search => &self.settings.detail_scroll[1],
+            Page::Usage if !search => &self.settings.detail_scroll[2],
+            _ => &self.settings.scroll,
+        };
         let content = col()
-            .id("settings-content")
-            .track_scroll(&self.settings.scroll)
+            .id((
+                "settings-content",
+                if search {
+                    Page::ALL.len()
+                } else {
+                    page.index()
+                },
+            ))
+            .track_scroll(scroll)
             .overflow_y_scroll()
             .min_h_0()
             .min_w_0()
@@ -780,10 +821,8 @@ impl Desk {
             })
             .when(!categories, |d| d.child(content));
         let surface = row()
-            .track_focus(&self.settings.modal)
-            .tab_group()
-            .w(px(960.))
-            .h(px(680.))
+            .w(px(950.))
+            .h(px(745.))
             .max_w(relative(if compact { 0.98 } else { 0.95 }))
             .max_h(relative(0.95))
             .rounded_xl()
@@ -796,7 +835,7 @@ impl Desk {
                 s.child(
                     col()
                         .h_full()
-                        .w(px(236.))
+                        .w(px(226.))
                         .flex_shrink_0()
                         .border_r_1()
                         .border_color(p.border.default)
@@ -804,7 +843,7 @@ impl Desk {
                         .child(
                             line()
                                 .px_5()
-                                .h(px(60.))
+                                .h(px(55.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_size(px(18.))
                                 .child(tr("Settings")),
@@ -820,7 +859,15 @@ impl Desk {
             .justify_center()
             .occlude()
             .bg(p.overlay.scrim)
+            .track_focus(&self.settings.modal)
+            .tab_group()
             .child(surface)
+            .children(match page {
+                Page::Context if !search => self.work_dialog(cx),
+                Page::Memory if !search => self.memory_dialog(cx).or_else(|| self.work_dialog(cx)),
+                Page::Usage if !search => self.usage_dialog(cx),
+                _ => None,
+            })
             .when_some(self.settings.picker, |s, (kind, b)| {
                 s.child(self.options(kind, b, cx))
             })
@@ -1047,6 +1094,9 @@ mod tests {
         assert!(personal_match(Page::Cosmos, "reply detailed"));
         assert!(personal_match(Page::Memory, "working notes"));
         assert!(personal_match(Page::Delegation, "host fixed"));
+        assert!(personal_match(Page::Context, "idle threshold"));
+        assert!(personal_match(Page::Usage, "request cache"));
+        assert!(!personal_match(Page::Memory, "threshold"));
         assert!(!personal_match(Page::Memory, "host fixed"));
     }
 

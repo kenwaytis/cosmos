@@ -168,7 +168,7 @@ impl Desk {
             return;
         }
         if global
-            && !matches!(&action,Action::Memory(op) if op.keep_scroll())
+            && !matches!(&action, Action::Memory(_))
             && !matches!(action, Action::Pose(_) | Action::Style(_) | Action::Motion)
         {
             self.settings.top();
@@ -293,6 +293,8 @@ impl Desk {
         self.pa_panel.route = None;
         match page {
             Page::Memory => self.refresh_memory(cx),
+            Page::Context => self.load_work(cosmos_agent::continuity::Control::Inspect, cx),
+            Page::Usage => self.refresh_usage(cx),
             Page::Delegation => self.edit_policy(policy::Edit::Open(self.settings.scope), win, cx),
             _ => {}
         }
@@ -308,7 +310,9 @@ impl Desk {
         }
         match self.menu {
             Menu::Settings(Page::Memory) if self.pa_panel.memory.editing() => {
-                self.memory_action(memory::Operation::Cancel, win, cx)
+                self.memory_action(memory::Operation::Cancel, win, cx);
+                self.settings.modal.focus(win, cx);
+                return true;
             }
             Menu::Settings(Page::Cosmos)
                 if self.pa_panel.preset.is_some() || self.pa_panel.preview =>
@@ -334,6 +338,8 @@ impl Desk {
         match page {
             Page::Cosmos => self.pa_preferences(cx),
             Page::Memory => self.memory_view(cx),
+            Page::Context => self.context_view(cx),
+            Page::Usage => self.usage_page(cx),
             Page::Delegation => self.pa_panel.policy.as_ref().map_or_else(
                 || {
                     col().child(self.button(

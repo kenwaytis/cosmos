@@ -7,6 +7,8 @@ use std::path::Path;
 pub(crate) enum Page {
     Cosmos,
     Memory,
+    Context,
+    Usage,
     Delegation,
     General,
     Appearance,
@@ -16,19 +18,24 @@ pub(crate) enum Page {
     Keys,
 }
 impl Page {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Cosmos,
         Self::Memory,
+        Self::Context,
         Self::Delegation,
         Self::Models,
         Self::Agents,
         Self::Hosts,
+        Self::Usage,
         Self::Appearance,
         Self::General,
         Self::Keys,
     ];
     pub fn personal(self) -> bool {
-        matches!(self, Self::Cosmos | Self::Memory | Self::Delegation)
+        matches!(
+            self,
+            Self::Cosmos | Self::Memory | Self::Context | Self::Usage | Self::Delegation
+        )
     }
     pub fn index(self) -> usize {
         Self::ALL.iter().position(|&p| p == self).unwrap()
@@ -40,7 +47,9 @@ impl Page {
     pub fn title(self) -> &'static str {
         match self {
             Self::Cosmos => "Cosmos",
-            Self::Memory => "Memory and context",
+            Self::Memory => "Memory",
+            Self::Context => "Context",
+            Self::Usage => "Usage",
             Self::Delegation => "Delegation policy",
             Self::General => "General",
             Self::Appearance => "Appearance",
@@ -157,6 +166,7 @@ pub(crate) struct Settings {
     pub host_error: bool,
     pub message: String,
     pub scroll: ScrollHandle,
+    pub detail_scroll: [ScrollHandle; 3],
 }
 impl Settings {
     pub fn new(win: &mut Window, cx: &mut Context<Desk>) -> Self {
@@ -244,6 +254,7 @@ impl Settings {
             host_error: false,
             message: String::new(),
             scroll: ScrollHandle::new(),
+            detail_scroll: Default::default(),
         }
     }
     pub fn reset_directory(&mut self) {
@@ -942,6 +953,11 @@ impl Desk {
                 let Menu::Settings(page) = self.menu else {
                     return;
                 };
+                if (matches!(page, Page::Memory | Page::Context) && self.dismiss_work(cx))
+                    || (page == Page::Usage && self.dismiss_usage(cx))
+                {
+                    return;
+                }
                 if self.settings.picker.take().is_some() {
                     self.focus.focus(w, cx);
                 } else if self.settings.categories {

@@ -14,6 +14,7 @@ use view::personal_panel;
 mod remote;
 mod theme;
 mod updates;
+mod usage_view;
 #[cfg(windows)]
 mod windows_motion;
 use appearance::ColorAction;
@@ -98,6 +99,7 @@ enum Do {
     Login(String),
     Manage(String, String),
     Usage,
+    UsageView(usage_view::Edit),
     ProviderHost(usize),
     Confirm,
     ConfirmDelete,
@@ -271,6 +273,7 @@ struct Desk {
     identity: identity::Identity,
     temporary: Option<temporary::Chat>,
     pa_panel: personal_panel::Panel,
+    usage_view: usage_view::UsageView,
     dock: view::task_dock::Dock,
     bench: view::workbench::Bench,
     media: media::Media,
@@ -509,6 +512,7 @@ impl Desk {
             identity: Default::default(),
             temporary: None,
             pa_panel: personal_panel::Panel::new(win, cx),
+            usage_view: usage_view::UsageView::new(win, cx),
             dock: Default::default(),
             bench: Default::default(),
             media: Default::default(),
@@ -1129,6 +1133,7 @@ impl Desk {
                 self.settings.top();
                 self.error.clear();
             }
+            Do::UsageView(e) => self.usage_action(e, win, cx),
             Do::Usage => cx.open_url("https://chatgpt.com/settings/usage"),
             Do::Login(account) => {
                 let n = self.settings.scope;
@@ -1417,6 +1422,8 @@ impl Desk {
             Do::Open(menu) => {
                 let was_settings = matches!(self.menu, Menu::Settings(_));
                 if was_settings {
+                    self.close_work();
+                    self.dismiss_usage(cx);
                     self.reset_key(win, cx);
                     self.pa_panel.close_picker();
                 }

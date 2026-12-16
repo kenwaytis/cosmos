@@ -62,10 +62,10 @@ pub(super) mod task_dock;
 #[path = "workbench.rs"]
 pub(super) mod workbench;
 
-fn row() -> Div {
+pub(crate) fn row() -> Div {
     div().flex().flex_row().items_center()
 }
-fn col() -> Div {
+pub(crate) fn col() -> Div {
     div().flex().flex_col()
 }
 fn grow() -> Div {
@@ -81,13 +81,13 @@ fn mark(sz: f32) -> impl IntoElement {
     });
     img(LOGO.clone()).size(px(sz)).flex_shrink_0()
 }
-fn glyph(i: I, sz: f32) -> impl IntoElement {
+pub(crate) fn glyph(i: I, sz: f32) -> impl IntoElement {
     row().flex_shrink_0().text_size(px(sz)).child(i)
 }
 fn dot(color: Hsla) -> Div {
     div().size(px(7.)).rounded_full().bg(color).flex_shrink_0()
 }
-fn label(s: impl Into<SharedString>, color: Hsla) -> Div {
+pub(crate) fn label(s: impl Into<SharedString>, color: Hsla) -> Div {
     div().text_size(px(12.)).text_color(color).child(s.into())
 }
 fn model_title(data: &Snapshot, name: &str) -> String {
@@ -163,13 +163,17 @@ fn action_row(id: impl Into<ElementId>, action: Do, cx: &Context<Desk>) -> State
         desk.act(action.clone(), win, cx);
     }))
 }
-fn click(id: impl Into<ElementId>, action: Do, cx: &Context<Desk>) -> Stateful<Div> {
+pub(crate) fn click(id: impl Into<ElementId>, action: Do, cx: &Context<Desk>) -> Stateful<Div> {
     action_row(id, action, cx)
         .active(|d| d.bg(cx.ink().interaction.pressed))
         .cursor_pointer()
 }
 // A button's pressed background would flash across the entire window.
-fn dismiss_layer(id: impl Into<ElementId>, action: Do, cx: &Context<Desk>) -> Stateful<Div> {
+pub(crate) fn dismiss_layer(
+    id: impl Into<ElementId>,
+    action: Do,
+    cx: &Context<Desk>,
+) -> Stateful<Div> {
     action_row(id, action, cx)
         .absolute()
         .inset_0()
@@ -197,7 +201,7 @@ impl Desk {
             )
         })
     }
-    fn button(
+    pub(crate) fn button(
         &self,
         id: impl Into<ElementId>,
         icon: I,
@@ -265,7 +269,7 @@ impl Desk {
                 d.child(div().min_w_0().truncate().child(tr(text).to_owned()))
             })
     }
-    fn primary(
+    pub(crate) fn primary(
         &self,
         id: &'static str,
         icon: I,

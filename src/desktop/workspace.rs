@@ -1735,6 +1735,13 @@ impl Render for Desk {
             }
         }
         root = root.children(popup);
+        if self.menu == Menu::Closed
+            && self.personal()
+            && self.prefs.right_open
+            && self.prefs.personal_tab == 2
+        {
+            root = root.children(self.memory_dialog(cx));
+        }
         if self.copied.is_some() {
             root = root.child(
                 div()
