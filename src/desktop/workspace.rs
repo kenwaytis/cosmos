@@ -554,6 +554,27 @@ impl Desk {
     fn popup(&self, win: &Window, cx: &Context<Self>) -> AnyElement {
         let p = cx.ink();
         let title = match &self.menu {
+            Menu::Drawer => {
+                let width = (win.viewport_size().width - px(44.)).min(px(320.));
+                return div()
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .child(
+                        dismiss_layer("drawer-dismiss", Do::Open(Menu::Closed), cx)
+                            .bg(p.overlay.scrim),
+                    )
+                    .child(
+                        div()
+                            .w(width)
+                            .h_full()
+                            .occlude()
+                            .bg(p.surface.base)
+                            .shadow_lg()
+                            .child(self.sidebar_view.clone()),
+                    )
+                    .into_any_element();
+            }
             Menu::Workbench | Menu::AllProjects => return self.workbench(win, cx),
             Menu::Agents => return self.agent_popup(win, cx),
             Menu::Links => "Session connections",
@@ -956,6 +977,7 @@ impl Desk {
                     ))
             }
             Menu::Closed
+            | Menu::Drawer
             | Menu::Workbench
             | Menu::AllProjects
             | Menu::Agents
@@ -1130,17 +1152,33 @@ impl Render for Desk {
             self.prefs.seen.insert(self.id.clone(), last);
             self.prefs.seen_heads.insert(self.id.clone(), head);
         }
-        let chat = personal && self.menu != Menu::Tree;
-        let layout = Layout::new(
+        let pending = self.awaiting_home();
+        let chat = pending || (personal && self.menu != Menu::Tree);
+        let mut layout = Layout::new(
             win.viewport_size().width,
             &self.prefs,
             self.tools_visible() || (chat && self.prefs.right_open),
         );
-        let compact_brand = (!personal && layout.left.is_none()).then(|| {
+        if pending {
+            layout.left = None;
+            layout.right = None;
+            layout.page = win.viewport_size().width;
+        }
+        let compact_brand = (!chat && layout.left.is_none()).then(|| {
             let width = DEFAULT_LEFT_WIDTH - if CUSTOM_TITLE_BAR { 64. } else { 28. };
-            self.cosmos_brand(cx).w(px(width))
+            self.cosmos_brand(cx)
+                .w(px(width).min(win.viewport_size().width - px(184.)))
         });
-        let full_inspector = chat && phone && layout.right.is_some();
+        let full_inspector = layout.right == Some(win.viewport_size().width);
+        // The composer is unmounted while the inspector owns the viewport.
+        // Keep Esc and workspace shortcuts on a mounted focus path after a
+        // resize, closing a popover, or returning from a project.
+        if full_inspector
+            && self.menu == Menu::Closed
+            && self.editor.focus_handle(cx).is_focused(win)
+        {
+            self.focus.focus(win, cx);
+        }
         let chat_width = win.viewport_size().width
             - layout.left.unwrap_or_default()
             - if full_inspector {
@@ -1186,12 +1224,40 @@ impl Render for Desk {
             .when(!chat, |d| d.rounded(px(PAGE_RADIUS)))
             .overflow_hidden()
             .bg(p.surface.canvas);
-        if layout.left.is_none() {
+        if layout.left.is_none() && width >= px(490.) {
             header = header
                 .child(self.settings_button(true, cx))
                 .child(self.button("activity-mini", I::LayoutGrid, "", Do::Overview, cx));
         }
-        if self.menu == Menu::Tree {
+        if pending {
+            let local = &self.machines[0];
+            main = main
+                .child(
+                    row()
+                        .pt(px(14.))
+                        .pl(px(18.))
+                        .child(self.workbench_button(width, cx)),
+                )
+                .child(
+                    col()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .p_4()
+                        .gap_2()
+                        .child(label(local.status(), p.foreground.secondary))
+                        .when(!local.error.is_empty(), |d| {
+                            d.child(label(clip(&diagnostic(&local.error), 220), p.status.error))
+                                .child(self.button(
+                                    "home-retry",
+                                    I::RefreshCw,
+                                    "Retry",
+                                    Do::Retry(0),
+                                    cx,
+                                ))
+                        }),
+                );
+        } else if self.menu == Menu::Tree {
             main = main.child(self.tree_page(width, cx));
         } else if let Some(s) = self.current() {
             let blank = self.blank().is_some();
@@ -1392,7 +1458,7 @@ impl Render for Desk {
             }
             main = if chat {
                 main.relative().child(body).when(!full_inspector, |d| {
-                    d.child(self.chat_header(s, face, width, cx))
+                    d.child(self.chat_header(s, face, width, dock.title_width, cx))
                         .child(self.task_dock(&dock, cx))
                 })
             } else {
@@ -1429,14 +1495,14 @@ impl Render for Desk {
                 .child(self.button(
                     "header-agents",
                     I::Orbit,
-                    "Agent center",
+                    if narrow { "" } else { "Agent center" },
                     Do::Open(Menu::Agents),
                     cx,
                 ))
                 .child(self.button(
                     "header-providers",
                     I::Boxes,
-                    "Model center",
+                    if narrow { "" } else { "Model center" },
                     Do::Open(Menu::Settings(Page::Models)),
                     cx,
                 ))
@@ -1598,7 +1664,9 @@ impl Render for Desk {
                     s.act(a, w, cx);
                 }
             }));
-        if let Some(left) = layout.left {
+        if let Some(left) = layout.left
+            && self.menu != Menu::Drawer
+        {
             root = root.child(
                 self.sidebar_view
                     .clone()
@@ -1623,7 +1691,9 @@ impl Render for Desk {
             root = root.child(self.resize_handle(Side::Left, left, cx));
         }
         if let Some(right) = layout.right {
-            if full_inspector {
+            if full_inspector && !chat {
+                root = root.child(self.right_bar(right, cx));
+            } else if full_inspector {
                 // There is no adjacent chat column at phone widths. Keep the
                 // chat controls in a separate strip above the full-width pane.
                 let strip = div()
@@ -1631,7 +1701,7 @@ impl Render for Desk {
                     .min_h(px(78.))
                     .flex_shrink_0()
                     .when_some(self.current(), |d, s| {
-                        d.child(self.chat_header(s, None, width, cx))
+                        d.child(self.chat_header(s, None, width, dock.title_width, cx))
                     })
                     .child(self.task_dock(&dock, cx));
                 root = root.child(

@@ -212,13 +212,24 @@ impl Dock {
         let room = conversation::chat::gutter(width) - right - px(12.);
         let summary = room < px(MIN_TASK_WIDTH);
         let toolbar = width - right - px(28.) - switcher_width(width);
+        let sheet = if summary {
+            // Leave a center slot for the conversation selector. On phones the
+            // active count and inspector toggle take precedence over the label.
+            toolbar.min((width / 2. - right - px(54.)).clamp(px(118.), px(264.)))
+        } else {
+            room
+        };
+        let occupied = right
+            + if self.rows.is_empty() {
+                px(130.)
+            } else {
+                sheet
+            };
+        let margin = occupied.max(switcher_width(width) + px(18.));
         Geometry {
             right,
-            width: if summary {
-                toolbar.clamp(px(0.), px(264.))
-            } else {
-                room
-            },
+            width: sheet,
+            title_width: (width - margin * 2. - px(8.)).clamp(px(0.), px(134.)),
             summary,
             list: if !summary && self.expanded() {
                 (height * 0.38).min(px(370.))
@@ -236,6 +247,7 @@ pub(super) struct Geometry {
     pub list: Pixels,
     summary: bool,
     pub hide_face: bool,
+    pub title_width: Pixels,
 }
 
 impl Desk {
@@ -324,7 +336,7 @@ impl Desk {
                                     .bg(p.accent.subtle),
                             )
                         })
-                        .when(compact, |d| {
+                        .when(compact && g.width >= px(154.), |d| {
                             let (state, color) = self.dock_status(&tasks[dock.rows[0].index], p);
                             d.child(dot(color)).child(
                                 div()

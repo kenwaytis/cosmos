@@ -225,9 +225,20 @@ impl Desk {
             tr("Ask for a change, or type ! to run a command…").into()
         }
     }
+    pub fn awaiting_home(&self) -> bool {
+        self.resume
+            && self.host == 0
+            && (matches!(self.prefs.launch(), Startup::Home | Startup::New)
+                || (!self.prefs.session.is_empty()
+                    && self.prefs.session == self.prefs.personal_session))
+    }
     pub fn restore_page(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+        // First sync can arrive while Settings or the workbench is open.
+        if self.menu != Menu::Closed {
+            return;
+        }
         self.resume = false;
-        if self.menu != Menu::Closed || self.current().is_some() {
+        if self.current().is_some() {
             return;
         }
         let action = match self.prefs.launch() {

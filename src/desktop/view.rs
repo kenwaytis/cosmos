@@ -12,7 +12,7 @@ mod right_bar;
 mod sidebars;
 pub(super) use metrics_bar::Bar;
 pub(super) use right_bar::{ProjectAction, Tools};
-pub(super) use sidebars::SidebarResize;
+pub(super) use sidebars::{SidebarResize, drawer_needed};
 
 const PROJECT_PAGE: usize = 5;
 
@@ -462,7 +462,7 @@ impl Desk {
             self.project_pages
                 .reveal((self.host, active.path.clone()), index);
         }
-        let contact = self.cosmos_brand(cx).flex_1();
+        let contact = (self.menu != Menu::Drawer).then(|| self.cosmos_brand(cx).flex_1());
         let p = cx.ink();
         let mut tree = col()
             .id("tree")
@@ -652,16 +652,18 @@ impl Desk {
             .size_full()
             .flex_shrink_0()
             .pt_2()
-            .child(
-                row()
-                    .px_3()
-                    .gap_1()
-                    .flex_shrink_0()
-                    .child(contact)
-                    .when(CUSTOM_TITLE_BAR, |d| {
-                        d.child(self.button("bar", I::PanelLeft, "", Do::ToggleBar, cx))
-                    }),
-            )
+            .when_some(contact, |d, contact| {
+                d.child(
+                    row()
+                        .px_3()
+                        .gap_1()
+                        .flex_shrink_0()
+                        .child(contact)
+                        .when(CUSTOM_TITLE_BAR, |d| {
+                            d.child(self.button("bar", I::PanelLeft, "", Do::ToggleBar, cx))
+                        }),
+                )
+            })
             .child(
                 col()
                     .px_3()

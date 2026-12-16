@@ -494,9 +494,16 @@ impl Desk {
                 "offline" => ("Offline", I::Unplug, p.foreground.muted),
                 _ => ("Result unknown", I::CircleQuestionMark, p.foreground.muted),
             };
+            let row_id = format!("activity-{key}");
+            let card = if let Some(n) = target {
+                click(row_id, Do::Select(n, task.session.clone()), cx)
+                    .rounded_lg()
+                    .hover(|d| d.bg(p.interaction.hover))
+            } else {
+                row().id(row_id)
+            };
             body = body.child(
-                row()
-                    .items_start()
+                card.items_start()
                     .gap(px(14.))
                     .px(px(6.))
                     .py(px(14.))

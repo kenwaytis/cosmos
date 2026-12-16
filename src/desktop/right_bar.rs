@@ -34,7 +34,7 @@ impl Desk {
         }
         Some(PathBuf::from(&self.current().filter(|s| !s.personal)?.path))
     }
-    pub(super) fn tools_visible(&self) -> bool {
+    pub(crate) fn tools_visible(&self) -> bool {
         !self.personal()
             && self.prefs.right_open
             && self.menu != Menu::Tree

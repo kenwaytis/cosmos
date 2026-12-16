@@ -105,13 +105,7 @@ impl Desk {
                 )
             })
     }
-    pub(super) fn chat_header(
-        &self,
-        s: &Session,
-        face: Option<AnyElement>,
-        width: Pixels,
-        cx: &Context<Self>,
-    ) -> Div {
+    pub(super) fn workbench_button(&self, width: Pixels, cx: &Context<Self>) -> Div {
         let avatar = self.cosmos_avatar(32., cx);
         let waiting = self.waiting_count();
         let p = cx.ink();
@@ -126,13 +120,6 @@ impl Desk {
                 .shadow_md()
                 .occlude()
         };
-        let title = if self.identity.main_id == s.id {
-            tr("Main conversation").to_owned()
-        } else if s.title.is_empty() || s.title == "New session" {
-            tr("New chat").to_owned()
-        } else {
-            session_title(&s.title)
-        };
         let limit = task_dock::switcher_width(width);
         let tip = format!(
             "{} · {}",
@@ -143,7 +130,7 @@ impl Desk {
                 "Ctrl+B"
             }
         );
-        let left = floating().h(px(46.)).max_w(limit).child(
+        floating().h(px(46.)).max_w(limit).child(
             click("workbench", Do::Open(Menu::Workbench), cx)
                 .min_w_0()
                 .h_full()
@@ -152,13 +139,15 @@ impl Desk {
                 .rounded_full()
                 .hover(|d| d.bg(p.interaction.hover))
                 .child(avatar)
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(self.identity.name.clone()),
-                )
+                .when(waiting == 0 || limit >= px(165.), |d| {
+                    d.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.identity.name.clone()),
+                    )
+                })
                 .child(glyph(I::ChevronDown, 14.))
                 .when(waiting > 0, |d| {
                     let text = if limit >= px(245.) {
@@ -179,7 +168,25 @@ impl Desk {
                         gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
                     })
                 }),
-        );
+        )
+    }
+    pub(super) fn chat_header(
+        &self,
+        s: &Session,
+        face: Option<AnyElement>,
+        width: Pixels,
+        title_width: Pixels,
+        cx: &Context<Self>,
+    ) -> Div {
+        let p = cx.ink();
+        let title = if self.identity.main_id == s.id {
+            tr("Main conversation").to_owned()
+        } else if s.title.is_empty() || s.title == "New session" {
+            tr("New chat").to_owned()
+        } else {
+            session_title(&s.title)
+        };
+        let left = self.workbench_button(width, cx);
         div()
             .absolute()
             .top_0()
@@ -207,11 +214,11 @@ impl Desk {
                     .justify_between()
                     .child(left),
             )
-            .when_some(face, |d, face| {
+            .when(title_width >= px(68.), |d| {
                 d.child(
                     row()
                         .absolute()
-                        .top(px(5.))
+                        .top(px(if face.is_some() { 5. } else { 24. }))
                         .left_0()
                         .right_0()
                         .justify_center()
@@ -221,13 +228,13 @@ impl Desk {
                                 .items_center()
                                 .rounded_full()
                                 .occlude()
-                                .child(face)
+                                .children(face)
                                 .child(
                                     row()
                                         .h(px(24.))
-                                        .max_w(px(134.))
+                                        .max_w(title_width)
                                         .gap_1()
-                                        .px(px(10.))
+                                        .px(px(6.))
                                         .rounded_full()
                                         .shadow_sm()
                                         .bg(p.surface.elevated)

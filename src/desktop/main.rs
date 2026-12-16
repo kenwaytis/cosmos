@@ -47,6 +47,7 @@ enum Menu {
     Projects,
     Workbench,
     AllProjects,
+    Drawer,
     Find,
     Tree,
     Rename(usize, String),
@@ -1424,7 +1425,7 @@ impl Desk {
                 }
                 if matches!(
                     menu,
-                    Menu::Agents | Menu::Projects | Menu::Effort | Menu::Delete(..)
+                    Menu::Drawer | Menu::Agents | Menu::Projects | Menu::Effort | Menu::Delete(..)
                 ) {
                     self.focus.focus(win, cx);
                 }
@@ -1496,6 +1497,9 @@ impl Desk {
                         f.focus(win, cx);
                     });
                 } else if menu == Menu::Closed {
+                    if self.resume && self.machines[self.host].online {
+                        self.restore_page(win, cx);
+                    }
                     if self.id.is_empty() {
                         self.focus.focus(win, cx);
                     } else {
@@ -1690,7 +1694,15 @@ impl Desk {
             Do::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             Do::Remote(n, a) => self.remote_action(n, a),
             Do::Upgrade(a) => self.upgrade(a, win, cx),
-            Do::ToggleBar if self.personal() => self.act(Do::Open(Menu::Workbench), win, cx),
+            Do::ToggleBar if self.personal() || self.awaiting_home() => {
+                self.act(Do::Open(Menu::Workbench), win, cx)
+            }
+            Do::ToggleBar if self.menu == Menu::Drawer => self.act(Do::Open(Menu::Closed), win, cx),
+            Do::ToggleBar
+                if view::drawer_needed(win.viewport_size().width, self.tools_visible()) =>
+            {
+                self.act(Do::Open(Menu::Drawer), win, cx)
+            }
             Do::ToggleBar => self.setting(Setting::Sidebar, win, cx),
             Do::ShowMore(n, path) => self.project_pages.more((n, path)),
             Do::ToggleGroup(n, p) => {

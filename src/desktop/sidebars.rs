@@ -40,6 +40,10 @@ pub(super) struct Layout {
     left_limit: Pixels,
 }
 
+pub(crate) fn drawer_needed(width: Pixels, tools: bool) -> bool {
+    width < px(MIN_PAGE + MIN_WIDTH + PAGE_INSET) || (tools && width < px(BOTH_PANELS))
+}
+
 impl Layout {
     pub fn new(viewport: Pixels, prefs: &Prefs, tools: bool) -> Self {
         // Fit the panels without overwriting the user's preferred widths on window resize.
@@ -77,11 +81,17 @@ impl Layout {
             0.
         };
         let left_limit = (budget - px(reserve)).max(px(MIN_WIDTH));
-        let left = (!prefs.hide_sidebar && (!tools || viewport >= px(BOTH_PANELS)))
+        let left = (!prefs.hide_sidebar && !drawer_needed(viewport, tools))
             .then(|| fit(prefs.left_width.unwrap_or(DEFAULT_LEFT_WIDTH), left_limit));
         let inset = left.unwrap_or(px(PAGE_INSET));
-        let right = tools.then(|| fit(prefs.right_width.unwrap_or(300.), budget - inset));
-        let page = viewport - inset - px(PAGE_INSET) - right.unwrap_or_default();
+        let right = tools.then(|| {
+            if viewport < px(MIN_PAGE + MIN_WIDTH + PAGE_INSET) {
+                viewport
+            } else {
+                fit(prefs.right_width.unwrap_or(300.), budget - inset)
+            }
+        });
+        let page = (viewport - inset - px(PAGE_INSET) - right.unwrap_or_default()).max(px(0.));
         Self {
             left,
             right,
@@ -266,6 +276,16 @@ mod tests {
         assert_eq!(wide.right, Some(px(350.)));
         assert_eq!(wide.left, None);
         assert_eq!(wide.page, px(1000.));
+    }
+
+    #[test]
+    fn narrow_engineering_uses_a_drawer_without_mutating_the_preferred_tree() {
+        let prefs = Prefs::default();
+        let small = Layout::new(px(390.), &prefs, false);
+        assert!(small.left.is_none());
+        assert_eq!(small.page, px(366.));
+        assert_eq!(Layout::new(px(390.), &prefs, true).right, Some(px(390.)));
+        assert!(Layout::new(px(1190.), &prefs, false).left.is_some());
     }
 
     #[test]
