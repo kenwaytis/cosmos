@@ -36,7 +36,7 @@ impl Desk {
         )
         .into_any_element()
     }
-    pub(super) fn cosmos_brand(&self, width: Pixels, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn cosmos_brand(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let machine = &self.machines[0];
         let (last, unread) = contact(&machine.data.contact, &self.prefs.seen);
         let action = unread.map_or(Do::Home, |m| Do::Select(0, m.session.clone()));
@@ -73,7 +73,6 @@ impl Desk {
         .into_any_element();
         let p = cx.ink();
         click("cosmos-brand", action, cx)
-            .w(width)
             .min_w_0()
             .gap_2()
             .rounded_lg()

@@ -424,7 +424,7 @@ impl Desk {
         })
     }
     fn sidebar(&self, clock: &Sweep, cx: &mut Context<Self>) -> AnyElement {
-        let logo = (!CUSTOM_TITLE_BAR).then(|| self.cosmos_brand(px(DEFAULT_LEFT_WIDTH - 28.), cx));
+        let contact = self.cosmos_brand(cx).flex_1();
         let p = cx.ink();
         let mut tree = col()
             .id("tree")
@@ -597,7 +597,16 @@ impl Desk {
             .size_full()
             .flex_shrink_0()
             .pt_2()
-            .when_some(logo, |d, logo| d.child(row().pl_3().pb_2().child(logo)))
+            .child(
+                row()
+                    .px_3()
+                    .gap_1()
+                    .flex_shrink_0()
+                    .child(contact)
+                    .when(CUSTOM_TITLE_BAR, |d| {
+                        d.child(self.button("bar", I::PanelLeft, "", Do::ToggleBar, cx))
+                    }),
+            )
             .child(
                 col()
                     .px_3()

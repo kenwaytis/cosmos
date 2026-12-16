@@ -1030,13 +1030,7 @@ impl Desk {
     }
 }
 
-fn title_bar(
-    win: &Window,
-    p: &Ink,
-    toggle: Stateful<Div>,
-    left: Option<Pixels>,
-    brand: Stateful<Div>,
-) -> impl IntoElement {
+fn title_bar(win: &Window, p: &Ink, navigation: Option<Div>) -> impl IntoElement {
     use gpui_component::TitleBar;
     let height = px(52.);
 
@@ -1096,15 +1090,10 @@ fn title_bar(
                     .pl(px(20.)),
             ),
         )
-        .child(brand.absolute().top(px(5.)).left(px(12.)).occlude())
-        // The toggle must not be part of the native caption's drag hit area.
-        .child(
-            toggle
-                .absolute()
-                .left(left.unwrap_or(px(DEFAULT_LEFT_WIDTH)) - px(48.))
-                .top(px(11.))
-                .occlude(),
-        )
+        // Keep compact navigation outside the native caption's drag hit area.
+        .when_some(navigation, |d, nav| {
+            d.child(nav.absolute().top(px(5.)).left(px(12.)).occlude())
+        })
         .child(control(
             "window-minimize",
             I::WindowMinimize,
@@ -1144,9 +1133,10 @@ impl Render for Desk {
             &self.prefs,
             self.tools_visible() || (chat && self.prefs.right_open),
         );
-        let brand = self.cosmos_brand(layout.left.unwrap_or(px(DEFAULT_LEFT_WIDTH)) - px(64.), cx);
-        let compact_brand = (!CUSTOM_TITLE_BAR && layout.left.is_none())
-            .then(|| self.cosmos_brand(px(DEFAULT_LEFT_WIDTH - 28.), cx));
+        let compact_brand = layout.left.is_none().then(|| {
+            let width = DEFAULT_LEFT_WIDTH - if CUSTOM_TITLE_BAR { 64. } else { 28. };
+            self.cosmos_brand(cx).w(px(width))
+        });
         let full_inspector = chat && phone && layout.right.is_some();
         let chat_width = win.viewport_size().width
             - layout.left.unwrap_or_default()
@@ -1685,17 +1675,15 @@ impl Render for Desk {
                     .on_click(cx.listener(|d, _, _, cx| d.close_zoom(cx))),
             );
         }
-        col()
-            .size_full()
-            .when(CUSTOM_TITLE_BAR, |d| {
-                d.child(title_bar(win, p, toggle(), layout.left, brand))
-            })
-            .when_some(compact_brand, |d, b| {
-                d.child(row().bg(p.surface.base).h(px(44.)).pl_3().child(b))
-            })
-            .child(root)
-            .when(self.sidebar_resize.is_some(), |d| {
-                d.child(self.resize_overlay(layout, cx))
-            })
+        let mut shell = col().size_full();
+        if CUSTOM_TITLE_BAR {
+            let navigation = compact_brand.map(|brand| row().gap_1().child(brand).child(toggle()));
+            shell = shell.child(title_bar(win, p, navigation));
+        } else if let Some(brand) = compact_brand {
+            shell = shell.child(row().bg(p.surface.base).h(px(44.)).pl_3().child(brand));
+        }
+        shell.child(root).when(self.sidebar_resize.is_some(), |d| {
+            d.child(self.resize_overlay(layout, cx))
+        })
     }
 }
