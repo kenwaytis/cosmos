@@ -1193,15 +1193,19 @@ impl Render for Desk {
         } else if let Some(s) = self.current() {
             let blank = self.blank().is_some();
             header = header
-                .when_some(self.source_chat(), |d, id| {
-                    d.child(self.button(
-                        "source-chat",
-                        I::Undo2,
-                        if narrow { "" } else { "Back to Cosmos" },
-                        Do::Select(0, id),
-                        cx,
-                    ))
-                })
+                .when_some(
+                    self.source_chat()
+                        .filter(|id| *id != self.prefs.personal_session),
+                    |d, id| {
+                        d.child(self.button(
+                            "source-chat",
+                            I::Undo2,
+                            if narrow { "" } else { "Source chat" },
+                            Do::Select(0, id),
+                            cx,
+                        ))
+                    },
+                )
                 .when(blank && !s.personal, |d| {
                     d.child(self.project_button(s, cx).max_w(relative(0.45)))
                 })
@@ -1560,6 +1564,13 @@ impl Render for Desk {
                 } else if k.modifiers.control || k.modifiers.platform {
                     match k.key.as_str() {
                         "," => Some(Do::Open(Menu::Settings(Page::General))),
+                        "e" if k.modifiers.shift && s.menu == Menu::Closed => {
+                            Some(if s.personal() {
+                                Do::Engineering
+                            } else {
+                                Do::Home
+                            })
+                        }
                         "n" => Some(Do::NewHere),
                         "b" => Some(Do::ToggleBar),
                         "k" => Some(Do::Open(Menu::Find)),

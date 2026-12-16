@@ -754,3 +754,5 @@ Could not save policy|无法保存策略|無法儲存策略|ポリシーを保�
 Connect and update both Hosts to configure routing|请先连接并更新本地和目标主机|請先連線並更新本機及目標主機|ローカルと対象ホストを接続し更新してください
 Reported model|回报模型|回報模型|報告モデル
 Reasoning parameter|推理参数|推理參數|推論パラメータ
+Source chat|来源对话|來源對話|依頼元の会話
+Unread conversations|未读对话|未讀對話|未読の会話

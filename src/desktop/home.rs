@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Startup {
-    #[default]
     Resume,
+    #[default]
     Home,
     New,
     Overview,
@@ -23,6 +23,13 @@ impl Startup {
     }
 }
 impl Prefs {
+    // Before the two destinations had separate bookmarks, host/session belonged
+    // to whichever page was last visible. Never reinterpret a chat as a project.
+    pub fn remember_legacy_page(&mut self) {
+        if self.engineering_page.is_none() && !self.showing_cosmos && !self.host.is_empty() {
+            self.engineering_page = Some((self.host.clone(), self.session.clone()));
+        }
+    }
     pub fn launch(&self) -> Startup {
         if self.start_overview {
             Startup::Overview
@@ -191,6 +198,23 @@ impl Replies {
     }
 }
 impl Desk {
+    pub fn engineering_page(&self) -> (usize, String) {
+        let Some((host, id)) = &self.prefs.engineering_page else {
+            return (0, String::new());
+        };
+        let Some(n) = self.hosts.iter().position(|h| h.name == *host) else {
+            return (0, String::new());
+        };
+        // Missing, removed or not-yet-synced targets open the normal overview.
+        // Never create a draft, start a session or pick an unrelated project.
+        let session = self.machines[n]
+            .data
+            .sessions
+            .iter()
+            .chain(self.blank_projects(n))
+            .find(|s| !s.personal && s.id == *id);
+        (n, session.map_or_else(String::new, |s| s.id.clone()))
+    }
     pub fn personal(&self) -> bool {
         self.host == 0 && self.current().is_some_and(|s| s.personal)
     }
@@ -481,6 +505,10 @@ mod tests {
         ];
         assert_eq!(p.launch(), Startup::Overview);
         p.start_overview = false;
+        assert_eq!(p.launch(), Startup::Home);
+        p.remember_legacy_page();
+        assert_eq!(p.engineering_page, Some(("remote".into(), "work".into())));
+        p.startup = Startup::Resume;
         assert_eq!(p.initial_host(&hosts), 1);
         for mode in [Startup::Home, Startup::New] {
             p.startup = mode;

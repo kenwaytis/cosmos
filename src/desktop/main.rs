@@ -74,6 +74,7 @@ enum Do {
     InspectHit(String, i64),
     Tree(tree::Action),
     Home,
+    Engineering,
     NewPersonal,
     TogglePersonal,
     FoldTasks,
@@ -189,6 +190,7 @@ struct Prefs {
     start_overview: bool,
     startup: Startup,
     personal_session: String,
+    engineering_page: Option<(String, String)>,
     personal_tab: usize,
     seen_heads: HashMap<String, i64>,
     hide_sidebar: bool,
@@ -262,6 +264,7 @@ struct Desk {
     updates: updates::State,
     bar: Entity<view::Bar>,
     sidebar_view: Entity<view::Sidebar>,
+    project_scroll: ScrollHandle,
     sidebar_resize: Option<view::SidebarResize>,
     tools: view::Tools,
     hosts: Vec<Host>,
@@ -469,6 +472,7 @@ impl Desk {
         .detach();
         let host = prefs.initial_host(&hosts);
         let mut prefs = prefs;
+        prefs.remember_legacy_page();
         prefs.activate(false);
         let list = ListState::new(0, ListAlignment::Top, px(720.));
         list.set_follow_mode(prefs.follow_mode());
@@ -495,6 +499,7 @@ impl Desk {
             copied: None,
             bar: cx.new(|_| view::Bar::default()),
             sidebar_view,
+            project_scroll: Default::default(),
             sidebar_resize: None,
             tools: Default::default(),
             hosts,
@@ -1243,6 +1248,10 @@ impl Desk {
                 } else if let Some(s) = self.current().filter(|s| !s.personal) {
                     self.prefs.recent_project = Some((self.hosts[n].name.clone(), s.path.clone()));
                 }
+                if !personal {
+                    self.prefs.engineering_page =
+                        Some((self.hosts[n].name.clone(), self.id.clone()));
+                }
                 self.prefs.host = self.hosts[n].name.clone();
                 self.prefs.session = self.id.clone();
                 self.save_prefs();
@@ -1310,6 +1319,10 @@ impl Desk {
                 self.act(Do::Open(Menu::New), win, cx);
             }
             Do::Home => self.open_home(false, win, cx),
+            Do::Engineering => {
+                let (n, id) = self.engineering_page();
+                self.act(Do::Select(n, id), win, cx);
+            }
             Do::NewPersonal => self.open_home(true, win, cx),
             Do::TaskActivity => {
                 if self.personal() {

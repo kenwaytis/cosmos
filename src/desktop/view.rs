@@ -205,7 +205,7 @@ impl Desk {
         let tip = match icon {
             I::House => "Cosmos",
             I::Plus | I::HousePlus if matches!(action, Do::NewPersonal) => "New chat",
-            I::Undo2 if matches!(action, Do::Select(..)) => "Back to Cosmos",
+            I::Undo2 if matches!(action, Do::Select(..)) => "Source chat",
             I::Plus if matches!(action, Do::Attach) => "Attach image",
             I::Plus if matches!(action, Do::Project(_)) => "Stage",
             I::Plus if matches!(action, Do::Open(Menu::Actions)) => "Session actions",
@@ -463,6 +463,7 @@ impl Desk {
         let p = cx.ink();
         let mut tree = col()
             .id("tree")
+            .track_scroll(&self.project_scroll)
             .overflow_y_scroll()
             .min_h_0()
             .flex_1()

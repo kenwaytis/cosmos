@@ -38,18 +38,7 @@ impl Desk {
     }
     pub(super) fn cosmos_brand(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let machine = &self.machines[0];
-        let (last, unread) = contact(&machine.data.contact, &self.prefs.seen);
-        let action = unread.map_or(Do::Home, |m| Do::Select(0, m.session.clone()));
-        let preview = last.map_or_else(
-            || tr("Main conversation").to_string(),
-            |m| {
-                if m.text.is_empty() {
-                    tr("Image").into()
-                } else {
-                    crate::timeline::single_line(&m.text)
-                }
-            },
-        );
+        let (unread, newest) = contact(&machine.data.contact, &self.prefs.seen);
         let state = if !machine.online {
             State::Disconnected
         } else if machine
@@ -72,41 +61,49 @@ impl Desk {
         )
         .into_any_element();
         let p = cx.ink();
-        click("cosmos-brand", action, cx)
+        // Unread is a separate target. A report in a different conversation must
+        // never redirect the main Back button away from the user's draft.
+        click("cosmos-brand", Do::Home, cx)
             .min_w_0()
-            .gap_2()
+            .gap_1()
             .rounded_lg()
             .px_1()
             .h(px(42.))
+            .bg(p.surface.elevated)
+            .border_1()
+            .border_color(p.border.default)
             .text_color(p.foreground.primary)
             .hover(|d| d.bg(p.interaction.hover))
+            .child(face)
             .child(
-                row()
-                    .relative()
-                    .flex_shrink_0()
-                    .child(face)
-                    .when(unread.is_some(), |d| {
-                        d.child(dot(p.accent.fill).absolute().top_0().right_0())
-                    }),
+                grow()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr("Back to Cosmos")),
             )
-            .child(
-                col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(15.))
-                            .line_height(px(20.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.identity.name.clone()),
-                    )
-                    .child(
-                        label(preview, p.foreground.secondary)
-                            .line_height(px(16.))
-                            .truncate(),
-                    ),
-            )
+            .when_some(newest, |d, m| {
+                let tip = format!(
+                    "{} · {}",
+                    tr("Unread conversations"),
+                    crate::timeline::single_line(&m.text)
+                );
+                d.child(
+                    click("cosmos-unread", Do::Select(0, m.session.clone()), cx)
+                        .rounded_full()
+                        .flex_shrink_0()
+                        .min_w(px(22.))
+                        .h(px(22.))
+                        .px_1()
+                        .justify_center()
+                        .bg(p.accent.fill)
+                        .text_color(p.accent.on_fill)
+                        .text_size(px(12.))
+                        .child(unread.to_string())
+                        .tooltip(move |w, cx| {
+                            gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                        }),
+                )
+            })
     }
     pub(super) fn chat_header(
         &self,
@@ -246,18 +243,14 @@ use cosmos_agent::ContactMessage;
 fn contact<'a>(
     messages: &'a [ContactMessage],
     seen: &HashMap<String, i64>,
-) -> (Option<&'a ContactMessage>, Option<&'a ContactMessage>) {
-    let latest = messages.iter().max_by_key(|m| m.at);
-    let unread = messages
-        .iter()
-        .filter(|m| {
-            m.incoming
-                && seen
-                    .get(&m.session)
-                    .is_some_and(|cursor| *cursor < m.cursor)
-        })
-        .max_by_key(|m| m.at);
-    (latest, unread)
+) -> (usize, Option<&'a ContactMessage>) {
+    let unread = messages.iter().filter(|m| {
+        m.incoming
+            && seen
+                .get(&m.session)
+                .is_some_and(|cursor| *cursor < m.cursor)
+    });
+    (unread.clone().count(), unread.max_by_key(|m| m.at))
 }
 
 #[cfg(test)]
@@ -284,7 +277,8 @@ mod tests {
         assert_eq!(contact(&messages, &seen).1.unwrap().session, "b");
         messages[0].cursor = 3;
         messages[0].at = 300;
-        assert_eq!(contact(&messages, &seen).0.unwrap().session, "a");
+        assert_eq!(contact(&messages, &seen).0, 2);
+        assert_eq!(contact(&messages, &seen).1.unwrap().session, "a");
         seen.insert("a".into(), 3);
         assert_eq!(contact(&messages, &seen).1.unwrap().session, "b");
         seen.insert("b".into(), 1);
