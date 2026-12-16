@@ -4,7 +4,7 @@
 
 **v0.8.4 · Choose how Cosmos delegates work on each Host** — Set a model for each kind of task and see what actually ran. [Stable downloads](https://github.com/kenwaytis/cosmos/releases/latest) · [Upgrade and limitations](RELEASE.md) · [Agent runtime](docs/runtime.md)
 
-**Run coding agents from a native desktop app or the command line, locally or over SSH.** Start a task in the desktop app, close the window, and follow the same session from a terminal. The host runs alongside your checkout and keeps the conversation, tool results and queued work in one append-only JSONL file per session. No cloud coordinator is required.
+**Cosmos is a personal agent with a coding agent harness for local and SSH projects.** Talk to Cosmos without selecting a project, or run coding sessions directly from the native desktop or CLI. Start a task in the desktop app, close the window, and follow the same session from a terminal. The host runs alongside your checkout and keeps the conversation, tool results and queued work in one append-only JSONL file per session. No cloud coordinator is required.
 
 [Download v0.8.4](https://github.com/kenwaytis/cosmos/releases/tag/v0.8.4) · [中文使用指南](docs/guide.zh.md) · [Architecture](docs/architecture.md) · [Extensions](docs/extensions.md) · [Verification & limits](docs/verification.md)
 
@@ -28,6 +28,10 @@ Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/r
 See [release notes and recovery instructions](RELEASE.md) and [verification scope](docs/verification.md).
 
 ## Cosmos and project work
+
+**In development (not in the v0.8.4 downloads):** New profiles open in personal chat. Click the avatar and name at top left or press `Ctrl/⌘ + B` to open the workbench. It lists live and recent project sessions across Hosts. **All projects** opens a project’s most recent session or draft. **Engineering** returns to the last engineering page, or Overview. Agent center and global settings are available without a project. Use arrows or Tab, Enter to select, and Esc to dismiss.
+
+`Ctrl/⌘ + Shift + E` switches spaces. In Engineering, `Ctrl/⌘ + B` toggles the project tree. **Back to Cosmos** returns to the chat you left; the separate unread count opens the latest unread conversation. The workbench badge counts online engineering sessions waiting for input, including questions. Opening a session does not approve anything or start a run.
 
 ![Delegated work in the 0.8.3 Linux desktop](docs/pa-083/tasks.png)
 

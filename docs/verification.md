@@ -1,5 +1,11 @@
 # What has been exercised
 
+## Development · Personal workbench
+
+- Linux x86-64, isolated profiles, native GPUI under Xvfb/Mesa software Vulkan. Used a scripted loopback SSE model with the real local Host, IPC, delegation and `ask_user`. Checked cold launch, no-project settings and Agent center, connecting/offline UI, live and recent targets, keyboard selection, long lists, project paging, independent chat and engineering drafts, a legacy last-page preference and a forced 390 px window. Checked Chinese/light and English/dark, not the full theme and locale matrix.
+- In the optimized build, navigating to the waiting target and back did not contact the fixture. One explicit answer produced one task wake. The same 720 × 603 px transcript crop matched before and after returning, both before answering and after the background report. Checked that a separate chat's unread badge does not redirect Back. This was a scripted question, not a test of enforcing command permissions. No external model, live SSH, Windows or macOS run.
+- Default suite: 233 passed, two opt-in probes excluded. Headless: 121 passed, SSH probe excluded. Also ran the native long-answer scroll probe separately. Locked optimized build, format, whitespace checks and all-target Clippy with warnings denied passed.
+
 ## 0.8.4 · Delegation policy, chat and navigation
 
 - Linux x86-64, isolated build and profile: 121 headless tests and 109 Desktop/update tests passed. Format, locked release build, CLI version, all-target Clippy with warnings denied and whitespace checks passed. Local runs excluded the opt-in SSH loopback and native scroll probes. No new manual GUI or live provider evaluation is implied.
