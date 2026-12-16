@@ -29,6 +29,9 @@ pub(crate) enum Action {
     History(u64, chats::Operation),
     Menu(String),
     Receipts(String),
+    Activity(bool),
+    MoreActivity,
+    Acknowledge(String, i64),
     Manage(Menu),
     Main(String),
     OpenChat(String),
@@ -43,6 +46,7 @@ pub(crate) enum Action {
     Memory(memory::Operation),
 }
 use Do::Personal as PA;
+const ACTIVITY_PAGE: usize = 30;
 
 pub(crate) struct Panel {
     policy: Option<policy::Editor>,
@@ -52,6 +56,7 @@ pub(crate) struct Panel {
     history: chats::History,
     actions: Option<String>,
     deliveries: Option<String>,
+    activity_limit: usize,
     scroll: [ScrollHandle; 4],
     memory: memory::Memory,
     name: Entity<InputState>,
@@ -96,6 +101,7 @@ impl Panel {
             name,
             actions: None,
             deliveries: None,
+            activity_limit: 0,
             scroll: Default::default(),
             memory: memory::Memory::new(win, cx),
             preset: None,
@@ -147,6 +153,8 @@ impl Desk {
         self.pa_panel.preset = None;
         self.pa_panel.preview = false;
         self.pa_panel.pose = None;
+        self.pa_panel.activity_limit = 0;
+        self.pa_panel.scroll[1].set_offset(point(px(0.), px(0.)));
         self.prefs.personal_tab = tab;
         if tab != 0 {
             self.pa_panel.history.invalidate();
@@ -193,6 +201,17 @@ impl Desk {
                     .query
                     .update(cx, |q, cx| q.set_value("", win, cx));
                 self.act(Do::NewPersonal, win, cx);
+            }
+            Action::Activity(history) => {
+                self.pa_panel.activity_limit = if history { ACTIVITY_PAGE } else { 0 };
+                self.pa_panel.deliveries = None;
+                self.pa_panel.scroll[1].set_offset(point(px(0.), px(0.)));
+            }
+            Action::MoreActivity => self.pa_panel.activity_limit += ACTIVITY_PAGE,
+            Action::Acknowledge(id, at) => {
+                self.prefs.acknowledged_tasks.insert(id, at);
+                self.save_prefs();
+                self.sync_dock(cx);
             }
             Action::Receipts(id) => {
                 self.pa_panel.deliveries =

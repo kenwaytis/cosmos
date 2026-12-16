@@ -1,8 +1,66 @@
-//! A transient, read-only projection of the selected PA branch's receipts.
+//! Shared current activity, its branch-local dock and the on-demand history.
 //! The history and per-input delivery evidence still live in the Host journal.
 use super::*;
 use cosmos_agent::Task as Receipt;
-use std::time::Duration;
+use std::{
+    cell::{Cell, OnceCell},
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+const DWELL: Duration = Duration::from_secs(5);
+const FADE: Duration = Duration::from_millis(200);
+
+pub(super) fn attention(t: &Receipt) -> bool {
+    matches!(t.state.as_str(), "failed" | "interrupted")
+}
+
+struct Dwell {
+    left: Duration,
+    last: Instant,
+    hovered: Rc<Cell<bool>>,
+    heights: [Rc<Cell<Pixels>>; 2],
+}
+impl Dwell {
+    fn wrap(&self, panel: bool, row: Stateful<Div>, reduced: bool) -> Div {
+        let wrap = div().w_full().flex_shrink_0();
+        let height = self.heights[panel as usize].clone();
+        let hovered = self.hovered.clone();
+        let opacity = (self.left.as_secs_f32() / FADE.as_secs_f32()).min(1.);
+        wrap.when(!reduced && opacity < 1., |d| {
+            d.opacity(opacity)
+                .overflow_hidden()
+                .when(height.get() > px(0.), |d| d.h(height.get() * opacity))
+        })
+        .on_children_prepainted(move |bounds, win, _| {
+            if let Some(b) = bounds.first() {
+                height.set(b.size.height);
+                let mouse = win.mouse_position();
+                if win.is_window_active()
+                    && b.contains(&mouse)
+                    && win.content_mask().bounds.contains(&mouse)
+                {
+                    hovered.set(true);
+                }
+            }
+        })
+        .child(row.flex_shrink_0())
+    }
+
+    fn tick(&mut self, now: Instant) {
+        if !self.hovered.get() {
+            self.left = self.left.saturating_sub(now.duration_since(self.last));
+        }
+        self.last = now;
+    }
+}
+
+struct AttachedAt(i64);
+impl Default for AttachedAt {
+    fn default() -> Self {
+        Self(chrono::Utc::now().timestamp_millis())
+    }
+}
 
 pub(super) fn execution_tip(task: &Receipt) -> String {
     let tier = match task.tier.as_str() {
@@ -39,7 +97,7 @@ pub(super) fn execution_tip(task: &Receipt) -> String {
     )
 }
 
-// Enough for a count, a short label, a chevron and the inspector switch.
+// Leave room for a short label, a chevron and the inspector switch.
 const MIN_TASK_WIDTH: f32 = 154.;
 
 // Leave room for the chat switcher even when its title fills the pill.
@@ -77,7 +135,10 @@ fn short_title(raw: &str) -> String {
 pub(crate) struct Dock {
     source: String,
     branch: i64,
-    since: Option<i64>,
+    attached_at: AttachedAt,
+    clocks: HashMap<String, Dwell>,
+    pub(super) current: Vec<Slot>,
+    history: OnceCell<Vec<Slot>>,
     rows: Vec<Slot>,
     active: usize,
     folded: bool,
@@ -85,11 +146,10 @@ pub(crate) struct Dock {
     scroll: ScrollHandle,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Slot {
     pub index: usize,
     pub receipts: Vec<usize>,
-    number: usize,
 }
 
 // A follow-up can be queued while the original delivery needs an answer.
@@ -100,13 +160,14 @@ fn priority(t: &Receipt) -> u8 {
         "running" => 1,
         "queued" => 2,
         _ if !t.finished() => 3,
-        _ => 4,
+        _ if attention(t) => 4,
+        _ => 5,
     }
 }
 
 // Keep every receipt available for inspection, including failed follow-ups.
 // Equal session IDs on distinct Hosts and unrelated PA branches never merge.
-pub(super) fn group_sessions(tasks: &[Receipt], mut indices: Vec<usize>) -> Vec<Slot> {
+fn group_sessions(tasks: &[Receipt], mut indices: Vec<usize>) -> Vec<Slot> {
     indices.sort_by_key(|&i| (tasks[i].started, &tasks[i].id));
     let mut rows: Vec<Slot> = Vec::new();
     let mut targets = HashMap::new();
@@ -133,14 +194,62 @@ pub(super) fn group_sessions(tasks: &[Receipt], mut indices: Vec<usize>) -> Vec<
             rows.push(Slot {
                 receipts: vec![index],
                 index,
-                number: pos + 1,
             });
         }
     }
     rows
 }
 
+// Snapshot tasks already have non-owner results redacted by the Host.
+fn visible(data: &Snapshot) -> Vec<usize> {
+    let owners = data
+        .sessions
+        .iter()
+        .filter(|s| s.personal)
+        .map(|s| &s.id)
+        .collect::<HashSet<_>>();
+    data.tasks
+        .iter()
+        .enumerate()
+        .filter_map(|(i, t)| owners.contains(&t.source).then_some(i))
+        .collect()
+}
+
+fn end(t: &Receipt) -> i64 {
+    if t.ended_at == 0 {
+        t.started
+    } else {
+        t.ended_at
+    }
+}
+
 impl Dock {
+    // Index only after History is opened; keep pages as slices of the existing
+    // snapshot, not copies of potentially private results.
+    pub(super) fn history(&self, data: &Snapshot, limit: usize) -> (&[Slot], bool) {
+        let rows = self.history.get_or_init(|| {
+            let tasks = &data.tasks;
+            let mut indices = visible(data);
+            indices.retain(|&i| tasks[i].finished());
+            let mut rows = group_sessions(tasks, indices);
+            for slot in &mut rows {
+                slot.receipts.sort_by_key(|&i| end(&tasks[i]));
+                slot.index = *slot.receipts.last().unwrap();
+            }
+            rows.sort_by_key(|s| std::cmp::Reverse(end(&tasks[s.index])));
+            rows
+        });
+        (&rows[..limit.min(rows.len())], rows.len() > limit)
+    }
+
+    // Rebuilt by the two visible surfaces at prepaint. Closing, scrolling or
+    // switching away must resume the clock even without a mouse-leave event.
+    pub(super) fn begin_frame(&self) {
+        for clock in self.clocks.values() {
+            clock.hovered.set(false);
+        }
+    }
+
     pub(crate) fn expanded(&self) -> bool {
         !self.folded && !self.rows.is_empty()
     }
@@ -151,58 +260,73 @@ impl Dock {
         self.folded = !self.folded;
     }
 
-    fn update(&mut self, source: &str, branch: i64, tasks: &[Receipt]) {
-        if self.source != source || self.branch != branch {
-            self.clear();
+    // Anchor the initial remainder to the source Host (also catches short
+    // jobs between snapshots), then use monotonic time across view changes.
+    fn observe(&mut self, tasks: &[Receipt], wall: i64, now: Instant) {
+        self.history.take();
+        for t in tasks {
+            if !t.finished() || attention(t) || t.ended_at <= self.attached_at.0 {
+                continue;
+            }
+            let age = Duration::from_millis(wall.saturating_sub(t.ended_at).max(0) as u64);
+            if age < DWELL {
+                self.clocks.entry(t.id.clone()).or_insert_with(|| Dwell {
+                    left: DWELL - age,
+                    last: now,
+                    hovered: Default::default(),
+                    heights: Default::default(),
+                });
+            }
+        }
+    }
+
+    fn project(
+        &mut self,
+        source: &str,
+        branch: i64,
+        tasks: &[Receipt],
+        mut indices: Vec<usize>,
+        acknowledged: &HashMap<String, i64>,
+    ) {
+        indices.retain(|&i| {
+            let t = &tasks[i];
+            // Receipt ids are immutable per input. Another input, even idle
+            // in the same session, is not evidence of a successful retry.
+            !t.finished()
+                || (attention(t) && t.ended_at > 0 && acknowledged.get(&t.id) != Some(&t.ended_at))
+                || self.clocks.contains_key(&t.id)
+        });
+        self.current = group_sessions(tasks, indices);
+        self.current
+            .sort_by_key(|slot| priority(&tasks[slot.index]));
+        let rows: Vec<_> = self
+            .current
+            .iter()
+            .filter(|s| {
+                let t = &tasks[s.index];
+                t.source == source && t.branch == branch
+            })
+            .cloned()
+            .collect();
+        if self.source != source || self.branch != branch || self.rows.is_empty() {
+            self.folded = false;
+            self.scroll = ScrollHandle::default();
             self.source = source.to_owned();
             self.branch = branch;
         }
-        let relevant =
-            |t: &&Receipt| t.source == source && t.branch == branch && !t.session.is_empty();
-        let live = tasks
-            .iter()
-            .filter(relevant)
-            .filter(|t| !t.finished())
-            .min_by_key(|t| t.started);
-        if let Some(first) = live {
-            if self.since.is_none() || self.active == 0 {
-                self.expiry = None;
-                self.folded = false;
-                self.scroll = ScrollHandle::default();
-                // Include siblings which finished before the first sync, but
-                // don't replay old completed work on attach or branch change.
-                self.since = tasks
-                    .iter()
-                    .filter(relevant)
-                    .filter(|t| t.source_node == first.source_node)
-                    .map(|t| t.started)
-                    .min();
-            }
-        } else if self.since.is_none() {
-            return;
-        }
-        let indices: Vec<_> = tasks
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| relevant(t) && (Some(t.started) >= self.since || !t.finished()))
-            .map(|(i, _)| i)
-            .collect();
-        self.rows = group_sessions(tasks, indices);
-        self.rows.sort_by_key(|slot| priority(&tasks[slot.index]));
-        self.active = self
-            .rows
-            .iter()
-            .take_while(|slot| !tasks[slot.index].finished())
-            .count();
-        if self.rows.is_empty() {
-            self.clear();
-        }
+        self.active = rows.iter().filter(|s| !tasks[s.index].finished()).count();
+        self.rows = rows;
     }
-    fn clear(&mut self) {
-        self.active = 0;
-        self.rows.clear();
-        self.since = None;
-        self.expiry = None;
+
+    #[cfg(test)]
+    fn update(&mut self, source: &str, branch: i64, tasks: &[Receipt]) {
+        self.project(
+            source,
+            branch,
+            tasks,
+            (0..tasks.len()).collect(),
+            &Default::default(),
+        );
     }
 
     // Relative to the chat viewport, not the window or the inspector.
@@ -214,7 +338,7 @@ impl Dock {
         let toolbar = width - right - px(28.) - switcher_width(width);
         let sheet = if summary {
             // Leave a center slot for the conversation selector. On phones the
-            // active count and inspector toggle take precedence over the label.
+            // activity state and inspector toggle take precedence over the label.
             toolbar.min((width / 2. - right - px(54.)).clamp(px(118.), px(264.)))
         } else {
             room
@@ -252,25 +376,80 @@ pub(super) struct Geometry {
 
 impl Desk {
     pub(crate) fn sync_dock(&mut self, cx: &mut Context<Self>) {
-        if !self.personal() {
-            return;
-        }
-        let branch = self.current().unwrap().branch;
-        self.dock
-            .update(&self.id, branch, &self.machines[0].data.tasks);
-        if self.dock.active == 0 && !self.dock.rows.is_empty() && self.dock.expiry.is_none() {
-            // Only dwell on a real terminal transition. Repeated snapshots
-            // don't reset the timer; a new cohort cancels the old dismissal.
+        self.dock.observe(
+            &self.machines[0].data.tasks,
+            chrono::Utc::now().timestamp_millis(),
+            Instant::now(),
+        );
+        self.project_activity();
+        if !self.dock.clocks.is_empty() && self.dock.expiry.is_none() {
             self.dock.expiry = Some(cx.spawn(async move |desk, cx| {
-                cx.background_executor()
-                    .timer(Duration::from_millis(4200))
-                    .await;
-                let _ = desk.update(cx, |desk, cx| {
-                    desk.dock.clear();
-                    cx.notify();
-                });
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(32))
+                        .await;
+                    if !desk
+                        .update(cx, |desk, cx| {
+                            let dock = &mut desk.dock;
+                            let now = Instant::now();
+                            let count = dock.clocks.len();
+                            dock.clocks.retain(|_, clock| {
+                                clock.tick(now);
+                                !clock.left.is_zero()
+                            });
+                            if count != dock.clocks.len() {
+                                desk.project_activity();
+                                cx.notify();
+                            } else if !cx.reduce_motion()
+                                && dock
+                                    .clocks
+                                    .values()
+                                    .any(|c| c.left < FADE && !c.hovered.get())
+                            {
+                                cx.notify();
+                            }
+                            if desk.dock.clocks.is_empty() {
+                                desk.dock.expiry = None;
+                                return false;
+                            }
+                            true
+                        })
+                        .unwrap_or(false)
+                    {
+                        break;
+                    }
+                }
             }));
         }
+    }
+
+    fn project_activity(&mut self) {
+        let data = &self.machines[0].data;
+        let branch = self.current().map_or(0, |s| s.branch);
+        self.dock.project(
+            &self.id,
+            branch,
+            &data.tasks,
+            visible(data),
+            &self.prefs.acknowledged_tasks,
+        );
+    }
+
+    pub(super) fn transient_receipt(
+        &self,
+        task: &Receipt,
+        panel: bool,
+        row: Stateful<Div>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let Some(clock) = self.dock.clocks.get(&task.id) else {
+            return div().w_full().flex_shrink_0().child(row);
+        };
+        clock.wrap(
+            panel,
+            row.on_hover(cx.listener(|_, _, _, cx| cx.notify())),
+            cx.reduce_motion(),
+        )
     }
 
     pub(super) fn task_target(&self, task: &Receipt) -> Option<usize> {
@@ -307,10 +486,10 @@ impl Desk {
         if !dock.rows.is_empty() {
             let title = if dock.active > 0 {
                 "Active tasks"
-            } else if dock.rows.iter().all(|r| tasks[r.index].state == "idle") {
-                "All completed"
-            } else {
+            } else if dock.rows.iter().any(|r| attention(&tasks[r.index])) {
                 "Needs attention"
+            } else {
+                "Execution ended"
             };
             head = head
                 .child(
@@ -327,16 +506,7 @@ impl Desk {
                         .when(!status_only, |d| {
                             d.child(div().min_w_0().truncate().child(tr(title)))
                         })
-                        .when(dock.active > 0, |d| {
-                            d.child(
-                                label(dock.active.to_string(), p.accent.text)
-                                    .flex_shrink_0()
-                                    .px(px(6.))
-                                    .rounded_full()
-                                    .bg(p.accent.subtle),
-                            )
-                        })
-                        .when(compact && g.width >= px(154.), |d| {
+                        .when(compact, |d| {
                             let (state, color) = self.dock_status(&tasks[dock.rows[0].index], p);
                             d.child(dot(color)).child(
                                 div()
@@ -405,7 +575,14 @@ impl Desk {
                         .pb(px(6.))
                         .overflow_y_scroll()
                         .track_scroll(&dock.scroll)
-                        .children(dock.rows.iter().map(|slot| self.dock_row(slot, cx))),
+                        .children(dock.rows.iter().map(|slot| {
+                            self.transient_receipt(
+                                &tasks[slot.index],
+                                false,
+                                self.dock_row(slot, cx),
+                                cx,
+                            )
+                        })),
                 )
             });
         col()
@@ -422,7 +599,10 @@ impl Desk {
     }
 
     fn dock_status(&self, task: &Receipt, p: &Ink) -> (&'static str, Hsla) {
-        let state = if !self.machines[0].online && !task.finished() {
+        if task.follow_up_blocked {
+            return ("Follow-up blocked", p.status.warning);
+        }
+        let state = if !self.machines[0].online && !task.finished() && task.state != "waiting" {
             "offline"
         } else {
             &task.state
@@ -438,9 +618,8 @@ impl Desk {
         let p = cx.ink();
         let tasks = &self.machines[0].data.tasks;
         let task = &tasks[slot.index];
-        let number = slot.number;
         let (title, color) = self.dock_status(task, p);
-        let id = format!("dock-{}-{}", task.host, task.session);
+        let id = format!("dock-{}", task.id);
         let target = self.task_target(task);
         let entry = if let Some(n) = target {
             click(id, Do::Select(n, task.session.clone()), cx)
@@ -508,7 +687,11 @@ impl Desk {
                             .font_weight(FontWeight::SEMIBOLD)
                             .line_clamp(3)
                             .when(task.finished(), |d| d.text_color(p.foreground.secondary))
-                            .child(short_title(label)),
+                            .child(if task.follow_up_blocked {
+                                tr("Automatic follow-up depth reached").to_owned()
+                            } else {
+                                short_title(label)
+                            }),
                     )
                     .when(target.is_some(), |d| {
                         d.child(
@@ -524,7 +707,7 @@ impl Desk {
                     .w_full()
                     .gap_2()
                     .text_color(p.foreground.muted)
-                    .child(grow().truncate().child(format!("{project} · {number:02}")))
+                    .child(grow().truncate().child(project))
                     .child(
                         row()
                             .text_color(color)
@@ -606,7 +789,6 @@ mod tests {
         assert_eq!(dock.rows.len(), 3);
         assert_eq!(dock.rows[0].index, 1);
         assert_eq!(dock.rows[0].receipts, [1, 2]);
-        assert_eq!(dock.rows[0].number, 2);
         assert_eq!(dock.rows[1].index, 0);
         assert_eq!(
             group_sessions(&tasks, (0..tasks.len()).rev().collect()).len(),
@@ -623,38 +805,179 @@ mod tests {
     }
 
     #[test]
-    fn completed_siblings_survive_only_for_this_batch() {
+    fn parallel_clocks_pause_individually_and_never_replay() {
+        use super::*;
         let mut dock = Dock::default();
+        dock.attached_at.0 = 1000;
+        let now = Instant::now();
         let mut tasks = vec![
-            Receipt {
-                source_node: 1,
-                ..task(1, "old", "idle")
-            },
+            task(1, "long", "running"),
             task(2, "a", "idle"),
-            task(3, "b", "running"),
+            task(3, "b", "stopped"),
+            task(4, "old", "idle"),
         ];
+        tasks[1].ended_at = 1100;
+        tasks[2].ended_at = 1300;
+        tasks[3].ended_at = 900;
+        dock.observe(&tasks, 1300, now);
         dock.update("main", 2, &tasks);
-        assert_eq!(dock.rows.len(), 2);
-        assert!(dock.expanded());
-        dock.fold();
-        tasks[2].state = "idle".into();
-        dock.update("main", 2, &tasks);
-        assert_eq!(dock.active, 0);
-        assert!(!dock.expanded());
-        tasks.push(Receipt {
-            source_node: 20,
-            ..task(4, "c", "running")
+        assert_eq!(dock.rows.len(), 3);
+        dock.clocks["t3"].hovered.set(true);
+        tasks.push(task(5, "new", "queued"));
+        dock.observe(&tasks, 6100, now + Duration::from_millis(4800));
+        dock.clocks.retain(|_, c| {
+            c.tick(now + Duration::from_millis(4800));
+            !c.left.is_zero()
         });
+        dock.update("other", 2, &tasks);
         dock.update("main", 2, &tasks);
-        assert_eq!(dock.rows.len(), 1);
-        assert_eq!(dock.rows[0].index, 3);
-        assert!(dock.expanded());
-        tasks[3].state = "failed".into();
+        assert_eq!(
+            dock.rows.iter().map(|r| r.index).collect::<Vec<_>>(),
+            [0, 4, 2]
+        );
+        assert_eq!(dock.clocks["t3"].left, DWELL);
+        dock.begin_frame();
+        let clock = dock.clocks.get_mut("t3").unwrap();
+        clock.tick(now + Duration::from_millis(9800));
+        assert!(clock.left.is_zero());
+        let mut reopened = Dock::default();
+        reopened.attached_at.0 = 1400;
+        reopened.observe(&tasks, 1500, now);
+        assert!(reopened.clocks.is_empty());
+    }
+
+    #[test]
+    fn acknowledgement_survives_restart_but_not_a_new_failure() {
+        use super::*;
+        let mut tasks = vec![
+            task(1, "same", "failed"),
+            task(2, "same", "idle"),
+            task(3, "old", "failed"),
+            task(4, "a", "offline"),
+            task(5, "b", "unknown"),
+        ];
+        tasks[0].ended_at = 100;
+        tasks[1].ended_at = 200;
+        let mut dock = Dock::default();
         dock.update("main", 2, &tasks);
-        assert_eq!(dock.active, 0);
-        dock.clear();
-        dock.update("main", 2, &tasks);
-        assert!(dock.rows.is_empty());
+        assert_eq!(
+            dock.rows.iter().map(|s| s.index).collect::<Vec<_>>(),
+            [3, 4, 0]
+        );
+        let mut prefs: Prefs = serde_json::from_str("{}").unwrap();
+        prefs.acknowledged_tasks.insert(tasks[0].id.clone(), 100);
+        let loaded: Prefs = serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+        let mut reopened = Dock::default();
+        let mut refresh = |tasks: &[Receipt]| {
+            reopened.project(
+                "main",
+                2,
+                tasks,
+                (0..tasks.len()).collect(),
+                &loaded.acknowledged_tasks,
+            );
+            reopened.rows.iter().map(|s| s.index).collect::<Vec<_>>()
+        };
+        assert_eq!(refresh(&tasks), [3, 4]);
+        assert_eq!(tasks[0].state, "failed");
+        tasks.push(Receipt {
+            ended_at: 300,
+            ..task(6, "same", "interrupted")
+        });
+        assert_eq!(refresh(&tasks), [3, 4, 5]);
+    }
+
+    #[test]
+    fn history_is_lazy_scoped_and_sorted_by_last_terminal_edge() {
+        use super::*;
+        let mut data = Snapshot::default();
+        for id in ["main", "other"] {
+            data.sessions.push(Session {
+                id: id.into(),
+                personal: true,
+                ..Default::default()
+            });
+        }
+        data.tasks = vec![
+            Receipt {
+                ended_at: 500,
+                ..task(1, "a", "idle")
+            },
+            Receipt {
+                ended_at: 300,
+                ..task(2, "a", "cancelled")
+            },
+            Receipt {
+                ended_at: 400,
+                source: "other".into(),
+                ..task(3, "a", "stopped")
+            },
+            task(4, "legacy", "failed"),
+            task(5, "running", "waiting"),
+            Receipt {
+                ended_at: 600,
+                source: "private".into(),
+                ..task(6, "x", "idle")
+            },
+        ];
+        let mut dock = Dock::default();
+        dock.project("main", 2, &data.tasks, visible(&data), &HashMap::new());
+        assert!(dock.history.get().is_none());
+        assert_eq!(dock.current.len(), 1);
+        let (first, more) = dock.history(&data, 1);
+        assert!(more);
+        assert_eq!(first[0].receipts, [1, 0]);
+        let (all, more) = dock.history(&data, 3);
+        assert!(!more);
+        assert_eq!(all.iter().map(|s| s.index).collect::<Vec<_>>(), [0, 2, 3]);
+        data.tasks[4].state = "idle".into();
+        data.tasks[4].ended_at = 700;
+        dock.observe(&data.tasks, 700, Instant::now());
+        assert_eq!(dock.history(&data, 1).0[0].index, 4);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires a Windows desktop"]
+    fn native_activity_shrinks_only_with_motion() {
+        use super::*;
+        struct Probe(Rc<Cell<Option<[Pixels; 2]>>>);
+        impl Render for Probe {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let clock = Dwell {
+                    left: FADE / 2,
+                    last: Instant::now(),
+                    hovered: Default::default(),
+                    heights: Default::default(),
+                };
+                clock.heights[0].set(px(80.));
+                clock.heights[1].set(px(80.));
+                let sizes = self.0.clone();
+                col()
+                    .child(clock.wrap(false, div().id("animate").h(px(80.)), false))
+                    .child(clock.wrap(true, div().id("reduce").h(px(80.)), true))
+                    .on_children_prepainted(move |bounds, _, _| {
+                        sizes.set(Some([bounds[0].size.height, bounds[1].size.height]))
+                    })
+            }
+        }
+        let result = Rc::new(Cell::new(None));
+        let report = result.clone();
+        gpui_platform::application().run(move |cx| {
+            cx.on_window_closed(|cx, _| cx.quit()).detach();
+            let window = cx.open_window(WindowOptions::default(), move |_, cx| {
+                cx.new(|_| Probe(report))
+            });
+            cx.spawn(async move |cx| {
+                let window = window.await.unwrap();
+                cx.background_executor()
+                    .timer(Duration::from_millis(500))
+                    .await;
+                window.update(cx, |_, w, _| w.remove_window()).unwrap();
+            })
+            .detach();
+        });
+        assert_eq!(result.get(), Some([px(40.), px(80.)]));
     }
 
     #[test]

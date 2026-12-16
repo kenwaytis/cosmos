@@ -646,38 +646,57 @@ impl Desk {
     pub(super) fn personal_activity(&self, cx: &Context<Self>) -> Div {
         let p = cx.ink();
         let data = &self.machines[0].data;
-        let sources = data
-            .sessions
-            .iter()
-            .filter(|s| s.personal)
-            .map(|s| &s.id)
-            .collect::<HashSet<_>>();
-        let indices = data
-            .tasks
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| sources.contains(&t.source))
-            .map(|(i, _)| i)
-            .collect();
-        let mut tasks = task_dock::group_sessions(&data.tasks, indices);
-        tasks.sort_by_key(|slot| {
-            std::cmp::Reverse(data.tasks[*slot.receipts.last().unwrap()].started)
-        });
-        let mut body = col();
+        let limit = self.pa_panel.activity_limit;
+        let history = limit > 0;
+        let (tasks, more) = if history {
+            self.dock.history(data, limit)
+        } else {
+            (self.dock.current.as_slice(), false)
+        };
+        let mut body = col().child(
+            row().py_2().gap_2().children(
+                [(false, "Current"), (true, "Activity history")]
+                    .into_iter()
+                    .map(|(past, title)| {
+                        click(title, PA(Action::Activity(past)), cx)
+                            .px_3()
+                            .py_1()
+                            .rounded_full()
+                            .text_size(px(13.))
+                            .when(history == past, |d| {
+                                d.bg(p.accent.subtle).text_color(p.accent.text)
+                            })
+                            .when(history != past, |d| d.hover(|d| d.bg(p.interaction.hover)))
+                            .child(tr(title))
+                    }),
+            ),
+        );
         if tasks.is_empty() {
-            return body.child(hint("No project activity yet", p));
+            return if history {
+                body.child(hint("No project activity yet", p))
+            } else {
+                body.child(hint("No current activity", p)).child(
+                    click("view-activity-history", PA(Action::Activity(true)), cx)
+                        .px_2()
+                        .py_1()
+                        .text_color(p.accent.text)
+                        .child(tr("View activity history")),
+                )
+            };
         }
-        let mut previous = "";
         let today = Local::now().date_naive();
         for slot in tasks {
             let task = &data.tasks[slot.index];
             let key = &data.tasks[slot.receipts[0]].id;
             let show = self.pa_panel.deliveries.as_ref() == Some(key);
-            let (heading, time) = group(data.tasks[*slot.receipts.last().unwrap()].started, today);
-            if previous != heading {
-                body = body.child(header(heading, p));
-                previous = heading;
-            }
+            let (_, time) = group(
+                if task.ended_at > 0 {
+                    task.ended_at
+                } else {
+                    task.started
+                },
+                today,
+            );
             let target = self.task_target(task);
             let (state, icon, color) = match task.state.as_str() {
                 "waiting" => (
@@ -687,7 +706,10 @@ impl Desk {
                 ),
                 "running" => ("running", I::LoaderCircle, p.status.running),
                 "queued" => ("Queued", I::Clock, p.status.info),
-                "idle" => ("Completed", I::CircleCheck, p.accent.text),
+                "idle" => ("Execution ended", I::Clock, p.foreground.secondary),
+                _ if task.follow_up_blocked => {
+                    ("Follow-up blocked", I::TriangleAlert, p.status.warning)
+                }
                 "failed" => ("Failed", I::CircleX, p.status.error),
                 "interrupted" => ("interrupted", I::TriangleAlert, p.status.warning),
                 "stopped" => ("stopped", I::Square, p.status.warning),
@@ -703,87 +725,132 @@ impl Desk {
             } else {
                 row().id(row_id)
             };
-            body = body.child(
-                card.items_start()
-                    .gap(px(14.))
-                    .px(px(6.))
-                    .py(px(14.))
-                    .text_size(px(13.))
-                    .line_height(px(20.))
-                    .child(div().text_color(color).pt(px(2.)).child(glyph(icon, 17.)))
-                    .child(
-                        col()
-                            .min_w_0()
-                            .flex_1()
-                            .gap(px(6.))
-                            .child(
+            let card = card
+                .items_start()
+                .gap(px(14.))
+                .px(px(6.))
+                .py(px(14.))
+                .text_size(px(13.))
+                .line_height(px(20.))
+                .child(div().text_color(color).pt(px(2.)).child(glyph(icon, 17.)))
+                .child(
+                    col()
+                        .min_w_0()
+                        .flex_1()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(session_title(&data.tasks[slot.receipts[0]].title)),
+                        )
+                        .child(
+                            label(
+                                format!(
+                                    "{} · {} / {} · {}",
+                                    tr(state),
+                                    task.host,
+                                    leaf(&task.path),
+                                    time
+                                ),
+                                p.foreground.secondary,
+                            )
+                            .text_size(px(13.)),
+                        )
+                        .when(task.follow_up_blocked, |d| {
+                            d.child(
                                 div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(session_title(&data.tasks[slot.receipts[0]].title)),
+                                    .text_color(p.status.warning)
+                                    .child(tr("Automatic follow-up depth reached")),
                             )
-                            .child(
-                                label(
-                                    format!(
-                                        "{} · {} / {} · {}",
-                                        tr(state),
-                                        task.host,
-                                        leaf(&task.path),
-                                        time
-                                    ),
-                                    p.foreground.secondary,
-                                )
-                                .text_size(px(13.)),
+                        })
+                        .when(!task.follow_up_blocked && !task.result.is_empty(), |d| {
+                            d.child(label(
+                                timeline::single_line(&clip(&task.result, 400)),
+                                p.foreground.muted,
+                            ))
+                        })
+                        .when(!history, |d| {
+                            d.children(
+                                slot.receipts
+                                    .iter()
+                                    .map(|&i| &data.tasks[i])
+                                    .filter(|t| task_dock::attention(t))
+                                    .map(|t| {
+                                        click(
+                                            format!("ack-{}", t.id),
+                                            PA(Action::Acknowledge(t.id.clone(), t.ended_at)),
+                                            cx,
+                                        )
+                                        .text_color(p.status.warning)
+                                        .gap_1()
+                                        .child(glyph(I::TriangleAlert, 13.))
+                                        .when(t.id != task.id, |d| {
+                                            d.child(
+                                                div()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .child(session_title(&t.title)),
+                                            )
+                                        })
+                                        .child(div().flex_shrink_0().child(tr("Acknowledge")))
+                                    }),
                             )
-                            .when(!task.result.is_empty(), |d| {
-                                d.child(label(
-                                    timeline::single_line(&clip(&task.result, 400)),
-                                    p.foreground.muted,
-                                ))
-                            })
-                            .child(
+                        })
+                        .child(
+                            click(
+                                format!("delivery-{key}"),
+                                PA(Action::Receipts(key.clone())),
+                                cx,
+                            )
+                            .gap_1()
+                            .text_color(p.foreground.secondary)
+                            .child(glyph(
+                                if show {
+                                    I::ChevronDown
+                                } else {
+                                    I::ChevronRight
+                                },
+                                13.,
+                            ))
+                            .child(tr("Delivery details")),
+                        )
+                        .when(show, |d| {
+                            d.children(
+                                slot.receipts
+                                    .iter()
+                                    .map(|&i| self.task_card(&data.tasks[i], cx)),
+                            )
+                        })
+                        .when_some(target, |d, n| {
+                            d.child(
                                 click(
-                                    format!("delivery-{key}"),
-                                    PA(Action::Receipts(key.clone())),
+                                    format!("pa-task-{}", task.id),
+                                    Do::Select(n, task.session.clone()),
                                     cx,
                                 )
+                                .mt(px(3.))
                                 .gap_1()
-                                .text_color(p.foreground.secondary)
-                                .child(glyph(
-                                    if show {
-                                        I::ChevronDown
-                                    } else {
-                                        I::ChevronRight
-                                    },
-                                    13.,
-                                ))
-                                .child(tr("Delivery details")),
+                                .text_color(p.accent.text)
+                                .hover(|d| d.text_color(p.text.link_hover))
+                                .child(tr("View execution"))
+                                .child(glyph(I::ArrowUpRight, 14.)),
                             )
-                            .when(show, |d| {
-                                d.children(
-                                    slot.receipts
-                                        .iter()
-                                        .map(|&i| self.task_card(&data.tasks[i], cx)),
-                                )
-                            })
-                            .when_some(target, |d, n| {
-                                d.child(
-                                    click(
-                                        format!("pa-task-{}", task.id),
-                                        Do::Select(n, task.session.clone()),
-                                        cx,
-                                    )
-                                    .mt(px(3.))
-                                    .gap_1()
-                                    .text_color(p.accent.text)
-                                    .hover(|d| d.text_color(p.text.link_hover))
-                                    .child(tr("View execution"))
-                                    .child(glyph(I::ArrowUpRight, 14.)),
-                                )
-                            }),
-                    ),
-            );
+                        }),
+                );
+            body = if history {
+                body.child(card)
+            } else {
+                body.child(self.transient_receipt(task, true, card, cx))
+            };
         }
-        body
+        body.when(more, |d| {
+            d.child(
+                click("more-activity", PA(Action::MoreActivity), cx)
+                    .p_2()
+                    .text_color(p.accent.text)
+                    .child(tr("Show more")),
+            )
+        })
     }
 }
 

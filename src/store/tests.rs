@@ -520,6 +520,54 @@ fn contact_preview_follows_visible_branch_not_internal_activity() -> Result<()> 
 }
 
 #[test]
+fn task_end_is_stamped_once_and_legacy_replay_does_not_generate_attention() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::at(dir.path())?;
+    let id = "personal";
+    store.start(
+        Session {
+            personal: true,
+            id: id.into(),
+            ..Default::default()
+        },
+        context::Initialization::personal(".", ""),
+        Parameters::new(),
+        "key".into(),
+        Pending {
+            id: 1,
+            mode: "follow".into(),
+            text: "hello".into(),
+            ..Default::default()
+        },
+        vec![],
+    )?;
+    let mut t = Task {
+        source: id.into(),
+        id: "new".into(),
+        state: "waiting".into(),
+        ..Default::default()
+    };
+    store.save_task(t.clone())?;
+    assert_eq!(store.task(id, "new").unwrap().ended_at, 0);
+    t.state = "failed".into();
+    store.save_task(t.clone())?;
+    let at = store.task(id, "new").unwrap().ended_at;
+    assert!(at > 0);
+    t.wake = "done".into();
+    store.save_task(t)?;
+    let legacy: Task = serde_json::from_value(json!({"source":id,"id":"legacy","state":"failed"}))?;
+    store
+        .writer(id)?
+        .commit(Event::Task(Box::new(legacy.clone())))?;
+    drop(store);
+    let mut store = Store::at(dir.path())?;
+    assert_eq!(store.task(id, "new").unwrap().ended_at, at);
+    store.save_task(legacy)?;
+    assert_eq!(store.task(id, "legacy").unwrap().ended_at, 0);
+    Ok(())
+}
+
+#[test]
 fn personal_following_replays_and_explicit_route_parameters_take_precedence() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut store = Store::at(dir.path())?;

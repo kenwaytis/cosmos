@@ -1134,6 +1134,7 @@ fn title_bar(win: &Window, p: &Ink, navigation: Option<Div>) -> impl IntoElement
 
 impl Render for Desk {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.dock.begin_frame();
         if let Some(chat) = &self.temporary {
             let mut shell = col().size_full().bg(cx.ink().surface.canvas);
             if CUSTOM_TITLE_BAR {

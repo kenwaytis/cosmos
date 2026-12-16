@@ -430,7 +430,16 @@ impl Desk {
         let open = self.expanded(ix);
         let entries = group.iter().filter_map(|r| r.entry(self.data()));
         let report = report_summary(entries.clone().map(|e| e.text.as_str()));
-        let (state, color) = if report.state == "mixed" {
+        // A wake reports the earlier inputs, not the fate of the next
+        // delegation. Surface a refused follow-up even with details collapsed.
+        let blocked = entries.clone().any(|e| {
+            self.timeline
+                .tasks(self.data(), e)
+                .any(|t| t.follow_up_blocked)
+        });
+        let (state, color) = if blocked {
+            ("Follow-up blocked", p.status.warning)
+        } else if report.state == "mixed" {
             ("Mixed outcomes", p.status.warning)
         } else {
             task_cards::task_status(&report.state, p)
@@ -459,6 +468,13 @@ impl Desk {
             ));
         let mut item = item.child(row().min_w_0().child(pill));
         if open {
+            if blocked {
+                item = item.child(
+                    div()
+                        .text_color(p.status.warning)
+                        .child(tr("Automatic follow-up depth reached")),
+                );
+            }
             for e in entries {
                 let mut detail = self
                     .details(cx)

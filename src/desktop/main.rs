@@ -200,6 +200,8 @@ struct Prefs {
     personal_session: String,
     engineering_page: Option<(String, String)>,
     personal_tab: usize,
+    // Immutable receipt id -> terminal timestamp. No private task content.
+    acknowledged_tasks: HashMap<String, i64>,
     seen_heads: HashMap<String, i64>,
     hide_sidebar: bool,
     left_width: Option<f32>,
@@ -1386,6 +1388,9 @@ impl Desk {
                 }
                 self.prefs.right_open = !self.prefs.right_open;
                 if self.prefs.right_open {
+                    if self.prefs.personal_tab == 1 {
+                        self.personal_action(personal_panel::Action::Activity(false), win, cx);
+                    }
                     if win.viewport_size().width < px(740.) {
                         self.dock.fold();
                         self.focus.focus(win, cx);

@@ -471,6 +471,10 @@ pub struct Task {
     pub delivery: Option<GitVersion>,
     pub branch: i64,
     pub started: i64,
+    /// Source Host time of the first terminal receipt. Zero on legacy records.
+    pub ended_at: i64,
+    /// A rejected follow-up, not an execution or a subscription.
+    pub follow_up_blocked: bool,
     pub notified: bool,
     pub depth: u8,
     pub signature: String,

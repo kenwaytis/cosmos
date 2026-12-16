@@ -1868,6 +1868,49 @@ fn personal_delegation_is_one_way_and_freezes_at_first_idle() {
 }
 
 #[test]
+fn follow_up_limit_records_attention_without_dispatching_or_waking_again() {
+    let (lab, listener) = ask_lab();
+    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
+    let target = lab.run(&["new"]);
+    let home = lab.run(&["run", "--personal", "--detach", "observe until limit"]);
+    for depth in 0..=8 {
+        personal_step(&listener, |_| {
+            let mut args = json!({"session":target,"key":format!("observe-{depth}"),"wake":"done"});
+            if depth == 8 {
+                args["message"] = json!("must not be sent");
+            }
+            json!({"tool_calls":[tool_call(0,"send_message",args)]})
+        });
+        personal_step(&listener, |body| {
+            if depth == 8 {
+                assert!(
+                    body["messages"]
+                        .to_string()
+                        .contains("Automatic follow-up depth reached")
+                );
+            }
+            json!({"content":"noted"})
+        });
+    }
+    lab.run(&["watch", &home]);
+    let s = lab.snapshot(&home);
+    assert_eq!(s.entries.iter().filter(|e| e.kind == "wake").count(), 8);
+    assert_eq!(s.tasks.len(), 9);
+    let notice = s.tasks.iter().find(|t| t.follow_up_blocked).unwrap();
+    assert_eq!(notice.source, home);
+    assert!(
+        s.entries
+            .iter()
+            .any(|e| e.id == notice.source_node && e.kind == "wake")
+    );
+    assert_eq!(notice.state, "failed");
+    assert!(notice.ended_at > 0 && notice.session.is_empty() && notice.wake == "none");
+    let other = lab.snapshot(&target);
+    assert!(other.entries.is_empty());
+    assert!(other.tasks.iter().all(|t| t.result.is_empty()));
+}
+
+#[test]
 fn home_role_is_explicit_and_group_observation_does_not_message_projects() {
     let (lab, listener) = ask_lab();
     lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));

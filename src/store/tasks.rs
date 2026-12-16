@@ -198,10 +198,17 @@ impl Store {
         }
         Ok(l.plan(nodes))
     }
-    pub(crate) fn save_task(&mut self, t: Task) -> Result<()> {
+    pub(crate) fn save_task(&mut self, mut t: Task) -> Result<()> {
         let l = self.writer(&t.source)?;
         ensure!(l.session.personal, "not a personal session");
-        if l.tracking.outgoing.get(&t.id) != Some(&t) {
+        let previous = l.tracking.outgoing.get(&t.id);
+        // Stamp on commit, never on replay, reconfiguration or wake delivery.
+        if t.finished() {
+            t.ended_at = previous
+                .filter(|old| old.finished())
+                .map_or_else(now, |old| old.ended_at);
+        }
+        if previous != Some(&t) {
             l.commit(Event::Task(Box::new(t)))?;
         }
         Ok(())

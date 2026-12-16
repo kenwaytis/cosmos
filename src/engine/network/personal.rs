@@ -382,7 +382,7 @@ impl Engine {
                 "Task belongs to another branch"
             );
             t.depth = t.depth.max(depth);
-            follow::configure(&mut t, &args)?;
+            st.configure_follow_up(&mut t, &args)?;
             st.store.save_task(t.clone())?;
             st.rev += 1;
             return Ok(reply(summary(&t)));
@@ -500,7 +500,7 @@ impl Engine {
                     signature,
                     ..Task::default()
                 };
-                follow::configure(&mut t, &args)?;
+                st.configure_follow_up(&mut t, &args)?;
                 // Persist intent BEFORE the first possible side effect. A lost
                 // reply is reconciled by receipt, never by automatic re-send.
                 st.store.save_task(t)?;

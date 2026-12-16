@@ -4,7 +4,9 @@
 use super::*;
 use std::collections::BTreeMap;
 
-pub(super) fn configure(t: &mut Task, args: &Value) -> Result<()> {
+const MAX_DEPTH: u8 = 8;
+
+fn wake_condition(args: &Value) -> Result<&str> {
     let wake = match args.get("wake") {
         Some(w) => w.as_str().context("Invalid wake condition")?,
         None => "none",
@@ -13,8 +15,13 @@ pub(super) fn configure(t: &mut Task, args: &Value) -> Result<()> {
         matches!(wake, "none" | "success" | "failure" | "done" | "all"),
         "Invalid wake condition"
     );
+    Ok(wake)
+}
+
+fn configure(t: &mut Task, args: &Value) -> Result<()> {
+    let wake = wake_condition(args)?;
     ensure!(
-        wake == "none" || t.depth < 8,
+        wake == "none" || t.depth < MAX_DEPTH,
         "Automatic follow-up depth reached"
     );
     t.wake = wake.into();
@@ -53,7 +60,41 @@ fn ready<'a>(tasks: impl Iterator<Item = &'a Task>) -> Vec<&'a Task> {
     }
     ready
 }
+// Don't consume a delegation key or mutate an existing subscription on
+// rejection. A later explicit attempt must produce its own acknowledgement.
+fn blocked(t: &Task, args: &Value, input: i64) -> Result<Option<Task>> {
+    if t.depth < MAX_DEPTH || wake_condition(args)? == "none" {
+        return Ok(None);
+    }
+    Ok(Some(Task {
+        id: uuid::Uuid::new_v4().simple().to_string(),
+        source: t.source.clone(),
+        source_node: input,
+        branch: t.branch,
+        title: t.title.clone(),
+        host: t.host.clone(),
+        path: t.path.clone(),
+        started: now(),
+        state: "failed".into(),
+        wake: "none".into(),
+        notified: true,
+        follow_up_blocked: true,
+        result: "Automatic follow-up depth reached".into(),
+        ..Default::default()
+    }))
+}
+
 impl State {
+    pub(super) fn configure_follow_up(&mut self, t: &mut Task, args: &Value) -> Result<()> {
+        let s = self.store.get(&t.source)?;
+        if let Some(event) = blocked(t, args, s.worker.unwrap_or(t.source_node))? {
+            self.store.save_task(event)?;
+            self.rev += 1;
+            anyhow::bail!("Automatic follow-up depth reached");
+        }
+        configure(t, args)
+    }
+
     pub(super) fn update_task(
         &mut self,
         source: &str,
@@ -287,7 +328,12 @@ mod tests {
             assert_eq!(!ready([&t].into_iter()).is_empty(), due);
         }
         assert!(configure(&mut t, &json!({"wake":"all"})).is_err());
-        t.depth = 8;
+        t.depth = MAX_DEPTH;
+        let notice = blocked(&t, &json!({"wake":"done"}), 42)?.unwrap();
+        assert!(notice.follow_up_blocked && notice.finished() && notice.session.is_empty());
+        assert_eq!(notice.source_node, 42);
+        assert!(ready([&notice].into_iter()).is_empty());
+        assert!(blocked(&t, &json!({"wake":"none"}), 42)?.is_none());
         assert!(configure(&mut t, &json!({"wake":"done"})).is_err());
         configure(&mut t, &json!({"wake":"none"}))?;
         assert!(ready([&t].into_iter()).is_empty());

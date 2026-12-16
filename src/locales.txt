@@ -730,7 +730,14 @@ Read session|查看会话|檢視工作階段|セッションを確認
 Delegate work|委派任务|委派工作|作業を依頼
 Coordinate work|协调任务|協調工作|作業を調整
 Active tasks|活动中|進行中|実行中
-All completed|全部完成|全部完成|すべて完了
+Current|当前|目前|現在
+Activity history|历史|歷史|履歴
+No current activity|暂无当前活动|目前沒有活動|現在のアクティビティはありません
+View activity history|查看历史|查看歷史|履歴を表示
+Acknowledge|已知悉|已知悉|確認済みにする
+Execution ended|执行结束|執行結束|実行終了
+Follow-up blocked|跟进受限|跟進受限|フォローアップ制限
+Automatic follow-up depth reached|自动跟进已达深度上限，未派发，请手动跟进|自動跟進已達深度上限，未派發，請手動跟進|自動フォローアップの上限に達したため送信されていません。手動で対応してください
 Waiting for reply|等待回复|等待回覆|返信待ち
 Delivery details|交付明细|交付明細|依頼の詳細
 %b %-d %H:%M|%-m月%-d日 %H:%M|%-m月%-d日 %H:%M|%-m月%-d日 %H:%M

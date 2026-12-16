@@ -38,7 +38,7 @@ pub(in crate::view) fn task_status(state: &str, p: &Ink) -> (&'static str, Hsla)
         "waiting" => ("Waiting for your answer", p.status.waiting),
         "running" => ("running", p.status.running),
         "queued" => ("Queued", p.status.info),
-        "idle" => ("Completed", p.status.success),
+        "idle" => ("Execution ended", p.foreground.secondary),
         "failed" => ("Failed", p.status.error),
         "interrupted" => ("interrupted", p.status.warning),
         "stopped" => ("stopped", p.status.warning),
@@ -52,7 +52,11 @@ impl Desk {
     pub(in crate::view) fn task_card(&self, task: &Task, cx: &Context<Self>) -> Stateful<Div> {
         let p = cx.ink();
         let target = self.task_target(task);
-        let (state, color) = task_status(&task.state, p);
+        let (state, color) = if task.follow_up_blocked {
+            ("Follow-up blocked", p.status.warning)
+        } else {
+            task_status(&task.state, p)
+        };
         let id = format!("task-{}", task.id);
         let card = if let Some(n) = target {
             click(id, Do::Select(n, task.session.clone()), cx)
@@ -135,9 +139,16 @@ impl Desk {
             .child(workspace)
             .when(!task.result.is_empty(), |d| {
                 d.child(
-                    label(single_line(&task.result), p.foreground.primary)
-                        .w_full()
-                        .truncate(),
+                    label(
+                        if task.follow_up_blocked {
+                            tr("Automatic follow-up depth reached").into()
+                        } else {
+                            single_line(&task.result)
+                        },
+                        p.foreground.primary,
+                    )
+                    .w_full()
+                    .truncate(),
                 )
             })
             .when_some(task.delivery.as_ref(), |d, version| {
