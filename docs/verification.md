@@ -1,5 +1,9 @@
 # What has been exercised
 
+## 0.9.2 · Curated memory
+
+Synthetic Chinese project statements exercise multi-node evidence, restatements, incremental additions, corrections to a single clause, and vetoed conflicts. The review responses are fixtures, not measurements of any live model’s accuracy. Loopback Host tests cover consent revocation, compare-and-save, manual edits/deletions and restart. Remote workspace identity checks use synthetic receipts, not an SSH connection. See [memory behavior and costs](recollection.md).
+
 ## 0.9.1 · NixOS
 
 On an x86-64 NixOS device, checks covered SSH, Nix builds of the CLI and Desktop, and Desktop under Xvfb. This was not a Wayland session or a test on ARM64 hardware. See [NixOS requirements and automated coverage](https://github.com/kenwaytis/cosmos/blob/v0.9.1/docs/nixos.md).
