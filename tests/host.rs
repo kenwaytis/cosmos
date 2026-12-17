@@ -85,12 +85,19 @@ impl Lab {
             .spawn()
             .unwrap();
         writeln!(
-            child.stdin.take().unwrap(),
+            child.stdin.as_mut().unwrap(),
             "{}",
             json!([cosmos_agent::VERSION, req])
         )
         .unwrap();
-        serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap()
+        // EOF cancels temporary work; keep stdin open until its reply arrives.
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        drop(child.stdin.take());
+        assert!(child.wait().unwrap().success());
+        serde_json::from_str(&line).unwrap()
     }
     fn snapshot(&self, id: &str) -> cosmos_agent::Snapshot {
         serde_json::from_str::<Reply>(&self.run(&["show", id, "--json"]))
@@ -1611,15 +1618,22 @@ fn personal_chat_commits_once_and_replays_only_on_selected_path() {
     let messages = ["消息A\n\n完整段落", "消息B"];
     let initial = personal_step(&listener, |b| {
         assert!(b["tools"].to_string().contains("emit_chat"));
+        let mut attachment_tools = cosmos_agent::attachments::tools();
         for tool in b["tools"].as_array().unwrap() {
             let f = &tool["function"];
             let desc = &f["parameters"]["properties"]["description"];
             if matches!(f["name"].as_str(), Some("emit_chat" | "ask_user")) {
                 assert!(desc.is_null());
+            } else if let Some(index) = attachment_tools.iter().position(|t| t["name"] == f["name"])
+            {
+                let schema = attachment_tools.remove(index);
+                assert_eq!(f["parameters"], schema["inputSchema"]);
+                assert!(desc.is_null());
             } else {
                 assert_eq!(desc["maxLength"], 64, "{}", f["name"]);
             }
         }
+        assert!(attachment_tools.is_empty());
         assert!(
             b["messages"][0]
                 .to_string()

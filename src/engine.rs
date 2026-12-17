@@ -393,10 +393,7 @@ impl Engine {
             req = *request;
             match &req {
                 Request::Start { mode, .. } | Request::Submit { mode, .. }
-                    if matches!(mode.as_str(), "follow" | "steer") =>
-                {
-                    ()
-                }
+                    if matches!(mode.as_str(), "follow" | "steer") => {}
                 Request::Temporary { messages, .. } if !messages.is_empty() => (),
                 _ => anyhow::bail!("Attachments require a chat message"),
             }
