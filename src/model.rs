@@ -24,13 +24,14 @@ fn images(e: &Entry) -> Vec<String> {
         .collect()
 }
 fn message(e: &Entry, role: &str, vision: bool) -> Value {
-    let mut m = json!({"role":role,"content":e.text});
+    let text = format!("{}{}", e.text, attachments::prompt(e));
+    let mut m = json!({"role":role,"content":text});
     let imgs = images(e);
     if !imgs.is_empty() {
         if vision {
             let mut parts = Vec::new();
-            if !e.text.trim().is_empty() {
-                parts.push(json!({"type":"text","text":e.text}));
+            if !text.trim().is_empty() {
+                parts.push(json!({"type":"text","text":text}));
             }
             parts.extend(
                 imgs.into_iter()
@@ -40,7 +41,7 @@ fn message(e: &Entry, role: &str, vision: bool) -> Value {
         } else {
             m["content"] = format!(
                 "{}\n[Image omitted: selected model does not support images]",
-                e.text
+                text
             )
             .into();
         }
@@ -62,7 +63,7 @@ pub fn history(entries: &[Entry], model: &Model) -> Vec<Value> {
         .unwrap_or(0);
     for (i, e) in entries.iter().enumerate().skip(start) {
         match e.kind.as_str() {
-            "peer" =>result.push(json!({"role":"user","content":format!("{}: {}",context::peer_origin(&e.data["source"]),e.data["source"])})),
+            "peer" =>result.push(json!({"role":"user","content":format!("{}: {}{}",context::peer_origin(&e.data["source"]),e.data["source"],attachments::prompt(e))})),
             "assistant" if e.data["executor"].as_str().is_some_and(|a|a!="cell")=>{
                 if !e.text.is_empty(){ result.push(message(e,"assistant",false)); }
             }
@@ -684,7 +685,7 @@ mod tests {
         assert_eq!(req["input"][1], call);
         assert_eq!(req["input"][2]["output"][1]["type"], "input_image");
         assert_eq!(req["reasoning"]["effort"], "max");
-        assert_eq!(req["tools"][0]["tools"].as_array().unwrap().len(), 11);
+        assert_eq!(req["tools"][0]["tools"].as_array().unwrap().len(), 13);
         assert_eq!(req["store"], false);
         assert_eq!(req["stream"], true);
         assert!(req.get("max_output_tokens").is_none());

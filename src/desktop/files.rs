@@ -1,0 +1,603 @@
+//! Local path grants. Never open paths from history, clipboard text or a remote host.
+use super::*;
+use FileLabel as F;
+use cosmos_agent::attachments::select;
+use gpui_kit_assets::IconName as I;
+use std::path::{Path, PathBuf};
+use view::{col, label, row};
+
+type Key = (usize, String);
+pub(super) type Failure = (String, FileLabel);
+pub(super) type Batch = Vec<Result<Attachment, Failure>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FileLabel {
+    Missing,
+    Changed,
+    Unsupported,
+    Limit,
+    Reselect,
+}
+impl FileLabel {
+    fn text(self) -> &'static str {
+        tr(match self {
+            Self::Missing => "Missing or inaccessible",
+            Self::Changed => "Changed · select again",
+            Self::Unsupported => "Unsupported file or path",
+            Self::Limit => "Attachment count or metadata limit",
+            Self::Reselect => "Remote reference · select the original again",
+        })
+    }
+}
+
+#[derive(Clone)]
+pub(super) enum Action {
+    Remove(String),
+    Target(String, String),
+    Options(String),
+    Dismiss(usize),
+}
+
+fn toggle_target(targets: &mut Vec<String>, target: String) {
+    if target.is_empty() {
+        targets.clear();
+        return;
+    }
+    if targets.contains(&target) {
+        targets.retain(|t| t != &target);
+        return;
+    }
+    // A narrower choice must actually narrow an existing Host-wide grant.
+    if let Some((host, _)) = target.split_once('/') {
+        targets.retain(|t| t != host);
+    } else {
+        targets.retain(|t| !t.split_once('/').is_some_and(|(host, _)| host == target));
+    }
+    targets.push(target);
+}
+
+fn reason(e: anyhow::Error) -> FileLabel {
+    if e.downcast_ref::<std::io::Error>().is_some() {
+        F::Missing
+    } else {
+        F::Unsupported
+    }
+}
+pub(super) fn register(paths: Vec<PathBuf>) -> Batch {
+    paths.into_iter().map(register_one).collect()
+}
+pub(super) fn register_one(p: PathBuf) -> Result<Attachment, Failure> {
+    select(&p).map_err(|e| {
+        (
+            p.file_name()
+                .unwrap_or(p.as_os_str())
+                .to_string_lossy()
+                .into_owned(),
+            reason(e),
+        )
+    })
+}
+pub(super) fn check(a: Attachment) -> Result<Attachment, Failure> {
+    if a.source != "local" || a.path.is_empty() {
+        return Err((a.name, F::Reselect));
+    }
+    match select(Path::new(&a.path)) {
+        Ok(now)
+            if now.identity == a.identity
+                && now.modified == a.modified
+                && now.size == a.size
+                && now.name == a.name
+                && now.kind == a.kind =>
+        {
+            Ok(a)
+        }
+        Ok(_) => Err((a.name, F::Changed)),
+        Err(e) => Err((a.name, reason(e))),
+    }
+}
+
+// The envelope is bounded, not the original files. Skip oversized metadata
+// independently so a later short reference can still fit.
+pub(super) fn merge(saved: &mut Vec<Attachment>, batch: Batch) -> Vec<Failure> {
+    let mut failures = Vec::new();
+    for entry in batch {
+        match entry {
+            Err(e) => failures.push(e),
+            Ok(a) => {
+                if saved.iter().any(|old| old.id == a.id) {
+                    continue;
+                }
+                saved.push(a);
+                if saved.len() > 64 || serde_json::to_vec(&*saved).map_or(true, |b| b.len() > 65536)
+                {
+                    failures.push((saved.pop().unwrap().name, F::Limit));
+                }
+            }
+        }
+    }
+    failures
+}
+impl attachments::Attachments {
+    pub fn forget(&mut self, key: &Key) {
+        self.files.remove(key);
+        self.failures.remove(key);
+    }
+}
+impl Desk {
+    // A remote reply is never a local selection, even if it claims to be one.
+    pub(super) fn recalled_files(
+        &mut self,
+        key: &Key,
+        mut files: Vec<Attachment>,
+    ) -> Vec<Attachment> {
+        let local = key.0 == 0 && self.hosts[0].ssh.is_empty();
+        files.retain(|a| {
+            if local && a.source == "local" && !a.path.is_empty() {
+                return true;
+            }
+            self.attachments
+                .failures
+                .entry(key.clone())
+                .or_default()
+                .push((a.name.clone(), F::Reselect));
+            false
+        });
+        files
+    }
+    pub(super) fn accepts_files(&self) -> bool {
+        !self.sending() && self.current().is_some()
+    }
+    pub(super) fn files(&self) -> &[Attachment] {
+        self.blank()
+            .map(|d| &d.files)
+            .or_else(|| self.attachments.files.get(&(self.host, self.id.clone())))
+            .map_or(&[], Vec::as_slice)
+    }
+    pub(super) fn append_files(&mut self, key: &Key, batch: Batch, cx: &mut Context<Self>) {
+        let errors = if let Some(d) = self
+            .blanks
+            .get_mut(&key.1)
+            .filter(|d| d.on(&self.hosts[key.0]))
+        {
+            if d.sending {
+                return;
+            }
+            let errors = merge(&mut d.files, batch);
+            self.persist_blanks();
+            errors
+        } else {
+            let errors = merge(
+                self.attachments.files.entry(key.clone()).or_default(),
+                batch,
+            );
+            if self.host == key.0 && self.id == key.1 {
+                self.capture_reply(cx);
+            }
+            errors
+        };
+        if !errors.is_empty() {
+            self.attachments
+                .failures
+                .entry(key.clone())
+                .or_default()
+                .extend(errors);
+        }
+    }
+    pub(super) fn file_action(&mut self, action: Action, cx: &mut Context<Self>) {
+        if self.sending() {
+            return;
+        }
+        let key = (self.host, self.id.clone());
+        if let Action::Dismiss(i) = action {
+            if let Some(errors) = self.attachments.failures.get_mut(&key)
+                && i < errors.len()
+            {
+                errors.remove(i);
+            }
+            cx.notify();
+            return;
+        }
+        if let Action::Options(id) = action {
+            self.attachments.options =
+                (self.attachments.options.as_ref() != Some(&id)).then_some(id);
+            cx.notify();
+            return;
+        }
+        let blank = self.blank().is_some();
+        let saved = if blank {
+            &mut self.blanks.get_mut(&self.id).unwrap().files
+        } else {
+            self.attachments.files.entry(key).or_default()
+        };
+        match action {
+            Action::Remove(id) => saved.retain(|a| a.id != id),
+            Action::Target(id, target) => {
+                if let Some(a) = saved.iter_mut().find(|a| a.id == id) {
+                    toggle_target(&mut a.targets, target);
+                }
+            }
+            _ => return,
+        }
+        if blank {
+            self.persist_blanks();
+        } else {
+            self.capture_reply(cx);
+        }
+        cx.notify();
+    }
+    // Preflight on a worker. Never send an editor that changed while waiting.
+    pub(super) fn prepare_files(
+        &mut self,
+        mode: &'static str,
+        message: String,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if mode == "shell" {
+            self.error = tr("Shell commands cannot include file references").into();
+            cx.notify();
+            return;
+        }
+        let key = (self.host, self.id.clone());
+        let branch = self.current().map(|s| s.branch);
+        let text = self.editor.read(cx).value();
+        let images = self.attachments.revision;
+        let count = self.attached().len();
+        let original = self.files().to_vec();
+        let files = original.clone();
+        self.attachments.checking.insert(key.clone());
+        cx.notify();
+        cx.spawn_in(win, async move |this, cx| {
+            let batch = cx
+                .background_executor()
+                .spawn(async move { files.into_iter().map(check).collect::<Batch>() })
+                .await;
+            let _ = cx.update(|win, cx| {
+                this.update(cx, |d, cx| {
+                    d.attachments.checking.remove(&key);
+                    cx.notify();
+                    if d.host != key.0
+                        || d.id != key.1
+                        || d.current().map(|s| s.branch) != branch
+                        || d.files() != original
+                        || d.attachments.revision != images
+                        || d.attached().len() != count
+                        || d.sending()
+                        || d.editor.read(cx).value() != text
+                        || d.attaching()
+                        || d.temporary.is_some()
+                        || d.menu != Menu::Closed
+                    {
+                        return;
+                    }
+                    let mut valid = vec![];
+                    let errors = merge(&mut valid, batch);
+                    if !errors.is_empty() {
+                        d.attachments
+                            .failures
+                            .entry(key.clone())
+                            .or_default()
+                            .extend(errors);
+                        if d.blank().is_some() {
+                            d.blanks.get_mut(&d.id).unwrap().files = valid;
+                            d.persist_blanks();
+                        } else {
+                            d.attachments.files.insert(key, valid);
+                            d.capture_reply(cx);
+                        }
+                    }
+                    if !d.files().is_empty() {
+                        d.submit_editor(mode, message, win, cx);
+                    }
+                })
+            });
+        })
+        .detach();
+    }
+}
+fn summary(a: &Attachment) -> String {
+    let kind = if a.kind.is_empty() { "—" } else { &a.kind };
+    let size = match a.size {
+        0..1024 => format!("{} B", a.size),
+        1024..1048576 => format!("{:.1} KiB", a.size as f64 / 1024.),
+        _ => format!("{:.1} MiB", a.size as f64 / 1048576.),
+    };
+    format!("{kind} · {size} · {}", tr("Original reference"))
+}
+impl Desk {
+    fn source_status(&self, a: &Attachment) -> String {
+        let source = if a.source.starts_with("delegated:") {
+            tr("Delegated reference")
+        } else if a.source == "remote" {
+            tr("Remote reference")
+        } else {
+            &self.hosts[self.host].name
+        };
+        let status = if !self.machines[self.host].online {
+            format!(" · {}", tr("Offline"))
+        } else {
+            String::new()
+        };
+        format!("{}: {}{}", tr("Source"), source, status)
+    }
+    pub(super) fn history_files(&self, mut item: Div, e: &Entry, cx: &Context<Self>) -> Div {
+        let p = cx.ink();
+        for value in e.data["attachments"].as_array().into_iter().flatten() {
+            let Ok(a) = serde_json::from_value::<Attachment>(value.clone()) else {
+                item = item.child(label(tr("Unsupported file or path"), p.status.warning));
+                continue;
+            };
+            let scope = if a.targets.is_empty() {
+                tr("This session only").to_owned()
+            } else {
+                a.targets.join(", ")
+            };
+            item = item.child(
+                col()
+                    .min_w_0()
+                    .p_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(p.border.default)
+                    .bg(p.surface.input)
+                    .child(label(timeline::single_line(&a.name), p.foreground.primary).truncate())
+                    .child(label(summary(&a), p.foreground.secondary))
+                    .child(label(
+                        format!("{} · {}", self.source_status(&a), scope),
+                        p.foreground.muted,
+                    )),
+            );
+        }
+        item
+    }
+    fn target_choices(&self, i: usize, a: &Attachment, cx: &Context<Self>) -> Div {
+        let p = cx.ink();
+        let choice = |target: String, title: String| {
+            let selected = if target.is_empty() {
+                a.targets.is_empty()
+            } else {
+                a.targets.contains(&target)
+            };
+            self.button(
+                format!("grant-{i}-{target}"),
+                if selected { I::Check } else { I::Plus },
+                "",
+                Do::File(Action::Target(a.id.clone(), target)),
+                cx,
+            )
+            .child(title)
+            .when(selected, |d| {
+                d.bg(p.accent.subtle).text_color(p.accent.text)
+            })
+        };
+        let mut hosts = row()
+            .id(("grant-host", i))
+            .gap_1()
+            .overflow_x_scroll()
+            .child(choice(String::new(), tr("This session only").into()))
+            .child(
+                label(tr("Delegate to all sessions on:"), p.foreground.secondary).flex_shrink_0(),
+            );
+        let mut sessions = row()
+            .id(("grant-session", i))
+            .gap_1()
+            .overflow_x_scroll()
+            .child(label(tr("Specific project sessions"), p.foreground.secondary).flex_shrink_0());
+        let mut any = false;
+        for (j, h) in self.hosts.iter().enumerate() {
+            let name = if j == 0 { "local" } else { &h.name };
+            let status = if self.machines[j].online {
+                String::new()
+            } else {
+                format!(" · {}", tr("Offline"))
+            };
+            hosts = hosts.child(choice(name.into(), format!("{name}{status}")));
+            for session in self.machines[j]
+                .data
+                .sessions
+                .iter()
+                .filter(|s| !s.personal)
+            {
+                any = true;
+                let target = format!("{name}/{}", session.id);
+                sessions = sessions.child(choice(
+                    target.clone(),
+                    format!(
+                        "{target} · {}{status}",
+                        clip(&timeline::single_line(&session.title), 36)
+                    ),
+                ));
+            }
+        }
+        col().child(hosts).when(any, |d| d.child(sessions))
+    }
+    pub(super) fn file_strip(&self, area: Div, cx: &Context<Self>) -> Div {
+        let (files, errors) = if let Some(t) = &self.temporary {
+            (t.files.as_slice(), t.errors.as_slice())
+        } else {
+            (
+                self.files(),
+                self.attachments
+                    .failures
+                    .get(&(self.host, self.id.clone()))
+                    .map_or(&[][..], Vec::as_slice),
+            )
+        };
+        if files.is_empty() && errors.is_empty() {
+            return area;
+        }
+        let p = cx.ink();
+        let mut list = col()
+            .id("draft-files")
+            .w_full()
+            .gap_1()
+            .max_h(px(152.))
+            .overflow_y_scroll();
+        for (i, (name, why)) in errors.iter().enumerate() {
+            list = list.child(
+                row()
+                    .flex_shrink_0()
+                    .gap_2()
+                    .child(
+                        label(timeline::single_line(name), p.foreground.primary)
+                            .flex_1()
+                            .truncate(),
+                    )
+                    .child(label(
+                        format!("{} · {}", tr("Not attached"), why.text()),
+                        p.status.error,
+                    ))
+                    .child(self.button(("skip", i), I::X, "", Do::File(Action::Dismiss(i)), cx)),
+            );
+        }
+        for (i, a) in files.iter().enumerate() {
+            let mut targets = row().id(("grant", i)).gap_1().overflow_x_scroll();
+            if self.temporary.is_none() {
+                let scope = if a.targets.is_empty() {
+                    tr("This session only").into()
+                } else {
+                    a.targets.join(", ")
+                };
+                targets = targets.child(label(scope, p.foreground.secondary).flex_shrink_0());
+                if self.personal() {
+                    targets = targets.child(self.button(
+                        ("authorize", i),
+                        I::SlidersHorizontal,
+                        "Delegation access",
+                        Do::File(Action::Options(a.id.clone())),
+                        cx,
+                    ));
+                }
+            }
+            list = list.child(
+                col()
+                    .flex_shrink_0()
+                    .bg(p.surface.subtle)
+                    .rounded_md()
+                    .px_2()
+                    .child(
+                        row()
+                            .gap_2()
+                            .child(
+                                label(timeline::single_line(&a.name), p.foreground.primary)
+                                    .flex_1()
+                                    .truncate(),
+                            )
+                            .child(label(summary(a), p.foreground.secondary))
+                            .child(self.button(
+                                ("rm-file", i),
+                                I::X,
+                                "",
+                                Do::File(Action::Remove(a.id.clone())),
+                                cx,
+                            )),
+                    )
+                    .when(self.temporary.is_none(), |d| d.child(targets))
+                    .when(
+                        self.temporary.is_none()
+                            && self.personal()
+                            && self.attachments.options.as_ref() == Some(&a.id),
+                        |d| d.child(self.target_choices(i, a, cx)),
+                    ),
+            );
+        }
+        area.when(
+            self.temporary.is_none() && !files.is_empty() && !self.hosts[self.host].ssh.is_empty(),
+            |d| {
+                let offline = if self.machines[self.host].online {
+                    String::new()
+                } else {
+                    format!(" · {}", tr("Offline"))
+                };
+                d.child(label(
+                    format!(
+                        "{}{} · {}",
+                        self.hosts[self.host].name,
+                        offline,
+                        tr("Remote Host reads excerpts through this device. Keep it online.")
+                    ),
+                    p.status.warning,
+                ))
+            },
+        )
+        .when(self.temporary.is_some() && !files.is_empty(), |d| {
+            d.child(label(
+                tr("Attachments stay available until removed or this chat ends"),
+                p.foreground.secondary,
+            ))
+        })
+        .child(list)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{F, check, merge, register, select, toggle_target};
+    use std::fs;
+
+    #[test]
+    fn narrower_consent_revokes_the_host_wildcard() {
+        let mut targets = vec!["local".into(), "box".into()];
+        toggle_target(&mut targets, "box/a".into());
+        toggle_target(&mut targets, "box/b".into());
+        assert_eq!(targets, ["local", "box/a", "box/b"]);
+        toggle_target(&mut targets, "box".into());
+        assert_eq!(targets, ["local", "box"]);
+        toggle_target(&mut targets, String::new());
+        assert!(targets.is_empty());
+    }
+
+    #[test]
+    fn mixed_selection_keeps_order_and_only_reference_metadata() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let first = tmp.path().join("甲.PnG");
+        let last = tmp.path().join("huge.unknown");
+        fs::write(&first, b"must-not-appear-in-drafts")?;
+        fs::File::create(&last)?.set_len(26 * 1024 * 1024)?;
+        let mut saved = vec![];
+        let errors = merge(
+            &mut saved,
+            register(vec![
+                first.clone(),
+                tmp.path().join("missing"),
+                tmp.path().to_owned(),
+                last,
+            ]),
+        );
+        assert_eq!(errors.len(), 2);
+        assert_eq!(errors[0], ("missing".to_owned(), F::Missing));
+        assert_eq!(errors[1].1, F::Unsupported);
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[0].kind, "png");
+        assert_eq!(saved[1].size, 26 * 1024 * 1024);
+        assert!(saved.iter().all(|a| a.targets.is_empty()));
+        let json = serde_json::to_string(&saved)?;
+        assert!(!json.contains("must-not-appear-in-drafts") && !json.contains("base64"));
+        fs::write(&first, b"changed")?;
+        let mut checked = vec![];
+        let errors = merge(&mut checked, saved.into_iter().map(check).collect());
+        assert_eq!(errors, [("甲.PnG".to_owned(), F::Changed)]);
+        assert_eq!(checked[0].name, "huge.unknown");
+        Ok(())
+    }
+    #[test]
+    fn foreign_grants_are_never_reopened_and_metadata_limits_are_per_item() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("doc");
+        fs::write(&path, b"synthetic")?;
+        let mut a = select(&path)?;
+        a.source = "remote".into();
+        assert_eq!(check(a).unwrap_err().1, F::Reselect);
+        let mut excessive = select(&path)?;
+        excessive.targets.push("a".repeat(65536));
+        let mut saved = vec![];
+        let valid = select(&path)?;
+        let failures = merge(
+            &mut saved,
+            vec![Ok(excessive), Ok(valid.clone()), Ok(valid.clone())],
+        );
+        assert_eq!(failures, [("doc".to_owned(), F::Limit)]);
+        assert_eq!(saved, [valid]);
+        Ok(())
+    }
+}

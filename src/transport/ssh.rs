@@ -103,6 +103,11 @@ impl Client {
         );
         let version =
             semver::Version::parse(&reply.host_version).context("Unknown remote Host version")?;
+        client.attachment_instance = reply
+            .capabilities
+            .iter()
+            .find(|c| c.starts_with("attachment-v1:"))
+            .cloned();
         client.personal =
             reply.capabilities.iter().any(|c| c == "personal-v1") || reply.host_version == "0.8.0";
         ensure!(
@@ -146,6 +151,9 @@ impl Client {
         let diagnostic = tokio::spawn(read_prefix(child.stderr.take().unwrap()));
         let mut client = Self {
             personal: false,
+            attachment_host: Some(h.clone()),
+            attachment_instance: None,
+            attachment_cancel: CancellationToken::new(),
             input: BufReader::new(Box::new(child.stdout.take().unwrap())),
             output: Box::new(child.stdin.take().unwrap()),
             _ssh: Some(child),

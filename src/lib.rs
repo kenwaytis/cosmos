@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::{fs, path::PathBuf};
 
 pub mod ask;
+pub mod attachments;
 mod auth;
 pub use auth::quota;
 mod chat;
@@ -251,6 +252,8 @@ impl Config {
             );
         }
         let mut seen = vec![
+            "read_attachment",
+            "search_attachment",
             "read",
             "write",
             "edit",
@@ -399,6 +402,8 @@ pub struct Live {
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Pending {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<attachments::Attachment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegation: Option<Box<delegation::Choice>>,
     pub id: i64,
@@ -550,6 +555,10 @@ pub enum ImageRef {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
+    Attached {
+        request: Box<Request>,
+        attachments: Vec<attachments::Attachment>,
+    },
     Temporary {
         route: String,
         nonce: String,
@@ -743,6 +752,16 @@ pub enum Request {
     UpgradeShutdown,
 }
 impl Request {
+    pub fn with_attachments(self, attachments: Vec<attachments::Attachment>) -> Self {
+        if attachments.is_empty() {
+            self
+        } else {
+            Self::Attached {
+                request: Box::new(self),
+                attachments,
+            }
+        }
+    }
     pub fn sync(id: &str) -> Self {
         Self::Sync {
             contact: false,
@@ -772,6 +791,8 @@ pub struct Reply {
     pub preview: Option<Entry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recalled_images: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recalled_attachments: Vec<attachments::Attachment>,
     pub error: String,
     pub text: String,
     pub id: String,

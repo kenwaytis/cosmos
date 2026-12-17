@@ -287,7 +287,7 @@ fn provider_stream_tool_result_and_usage() {
         for i in 0..5 {
             let (mut stream, _) = listener.accept().unwrap();
             let body = provider_request(&stream);
-            assert_eq!(body["tools"].as_array().unwrap().len(), 11);
+            assert_eq!(body["tools"].as_array().unwrap().len(), 13);
             let msg = if i == 0 {
                 let calls = [
                     ("write",json!({"path":"check.txt","content":"你好"})),

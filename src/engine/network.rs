@@ -1,4 +1,5 @@
 //! Links are undirected, never transitive. Only the Host issues a turn token.
+mod attachment;
 mod personal;
 mod ssh;
 use super::*;
@@ -10,6 +11,7 @@ type Edge = (String, String);
 pub(super) struct Network {
     waits: Arc<Mutex<HashMap<String, String>>>,
     creations: HashMap<String, Vec<Instant>>,
+    offers: attachment::Offers,
     mail: HashMap<String, ssh::Mail>,
     edges: BTreeSet<Edge>,
 }
@@ -202,6 +204,39 @@ impl Origin {
             .map_or_else(|| st.network.linked(&self.sender, id), |g| id == g.session)
     }
 }
+fn check_peer_arguments(name: &str, args: &Value) -> Result<()> {
+    ensure!(
+        [
+            "source",
+            "sender",
+            "from",
+            "token",
+            "identity",
+            "targets",
+            "message_id",
+            "grant",
+            "chain",
+            "personal"
+        ]
+        .iter()
+        .all(|k| args.get(k).is_none()),
+        "Origin and authorization fields are Host-only"
+    );
+    if let Some(ids) = args.get("attachments") {
+        ensure!(
+            matches!(name, "start_session" | "send_message")
+                && args.get("task").is_none()
+                && args.get("message").is_some()
+                && args.get("host").is_none_or(Value::is_string)
+                && args.get("path").is_none()
+                && ids
+                    .as_array()
+                    .is_some_and(|a| a.len() <= 64 && a.iter().all(Value::is_string)),
+            "Expected explicit attachment IDs with a delegated message"
+        );
+    }
+    Ok(())
+}
 impl Engine {
     pub(super) async fn peer(&self, token: &str, name: &str, args: Value) -> Result<Reply> {
         let (sender, agent, chain, cancel) = {
@@ -214,9 +249,22 @@ impl Engine {
                 run.cancel.clone(),
             )
         };
+        if matches!(name, "read_attachment" | "search_attachment") {
+            let text = tokio::select! {_=cancel.cancelled()=>anyhow::bail!("Cancelled"),r=self.attachment_read(&sender,name,args)=>r?};
+            self.lock().sender(token)?;
+            return Ok(Reply {
+                text,
+                ..Default::default()
+            });
+        }
+        check_peer_arguments(name, &args)?;
         if self.lock().store.get(&sender)?.personal {
             return tokio::select! {_=cancel.cancelled()=>anyhow::bail!("Cancelled"),r=self.personal(token,&sender,&agent,name,args)=>r};
         }
+        ensure!(
+            args.get("attachments").is_none(),
+            "Only Personal sessions can delegate attachments"
+        );
         ensure!(
             args.get("workspace").is_none()
                 && args.get("wake").is_none()

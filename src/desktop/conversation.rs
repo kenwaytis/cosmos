@@ -324,6 +324,7 @@ impl Desk {
             .child(self.button((key, ix), I::Copy, "", Do::Copy(text.to_owned()), cx))
     }
     pub(super) fn attachments(&self, mut item: Div, e: &Entry, cx: &Context<Self>) -> Div {
+        item = self.history_files(item, e, cx);
         let n = e.data["images"].as_array().map_or(0, Vec::len);
         for index in 0..n {
             let src = Source::Host(

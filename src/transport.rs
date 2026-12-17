@@ -1,5 +1,6 @@
 //! One ordered stream per client. SSH only carries frames; it never owns a turn.
 mod agent_transfer;
+pub(crate) mod attachment;
 mod release;
 pub use release::available_update;
 #[cfg(feature = "desktop")]
@@ -20,6 +21,7 @@ use tokio::{
     process::{Child, Command},
     time::{Duration, sleep, timeout},
 };
+use tokio_util::sync::CancellationToken;
 
 fn endpoint() -> Result<Name<'static>> {
     #[cfg(windows)]
@@ -41,22 +43,48 @@ async fn send(out: &mut (impl AsyncWrite + Unpin), msg: &impl Serialize) -> Resu
     out.flush().await?;
     Ok(())
 }
+fn ephemeral(request: &Request) -> bool {
+    matches!(request, Request::Temporary { .. })
+        || matches!(request,Request::Attached{request,..} if matches!(**request,Request::Temporary{..}))
+}
+
+// Dedicated, strictly request/reply temporary connection: there is no next
+// frame until we reply. EOF, read failure or a protocol violation all revoke
+// the in-flight turn. Drop the future, never queue a reply on a dead socket.
+async fn while_connected<B: tokio::io::AsyncBufRead + Unpin, T>(
+    lines: &mut tokio::io::Lines<B>,
+    work: impl Future<Output = T>,
+) -> Option<T> {
+    tokio::select! {biased;
+        _=lines.next_line()=>None,
+        result=work=>Some(result),
+    }
+}
 async fn serve_one(socket: Stream, engine: Engine) -> Result<()> {
     let mut lines = BufReader::new(&socket).lines();
+    let mut channel = attachment::Channel::default();
     while let Some(line) = lines.next_line().await? {
-        let mut reply = match serde_json::from_str::<(u32, Request)>(&line) {
-            Ok((VERSION, req)) => engine.handle(req).await.unwrap_or_else(|e| Reply {
-                error: format!("{e:#}"),
-                ..Default::default()
-            }),
-            _ => Reply {
-                error: "Protocol mismatch. Update cosmos on both hosts.".into(),
-                ..Default::default()
-            },
+        let result = match serde_json::from_str::<(u32, Request)>(&line) {
+            Ok((VERSION, req)) if !channel.active() && ephemeral(&req) => {
+                let Some(result) = while_connected(&mut lines, engine.handle(req)).await else {
+                    break;
+                };
+                result
+            }
+            Ok((VERSION, req)) if !channel.active() => engine.handle(req).await,
+            _ => channel.receive(&engine, &line).await,
         };
+        let mut reply = result.unwrap_or_else(|e| Reply {
+            error: format!("{e:#}"),
+            ..Default::default()
+        });
         if reply.snapshot.is_some() {
             reply.host_version = release::PACKAGE.into();
-            reply.capabilities = vec!["personal-v1".into(), "upgrade-shutdown-v1".into()];
+            reply.capabilities = vec![
+                "personal-v1".into(),
+                "upgrade-shutdown-v1".into(),
+                attachment::instance().into(),
+            ];
         }
         send(&mut &socket, &reply).await?;
         if engine.shutdown.is_cancelled() {
@@ -193,7 +221,17 @@ pub async fn bridge(managed: bool) -> Result<()> {
     while let Some(mut line) = input.next_line().await? {
         line.push('\n');
         (&socket).write_all(line.as_bytes()).await?;
-        let mut reply = remote.next_line().await?.context("host exited")?;
+        let temporary = line.contains("\"temporary\"")
+            && serde_json::from_str::<(u32, Request)>(&line).is_ok_and(|(_, r)| ephemeral(&r));
+        let mut reply = if temporary {
+            let Some(result) = while_connected(&mut input, remote.next_line()).await else {
+                break;
+            };
+            result
+        } else {
+            remote.next_line().await
+        }?
+        .context("host exited")?;
         reply.push('\n');
         output.write_all(reply.as_bytes()).await?;
         output.flush().await?;
@@ -212,16 +250,29 @@ impl std::error::Error for Rejected {}
 
 pub struct Client {
     personal: bool,
+    attachment_host: Option<Host>,
+    attachment_instance: Option<String>,
+    attachment_cancel: CancellationToken,
     input: BufReader<Box<dyn AsyncRead + Send + Unpin>>,
     output: Box<dyn AsyncWrite + Send + Unpin>,
     _ssh: Option<Child>,
     stderr: Option<tokio::task::JoinHandle<String>>,
+}
+impl Drop for Client {
+    fn drop(&mut self) {
+        // Control connection replaced: do not transfer its references to the
+        // next SSH endpoint, even if the operator reuses the same Host name.
+        self.attachment_cancel.cancel();
+    }
 }
 impl Client {
     fn from_local(stream: Stream) -> Self {
         let (r, w) = tokio::io::split(stream);
         Self {
             personal: true,
+            attachment_host: None,
+            attachment_instance: None,
+            attachment_cancel: CancellationToken::new(),
             input: BufReader::new(Box::new(r)),
             output: Box::new(w),
             _ssh: None,
@@ -251,6 +302,16 @@ impl Client {
         Ok((Self::from_local(stream), pid))
     }
     pub async fn call(&mut self, req: Request) -> Result<Reply> {
+        // A desktop-local path is never an SSH Host path. Remote attachments
+        // require an explicit source-side relay, not the local submission wrapper.
+        if self._ssh.is_some()
+            && let Request::Attached {
+                request,
+                attachments,
+            } = req
+        {
+            return self.direct(*request, attachments).await;
+        }
         // Project registration is an optional Desktop index hint, not a user action.
         if !self.personal && matches!(req, Request::Register { .. }) {
             return Ok(Reply::default());
@@ -269,6 +330,9 @@ impl Client {
         self.call_protocol(VERSION, req).await
     }
     async fn call_protocol(&mut self, protocol: u32, req: Request) -> Result<Reply> {
+        self.exchange(protocol, req).await
+    }
+    async fn exchange(&mut self, protocol: u32, req: impl Serialize) -> Result<Reply> {
         let reply = timeout(Duration::from_secs(135), async {
             send(&mut self.output, &(protocol, req)).await?;
             let mut line = String::new();

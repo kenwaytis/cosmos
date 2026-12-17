@@ -11,21 +11,16 @@ pub(super) enum Input {
 }
 
 impl Input {
-    fn count(&self) -> usize {
+    fn load(self) -> Loaded {
         match self {
-            Self::Paths(paths) => paths.len(),
-            Self::Bytes(_) => 1,
+            Self::Paths(paths) => Loaded::Files(files::register(paths)),
+            Self::Bytes(bytes) => Loaded::Image(clipboard_url(bytes)),
         }
     }
-    fn load(self) -> Result<Vec<String>> {
-        match self {
-            Self::Paths(paths) => paths
-                .iter()
-                .map(|p| cosmos_agent::image_url(p)?.context(INVALID))
-                .collect(),
-            Self::Bytes(bytes) => Ok(vec![clipboard_url(bytes)?]),
-        }
-    }
+}
+enum Loaded {
+    Files(files::Batch),
+    Image(Result<String>),
 }
 
 fn clipboard_url(bytes: Vec<u8>) -> Result<String> {
@@ -87,6 +82,10 @@ fn clipboard_input(
 
 #[derive(Default)]
 pub(super) struct Attachments {
+    pub files: HashMap<Key, Vec<Attachment>>,
+    pub failures: HashMap<Key, Vec<files::Failure>>,
+    pub checking: HashSet<Key>,
+    pub options: Option<String>,
     // Keep insertion order even when a second paste is much smaller.
     pending: HashMap<Key, VecDeque<Input>>,
     // Draft previews use indices as keys. Invalidate when indices can be reused.
@@ -102,8 +101,12 @@ impl Desk {
     }
     pub(super) fn attaching(&self) -> bool {
         self.attachments
-            .pending
-            .contains_key(&(self.host, self.id.clone()))
+            .checking
+            .contains(&(self.host, self.id.clone()))
+            || self
+                .attachments
+                .pending
+                .contains_key(&(self.host, self.id.clone()))
     }
     pub(super) fn accepts_images(&self) -> bool {
         !self.sending()
@@ -114,10 +117,12 @@ impl Desk {
     pub(super) fn paste_image(
         &mut self,
         _: &gpui_component::input::Paste,
-        _: &mut Window,
+        win: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.accepts_images() || self.menu != Menu::Closed || self.media.zoom.is_some() {
+        if self.temporary.is_none()
+            && (!self.accepts_files() || self.menu != Menu::Closed || self.media.zoom.is_some())
+        {
             return;
         }
         if let Some(input) = clipboard_input(cx.read_from_clipboard(), || {
@@ -130,12 +135,22 @@ impl Desk {
                 None
             }
         }) {
+            if self.temporary.is_some() {
+                if let Input::Paths(paths) = input {
+                    cx.stop_propagation();
+                    self.temporary_files(paths, win, cx);
+                }
+                return;
+            }
+            if matches!(input, Input::Bytes(_)) && !self.accepts_images() {
+                return;
+            }
             cx.stop_propagation();
             self.attach((self.host, self.id.clone()), input, cx);
         }
     }
     pub(super) fn attach(&mut self, key: Key, input: Input, cx: &mut Context<Self>) {
-        if input.count() == 0 {
+        if matches!(&input,Input::Paths(v) if v.is_empty()) {
             return;
         }
         if self.recalling.contains(&key) {
@@ -144,13 +159,15 @@ impl Desk {
             return;
         }
         let pending = &mut self.attachments.pending;
-        let queued = pending.get(&key);
-        let count = queued
-            .into_iter()
-            .flatten()
-            .map(Input::count)
-            .sum::<usize>();
-        if count + input.count() > 8 {
+        if matches!(input, Input::Bytes(_))
+            && pending
+                .get(&key)
+                .into_iter()
+                .flatten()
+                .filter(|i| matches!(i, Input::Bytes(_)))
+                .count()
+                >= 8
+        {
             self.error = tr(INVALID).into();
             cx.notify();
             return;
@@ -169,8 +186,14 @@ impl Desk {
                     .spawn(async move { input.load() })
                     .await;
                 let Ok(Some(next)) = this.update(cx, |desk, cx| {
-                    if let Err(e) = result.and_then(|urls| desk.append_images(&key, urls)) {
-                        desk.error = diagnostic(&e.to_string());
+                    match result {
+                        Loaded::Files(batch) => desk.append_files(&key, batch, cx),
+                        Loaded::Image(url) => {
+                            if let Err(e) = url.and_then(|url| desk.append_images(&key, vec![url]))
+                            {
+                                desk.error = diagnostic(&e.to_string());
+                            }
+                        }
                     }
                     let next = desk.attachments.pending.get_mut(&key)?.pop_front();
                     if next.is_none() {
@@ -257,9 +280,12 @@ mod tests {
             PNG.to_vec(),
         )));
         let input = clipboard_input(Some(item), || panic!()).unwrap();
+        let super::Loaded::Image(url) = input.load() else {
+            panic!()
+        };
         assert_eq!(
-            input.load().unwrap(),
-            [cosmos_agent::image_data_url(PNG).unwrap().unwrap()]
+            url.unwrap(),
+            cosmos_agent::image_data_url(PNG).unwrap().unwrap()
         );
     }
 

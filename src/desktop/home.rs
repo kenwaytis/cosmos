@@ -62,6 +62,8 @@ pub(super) struct Replies {
 struct Reply {
     text: String,
     images: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    files: Vec<Attachment>,
     offset: Option<(usize, f32)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     node: Option<(i64, usize)>,
@@ -177,6 +179,7 @@ impl Replies {
         let r = self.items.entry(key(&s.id, s.branch)).or_default();
         r.text.clone_from(&d.text);
         r.images.clone_from(&d.images);
+        r.files.clone_from(&d.files);
         self.branches.insert(s.id.clone(), s.branch);
         self.save(&s.id, Some(s.branch))
     }
@@ -368,6 +371,7 @@ impl Desk {
             return;
         }
         let images = self.attached().to_vec();
+        let files = self.files().to_vec();
         let branch = *self
             .replies
             .branches
@@ -377,10 +381,11 @@ impl Desk {
         let r = self.replies.items.entry(k.clone()).or_default();
         r.text = self.editor.read(cx).value().to_string();
         r.images = images;
+        r.files = files;
         if ready {
             r.capture(pos, &self.machines[0].data, &self.timeline);
         }
-        if r.text.is_empty() && r.images.is_empty() && r.offset.is_none() {
+        if r.text.is_empty() && r.images.is_empty() && r.files.is_empty() && r.offset.is_none() {
             self.replies.items.remove(&k);
         }
         self.save_replies(&self.id.clone(), Some(branch));
@@ -412,6 +417,7 @@ impl Desk {
         {
             self.drafts.remove(&editor);
             self.images.remove(&editor);
+            self.attachments.forget(&editor);
         }
         let k = key(&self.id, branch);
         // 0.8.1 stored by session ID. Claim the legacy reply exactly once.
@@ -422,6 +428,10 @@ impl Desk {
             self.drafts
                 .entry(editor.clone())
                 .or_insert_with(|| r.text.clone());
+            self.attachments
+                .files
+                .entry(editor.clone())
+                .or_insert_with(|| r.files.clone());
             self.images
                 .entry(editor)
                 .or_insert_with(|| r.images.clone());
@@ -440,10 +450,12 @@ impl Desk {
             return;
         }
         let images = self.attached().to_vec();
+        let files = self.files().to_vec();
         let r = self.replies.items.entry(key(&self.id, old)).or_default();
         r.text = self.editor.read(cx).value().to_string();
         r.images = images;
-        if !r.text.is_empty() || !r.images.is_empty() {
+        r.files = files;
+        if !r.text.is_empty() || !r.images.is_empty() || !r.files.is_empty() {
             self.error = tr("Draft saved on another branch").into();
         }
         self.save_replies(&self.id.clone(), Some(old));

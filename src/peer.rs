@@ -4,6 +4,15 @@ use crate::*;
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
+fn with_attachments(mut list: Vec<Value>) -> Vec<Value> {
+    list.extend(attachments::tools());
+    for t in &mut list {
+        if matches!(t["name"].as_str(), Some("start_session" | "send_message")) {
+            t["inputSchema"]["properties"]["attachments"] = json!({"type":"array","items":{"type":"string"},"description":"Only selected attachment IDs authorized by the user for this target. Never paths."});
+        }
+    }
+    list
+}
 pub fn tools() -> Vec<Value> {
     let string = json!({"type":"string"});
     let number = json!({"type":"integer","minimum":0});
@@ -11,7 +20,7 @@ pub fn tools() -> Vec<Value> {
         props["host"] = json!({"type":"string","description":"Optional authorized remote host name from list_sessions"});
         json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":props,"required":required,"additionalProperties":false}})
     };
-    vec![
+    let list = vec![
         tool(
             "list_sessions",
             "Discover directly linked Cosmos sessions, agents and native model routes.",
@@ -36,7 +45,8 @@ pub fn tools() -> Vec<Value> {
             json!({"session":string,"message":string,"key":string,"wait":number,"mode":{"type":"string","enum":["steer","follow"]}}),
             &["session", "message", "key"],
         ),
-    ]
+    ];
+    with_attachments(list)
 }
 /// Stable per-role schemas for Cell, Pi and both MCP adapters. The flag
 /// selects documentation only; authorization always uses the live Host token.
@@ -58,7 +68,7 @@ pub fn scoped(personal: bool) -> Vec<Value> {
     let mut list = filters;
     list["models"] = boolean.clone();
     let wake = json!({"type":"string","enum":["none","success","failure","done","all"]});
-    vec![
+    let list = vec![
         tool(
             "discover",
             "Personal: hosts and registered workspaces, or tasks=true for delegations. Filter by host, workspace, active, since (inclusive)/until (exclusive) YYYY-MM-DD. Query details only as needed.",
@@ -89,12 +99,18 @@ pub fn scoped(personal: bool) -> Vec<Value> {
             json!({"session":string,"message":string,"key":string,"mode":{"type":"string","enum":["steer","follow"]},"wait":number,"title":string,"task":string,"wake":wake,"group":string}),
             &[],
         ),
-    ]
+    ];
+    with_attachments(list)
 }
 pub fn is_tool(name: &str) -> bool {
     matches!(
         name,
-        "list_sessions" | "read_session" | "start_session" | "send_message"
+        "list_sessions"
+            | "read_session"
+            | "start_session"
+            | "send_message"
+            | "read_attachment"
+            | "search_attachment"
     )
 }
 pub fn extension(exe: &std::path::Path, personal: bool) -> Result<String> {

@@ -701,3 +701,138 @@ fn epoch_restart_wake_tail_and_reset_keep_source_nodes() -> Result<()> {
     assert_eq!(store.preview(&id, 1)?.text, "目标：完成隔离测试");
     Ok(())
 }
+
+#[tokio::test]
+async fn attachment_branch_grants_and_only_requested_text_in_history() -> Result<()> {
+    let (dir, mut store, id) = session()?;
+    let path = dir.path().join("fixture.txt");
+    fs::write(&path, "first-secret\nsecond-secret\n")?;
+    let file = attachments::select(&path)?;
+    let files = vec![file.clone()];
+    let log = store.log(&id)?.path.clone();
+    store.enqueue_attached(
+        &id,
+        String::new(),
+        "follow".into(),
+        vec![],
+        None,
+        files.clone(),
+    )?;
+    assert!(store.attachments(&id)?.is_empty());
+    drop(store);
+    let mut store = Store::at(dir.path())?;
+    assert_eq!(store.pending(&id)?[0].attachments, files);
+    store.take(&id, false)?;
+    assert_eq!(store.attachments(&id)?, files);
+    let history = model::history(&store.context(&id)?, &Config::parse(TEMPLATE)?.models[0]);
+    let prompt = history[0]["content"].as_str().unwrap();
+    assert!(prompt.contains(&file.id) && prompt.contains("fixture.txt"));
+    assert!(
+        !prompt.contains(&file.identity)
+            && !prompt.contains("secret")
+            && !prompt.contains(
+                &dir.path()
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_string()
+            )
+    );
+    assert!(!fs::read_to_string(&log)?.contains("secret"));
+    let output =
+        attachments::execute(&files, "read_attachment", json!({"id":file.id,"limit":1})).await?;
+    store.push(
+        &id,
+        "tool",
+        &output,
+        json!({"name":"read_attachment","id":"test"}),
+    )?;
+    let raw = fs::read_to_string(log)?;
+    assert!(raw.contains("first-secret") && !raw.contains("second-secret"));
+    drop(store);
+    let mut store = Store::at(dir.path())?;
+    assert_eq!(store.attachments(&id)?, files);
+    store.jump(&id, 0)?;
+    assert!(store.attachments(&id)?.is_empty());
+    store.push(&id, "user", "sibling", Value::Null)?;
+    assert!(store.attachments(&id)?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn attachment_only_handoff_is_public_but_not_a_read_grant() -> Result<()> {
+    let (dir, mut store, id) = session()?;
+    let path = dir.path().join("only.txt");
+    fs::write(&path, "first-visible\nsecond-hidden\n")?;
+    let a = attachments::select(&path)?;
+    store.push(
+        &id,
+        "user",
+        "",
+        json!({"attachments":[a],"executor":"cell"}),
+    )?;
+    store.push(&id, "assistant", "ok", json!({"executor":"cell"}))?;
+    store.push(&id, "peer", "", json!({"attachments":[a],"executor":"pi"}))?;
+    store.push(&id, "user", "new input", json!({"executor":"claude"}))?;
+    drop(store);
+    let mut store = Store::at(dir.path())?;
+    let (plan, omitted) = store.handoff(&id, 0, 8192)?;
+    assert!(!omitted);
+    let entries = plan.load(|_| {})?;
+    assert_eq!(entries.iter().map(|e| e.id).collect::<Vec<_>>(), [1, 2, 3]);
+    let projected = attachments::metadata(std::slice::from_ref(&a));
+    for e in [&entries[0], &entries[2]] {
+        assert_eq!(attachments::prompt(e), projected);
+        assert_eq!(store.log(&id)?.node(e.id).handoff_bytes, projected.len());
+        let file = &e.data["attachments"][0];
+        assert_eq!(file["path"], "");
+        assert_eq!(file["identity"], "");
+        assert_eq!(file["id"], a.id);
+        assert!(!projected.contains("first-visible"));
+    }
+    let args = json!({"id":a.id,"limit":1});
+    let public = attachments::from_entry(&entries[0])?;
+    assert!(
+        attachments::execute(&public, "read_attachment", args.clone())
+            .await
+            .is_err()
+    );
+    let allowed = store.attachments(&id)?;
+    let result = attachments::execute(&allowed, "read_attachment", args.clone()).await?;
+    assert!(result.contains("first-visible") && !result.contains("second-hidden"));
+    assert!(attachments::subset(&allowed, &json!([a.id]), "local", "other").is_err());
+    store.jump(&id, 0)?;
+    store.push(&id, "user", "other branch", Value::Null)?;
+    assert!(store.handoff(&id, 0, 8192)?.0.is_empty());
+    assert!(
+        attachments::execute(&store.attachments(&id)?, "read_attachment", args)
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn attachment_only_handoff_is_budgeted_and_respects_cursor() -> Result<()> {
+    let (dir, mut store, id) = session()?;
+    let path = dir.path().join("file.txt");
+    fs::write(&path, "sample")?;
+    let a = attachments::select(&path)?;
+    for _ in 0..14 {
+        store.push(&id, "user", "", json!({"attachments":[a]}))?;
+    }
+    let after = store.get(&id)?.last;
+    store.push(&id, "user", "", json!({"attachments":[a]}))?;
+    store.push(&id, "user", "current", Value::Null)?;
+    let (plan, omitted) = store.handoff(&id, 0, 512)?;
+    let history = plan.load(|_| {})?;
+    assert!(omitted && history.len() < 15);
+    assert_eq!(history.first().unwrap().id, 1);
+    assert_eq!(history.last().unwrap().id, 15);
+    let (plan, omitted) = store.handoff(&id, after, 512)?;
+    assert!(!omitted);
+    let history = plan.load(|_| {})?;
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].id, 15);
+    Ok(())
+}

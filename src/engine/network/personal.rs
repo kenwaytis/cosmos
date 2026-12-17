@@ -1,6 +1,7 @@
 //! An operator already trusts IPC and configured SSH accounts. Home gets a
 //! narrowly shaped, one-hop view of them. A developer turn never inherits it.
 use super::*;
+use attachments::Attachment;
 use base64::Engine as _;
 use tokio::time::timeout;
 mod follow;
@@ -72,12 +73,13 @@ impl Engine {
     /// This entry point is only available on the operator protocol. A model
     /// cannot submit a nested request or choose its own sender via Peer.
     pub(in crate::engine) async fn coordinate(&self, request: Coordination) -> Result<Reply> {
-        self.local_coordination(request, None).await
+        self.local_coordination(request, None, vec![]).await
     }
-    async fn local_coordination(
+    pub(super) async fn local_coordination(
         &self,
         request: Coordination,
         token: Option<&str>,
+        files: Vec<Attachment>,
     ) -> Result<Reply> {
         let Coordination {
             name,
@@ -223,6 +225,9 @@ impl Engine {
             if name == "start_routed_v1" {
                 signature = json!([signature, choice.route, choice.effort]);
             }
+            if !files.is_empty() {
+                signature = json!([signature, files]);
+            }
             let hash = context::fingerprint(&signature.to_string());
             let mut params = std::collections::BTreeMap::new();
             if choice.effort.is_some() {
@@ -245,6 +250,7 @@ impl Engine {
                     params,
                     hash,
                     Pending {
+                        attachments: files,
                         delegation: binding,
                         id: 1,
                         text: envelope,
@@ -269,7 +275,8 @@ impl Engine {
                 } else {
                     "peer"
                 };
-                st.store.enqueue(&id, envelope, mode.into(), vec![], None)?;
+                st.store
+                    .enqueue_attached(&id, envelope, mode.into(), vec![], None, files)?;
                 st.wake(&id);
                 if !st.runs.contains_key(&id) {
                     self.spawn_worker(&mut st, &id);
@@ -279,9 +286,19 @@ impl Engine {
         st.rev += 1;
         Ok(reply(json!(st.receipt(&id, &mid)?)))
     }
-    async fn route(&self, host: &Host, packet: Coordination, token: Option<&str>) -> Result<Reply> {
+    async fn route(
+        &self,
+        host: &Host,
+        packet: Coordination,
+        token: Option<&str>,
+        files: Vec<Attachment>,
+    ) -> Result<Reply> {
         if host.ssh.is_empty() {
-            return self.local_coordination(packet, token).await;
+            let refs = files
+                .iter()
+                .map(|a| attachment::local_ref(&packet.message_id, a))
+                .collect();
+            return self.local_coordination(packet, token, refs).await;
         }
         let mut client = transport::Client::connect(host).await?;
         {
@@ -294,7 +311,37 @@ impl Engine {
                 "Host changed"
             );
         }
-        client.call(Request::Coordinate { request: packet }).await
+        if files.is_empty() {
+            return client.call(Request::Coordinate { request: packet }).await;
+        }
+        let engine = self.clone();
+        let owner = packet.source.clone();
+        let mid = packet.message_id.clone();
+        let target = if packet.name == "send_message" {
+            str_arg(&packet.args, "session")?.to_owned()
+        } else {
+            mid.clone()
+        };
+        client
+            .offer(
+                Request::Coordinate { request: packet },
+                files,
+                self.shutdown.clone(),
+                move |a| {
+                    ensure!(!engine.shutdown.is_cancelled(), "Source Host stopping");
+                    let st = engine.lock();
+                    let t = st.check_source(&owner, &mid, &target)?;
+                    let selected = attachments::subset(
+                        &st.store.attachments(&owner)?,
+                        &json!([a.id]),
+                        &t.host,
+                        &target,
+                    )?;
+                    ensure!(selected.first() == Some(a), "Source attachment changed");
+                    Ok(())
+                },
+            )
+            .await
     }
 }
 
@@ -312,6 +359,11 @@ impl Engine {
         args.as_object_mut()
             .context("Invalid parameters")?
             .remove("description");
+        let ids = args
+            .as_object_mut()
+            .unwrap()
+            .remove("attachments")
+            .unwrap_or_default();
         let mut packet = Coordination {
             name: name.into(),
             args: args.clone(),
@@ -353,7 +405,7 @@ impl Engine {
             let results=futures_util::future::join_all(hosts.iter().map(|h|{
                 let packet=packet.clone();
                 async move {
-                    let r=timeout(Duration::from_secs(12),self.route(h,packet,Some(token))).await;
+                    let r=timeout(Duration::from_secs(12),self.route(h,packet,Some(token),vec![])).await;
                     match r {
                         Ok(Ok(r))=>{let mut v=serde_json::from_str::<Value>(&r.text).unwrap_or_default();v["host"]=json!(h.name);v["online"]=json!(true);v},
                         Ok(Err(e))=>json!({"host":h.name,"online":e.is::<transport::Rejected>(),"error":clip(&e.to_string(),240)}),
@@ -409,7 +461,7 @@ impl Engine {
                 };
                 return self.dispatch_peer(origin, name, args).await;
             }
-            let result = self.route(&host, packet, Some(token)).await?;
+            let result = self.route(&host, packet, Some(token), vec![]).await?;
             self.lock().sender(token)?;
             return Ok(result);
         }
@@ -458,6 +510,26 @@ impl Engine {
         if start && (packet.name != "start_session" || args.get("tier").is_some()) {
             intent = json!([intent, args["binding"], args["effort"], args["tier"]]);
         }
+        let files = if ids.is_null() {
+            vec![]
+        } else {
+            ensure!(
+                !message.is_empty() && (host.name == "local") == host.ssh.is_empty(),
+                "Invalid attachment destination"
+            );
+            let files = attachments::subset(
+                &self.lock().store.attachments(source)?,
+                &ids,
+                &host.name,
+                &target,
+            )?;
+            if files.is_empty() {
+                vec![]
+            } else {
+                intent = json!([intent, files]);
+                tokio::task::spawn_blocking(move || attachments::validate(files)).await??
+            }
+        };
         let signature = context::fingerprint(&intent.to_string());
         let wait = args["wait"].as_u64().unwrap_or_default().min(110);
         let mut send = true;
@@ -510,7 +582,7 @@ impl Engine {
         if send {
             packet.message_id = id.clone();
             packet.args = args.take();
-            match self.route(&host, packet, Some(token)).await {
+            match self.route(&host, packet, Some(token), files).await {
                 Ok(r) => {
                     let result: Task = serde_json::from_str(&r.text)?;
                     self.lock().update_task(source, &id, Some(result), false)?;

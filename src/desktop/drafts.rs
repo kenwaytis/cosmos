@@ -10,6 +10,8 @@ pub(super) struct Draft {
     pub session: Session,
     pub text: String,
     pub images: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Attachment>,
     pub effort: Option<String>,
     pub fast: Option<bool>,
     // Survives loss of the acknowledgement, even across a Desktop restart.
@@ -35,6 +37,7 @@ impl Draft {
             },
             text: String::new(),
             images: vec![],
+            files: vec![],
             effort: None,
             fast: None,
             sent: None,
@@ -87,6 +90,9 @@ impl Draft {
         for part in std::iter::once(&self.text).chain(&self.images) {
             hash.update(&part.len().to_le_bytes());
             hash.update(part.as_bytes());
+        }
+        if !self.files.is_empty() {
+            hash.update(&serde_json::to_vec(&self.files).expect("file metadata"));
         }
         format!("{:?}", hash.finish())
     }
@@ -217,7 +223,9 @@ impl Drafts {
                 conflict = true;
                 // A second window may already have published this ID. Keep
                 // the other composition as an independent, never-sent draft.
-                if d.session.personal && (!d.text.is_empty() || !d.images.is_empty()) {
+                if d.session.personal
+                    && (!d.text.is_empty() || !d.images.is_empty() || !d.files.is_empty())
+                {
                     let mut copy = d.clone();
                     copy.sent = None;
                     copy.sending = false;
@@ -399,6 +407,7 @@ impl Desk {
             self.act(Do::Select(0, self.identity.main_id.clone()), win, cx);
             self.drafts.remove(&(0, id.to_owned()));
             self.images.remove(&(0, id.to_owned()));
+            self.attachments.forget(&(0, id.to_owned()));
         }
         self.act(Do::Open(Menu::Closed), win, cx);
         true
@@ -478,7 +487,8 @@ impl Desk {
             text,
             mode: mode.into(),
             images: d.images.clone(),
-        };
+        }
+        .with_attachments(d.files.clone());
         if !self.persist_blanks() {
             self.blanks.get_mut(&self.id).unwrap().sent = None;
             return;
@@ -516,7 +526,7 @@ impl Desk {
                 return true;
             }
             if d.sent.as_ref() != Some(&d.fingerprint())
-                && (!d.text.is_empty() || !d.images.is_empty())
+                && (!d.text.is_empty() || !d.images.is_empty() || !d.files.is_empty())
             {
                 if d.session.personal
                     && let Err(e) = self.replies.keep(session, d)
@@ -526,6 +536,9 @@ impl Desk {
                 }
                 self.drafts
                     .insert((n, id.clone()), std::mem::take(&mut d.text));
+                self.attachments
+                    .files
+                    .insert((n, id.clone()), std::mem::take(&mut d.files));
                 self.images
                     .insert((n, id.clone()), std::mem::take(&mut d.images));
             }
@@ -619,6 +632,27 @@ mod tests {
         assert_ne!(d.sent, Some(d.fingerprint()));
         assert_eq!(d.images.len(), 1);
         assert!(!tmp.path().join("sessions").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn original_and_targets_participate_in_draft_reconciliation() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("sample.txt");
+        std::fs::write(&path, b"not-the-draft")?;
+        let mut draft = Draft::new(&Host::default(), "/example".into(), &Snapshot::default());
+        let legacy = serde_json::to_string(&draft)?;
+        assert!(!legacy.contains("\"files\""));
+        let empty = draft.fingerprint();
+        assert_eq!(serde_json::from_str::<Draft>(&legacy)?.fingerprint(), empty);
+        draft.files.push(cosmos_agent::attachments::select(&path)?);
+        let local = draft.fingerprint();
+        assert_ne!(empty, local);
+        draft.files[0].targets.push("local".into());
+        assert_ne!(local, draft.fingerprint());
+        let json = serde_json::to_string(&draft)?;
+        assert!(!json.contains("not-the-draft"));
+        assert_eq!(serde_json::from_str::<Draft>(&json)?.files, draft.files);
         Ok(())
     }
 

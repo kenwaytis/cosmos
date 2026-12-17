@@ -139,6 +139,20 @@ fn workspace_image(root: &str, path: &str) -> Result<String> {
     ensure!(file.starts_with(&root), "Image outside workspace");
     image_url(&file)?.context("Invalid image")
 }
+// The transport has already authenticated and bound the offer to a session.
+// Reject nested requests and local authority even on this internal entry point.
+fn validate_remote_input(req: &Request, files: &[attachments::Attachment]) -> Result<()> {
+    ensure!(
+        matches!(req, Request::Start { mode, .. } | Request::Submit { mode, .. }
+            if matches!(mode.as_str(), "follow" | "steer"))
+            && files.iter().all(|a| a.source == "remote"
+                && a.path.is_empty()
+                && a.identity.is_empty()
+                && a.targets.is_empty()),
+        "Invalid remote attachment request"
+    );
+    Ok(())
+}
 fn validate_images(mode: &str, images: &[String]) -> Result<()> {
     ensure!(
         matches!(mode, "follow" | "steer")
@@ -333,7 +347,17 @@ impl Engine {
         }
         st.rev += 1;
     }
-    pub async fn handle(&self, mut req: Request) -> Result<Reply> {
+    pub async fn handle(&self, req: Request) -> Result<Reply> {
+        self.handle_files(req, Vec::new()).await
+    }
+
+    // Only the authenticated offer path may supply pre-bound remote references.
+    // Never reinterpret them as paths on the receiving Host.
+    pub(crate) async fn handle_files(
+        &self,
+        mut req: Request,
+        mut files: Vec<attachments::Attachment>,
+    ) -> Result<Reply> {
         let (_switch, _request) = match req {
             Request::UpgradeShutdown => (
                 Some(
@@ -355,12 +379,33 @@ impl Engine {
             ),
         };
         ensure!(!self.shutdown.is_cancelled(), "host stopping");
+        if !files.is_empty() {
+            validate_remote_input(&req, &files)?;
+        }
+        if let Request::Attached {
+            request,
+            attachments,
+        } = req
+        {
+            req = *request;
+            match &req {
+                Request::Start { mode, .. } | Request::Submit { mode, .. }
+                    if matches!(mode.as_str(), "follow" | "steer") =>
+                {
+                    ()
+                }
+                Request::Temporary { messages, .. } if !messages.is_empty() => (),
+                _ => anyhow::bail!("Attachments require a chat message"),
+            }
+            files =
+                tokio::task::spawn_blocking(move || attachments::validate(attachments)).await??;
+        }
         match req {
             Request::Temporary {
                 route,
                 nonce,
                 messages,
-            } => return self.temporary(route, nonce, messages).await,
+            } => return self.temporary(route, nonce, messages, files).await,
             Request::Timeline { id, query, before } => {
                 let (plan, tasks, branch) = {
                     let st = self.lock();
@@ -825,10 +870,14 @@ impl Engine {
                 } = &req
                 {
                     ensure!(
-                        !text.trim().is_empty() || !images.is_empty(),
+                        !text.trim().is_empty() || !images.is_empty() || !files.is_empty(),
                         "empty message"
                     );
-                    start_hash = context::fingerprint(&serde_json::to_string(&req)?);
+                    start_hash = context::fingerprint(&if files.is_empty() {
+                        serde_json::to_string(&req)?
+                    } else {
+                        serde_json::to_string(&(&req, &files))?
+                    });
                     if self.lock().store.published(id, &start_hash)? {
                         return Ok(Reply {
                             id: id.clone(),
@@ -863,7 +912,8 @@ impl Engine {
             st.rev += 1;
         }
         match req {
-            Request::Discover
+            Request::Attached { .. }
+            | Request::Discover
             | Request::PersonalFolder
             | Request::Temporary { .. }
             | Request::Timeline { .. }
@@ -939,7 +989,7 @@ impl Engine {
                     return Ok(r);
                 }
                 ensure!(
-                    !text.trim().is_empty() || !images.is_empty(),
+                    !text.trim().is_empty() || !images.is_empty() || !files.is_empty(),
                     "empty message"
                 );
                 ensure!(
@@ -1009,6 +1059,7 @@ impl Engine {
                     params,
                     start_hash,
                     Pending {
+                        attachments: files,
                         id: 1,
                         text,
                         mode,
@@ -1055,7 +1106,7 @@ impl Engine {
                     "unknown mode"
                 );
                 ensure!(
-                    !text.trim().is_empty() || !images.is_empty(),
+                    !text.trim().is_empty() || !images.is_empty() || !files.is_empty(),
                     "empty message"
                 );
                 ensure!(
@@ -1068,7 +1119,8 @@ impl Engine {
                 } else {
                     mode
                 };
-                st.store.enqueue(&id, text, mode, images, None)?;
+                st.store
+                    .enqueue_attached(&id, text, mode, images, None, files)?;
                 st.wake(&id);
                 if start {
                     self.spawn_worker(&mut st, &id);
@@ -1119,6 +1171,13 @@ impl Engine {
                 bytes,
             } => {
                 st.check_queued(&id, key)?;
+                r.recalled_attachments = st
+                    .store
+                    .pending(&id)?
+                    .into_iter()
+                    .find(|p| p.id == key)
+                    .context("already started")?
+                    .attachments;
                 (r.text, r.recalled_images) = st.store.recall(&id, key, count, bytes)?;
             }
             Request::DeleteSession { id, expected } => {
@@ -1306,12 +1365,19 @@ impl Engine {
                             "Select a model with image input"
                         );
                     }
+                    files = attachments::from_entry(&old)?;
                     (old.parent, images)
                 } else {
                     (node, vec![])
                 };
-                st.store
-                    .enqueue(&id, text, "follow".into(), images, Some(parent))?;
+                st.store.enqueue_attached(
+                    &id,
+                    text,
+                    "follow".into(),
+                    images,
+                    Some(parent),
+                    files,
+                )?;
                 self.spawn_worker(&mut st, &id);
                 r.id = id;
                 r.head = parent;
@@ -1981,4 +2047,39 @@ impl Engine {
         }
         Ok(())
     }
+}
+
+#[test]
+fn remote_attachment_input_rejects_local_authority_and_nested_operations() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let path = d.path().join("sample.txt");
+    fs::write(&path, "fixture")?;
+    let local = attachments::select(&path)?;
+    let mut remote = local.clone();
+    remote.source = "remote".into();
+    remote.path.clear();
+    remote.identity.clear();
+    let submit = |mode: &str| Request::Submit {
+        id: "destination".into(),
+        text: String::new(),
+        mode: mode.into(),
+        branch: None,
+        images: vec![],
+    };
+    let files = std::slice::from_ref(&remote);
+    validate_remote_input(&submit("follow"), files)?;
+    validate_remote_input(&submit("steer"), files)?;
+    assert!(validate_remote_input(&submit("shell"), files).is_err());
+    assert!(
+        validate_remote_input(
+            &submit("follow").with_attachments(vec![local.clone()]),
+            files
+        )
+        .is_err()
+    );
+    assert!(validate_remote_input(&submit("follow"), &[local]).is_err());
+    assert!(attachments::validate(files.to_vec()).is_err());
+    remote.targets.push("local".into());
+    assert!(validate_remote_input(&submit("follow"), &[remote]).is_err());
+    Ok(())
 }

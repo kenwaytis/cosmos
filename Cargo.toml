@@ -17,11 +17,11 @@ required-features = ["desktop"]
 
 [features]
 default = ["desktop"]
-desktop = ["dep:arboard", "dep:image", "dep:markdown", "dep:regex", "dep:percent-encoding", "dep:gpui", "dep:gpui_platform", "dep:gpui-component", "dep:gpui-base", "dep:gpui-kit-assets", "dep:async-channel", "dep:toml_edit", "dep:notify"]
+desktop = ["dep:arboard", "dep:markdown", "dep:regex", "dep:percent-encoding", "dep:gpui", "dep:gpui_platform", "dep:gpui-component", "dep:gpui-base", "dep:gpui-kit-assets", "dep:async-channel", "dep:toml_edit", "dep:notify"]
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
-    "Win32_Storage_Packaging_Appx", "Win32_Security_Cryptography", "Win32_Foundation",
+    "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_Security_Cryptography", "Win32_Foundation",
     "Win32_System_Threading", "Win32_UI_WindowsAndMessaging",
 ] }
 
@@ -29,7 +29,7 @@ windows-sys = { version = "0.61", features = [
 arboard = { version = "3.7", optional = true, default-features = false, features = ["wayland-data-control"] }
 
 [dependencies]
-image = {version="0.25", optional=true, default-features=false, features=["png","jpeg","gif","webp","bmp","tiff"]}
+image = {version="0.25", default-features=false, features=["png","jpeg","gif","webp","bmp","tiff"]}
 markdown = {version="1", optional=true}
 regex = {version="1", optional=true}
 percent-encoding = {version="2", optional=true}
@@ -38,6 +38,12 @@ ring = "0.17"
 flate2 = "1"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 encoding_rs = "0.8"
+quick-xml = "0.41"
+lopdf = { version = "0.48", default-features = false }
+sevenz-rust2 = { version = "0.28", default-features = false }
+cfb = "0.17"
+mailparse = "0.19"
+html5ever = "0.27"
 tar = { version = "0.4.46", default-features = false }
 base64 = "0.22"
 sys-locale = "0.3"

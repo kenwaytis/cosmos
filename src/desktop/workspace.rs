@@ -183,7 +183,10 @@ impl Desk {
                 ));
                 continue;
             }
-            let text = q.text.clone();
+            let mut text = q.text.clone();
+            for a in &q.attachments {
+                text.push_str(&format!(" · {} ({} B)", a.name, a.size));
+            }
             let timing = if q.delivering {
                 "Delivering"
             } else if !q.editable() && !q.peer() {
@@ -244,7 +247,7 @@ impl Desk {
                             .id(format!("pending-{}", q.id))
                             .truncate()
                             .text_size(px(13.))
-                            .child(timeline::single_line(&q.text))
+                            .child(timeline::single_line(&text))
                             .tooltip(move |w, cx| {
                                 gpui_component::tooltip::Tooltip::new(text.clone()).build(w, cx)
                             }),
@@ -278,8 +281,9 @@ impl Desk {
             );
         }
         if self.attaching() {
-            area = area.child(label(tr("Adding images…"), p.foreground.muted));
+            area = area.child(label(tr("Checking attachments…"), p.foreground.muted));
         }
+        area = self.file_strip(area, cx);
         if !self.attached().is_empty() {
             let mut strip = row()
                 .id("draft-images")
@@ -359,7 +363,7 @@ impl Desk {
             }))
             .w_full();
         if s.personal {
-            // The plus menu includes Attach image when supported as well as
+            // The plus menu includes Attach files when supported as well as
             // the session commands formerly reached via the header ellipsis.
             let add = Do::Open(Menu::Actions);
             let capsule = input
@@ -446,10 +450,9 @@ impl Desk {
                 row()
                     .gap_1()
                     .min_w_0()
-                    .when(
-                        self.data().agent(&s.model).is_none_or(|a| a.id == "cell"),
-                        |d| d.child(self.button("attach", I::Plus, "", Do::Attach, cx)),
-                    )
+                    .when(self.accepts_files(), |d| {
+                        d.child(self.button("attach", I::Plus, "", Do::Attach, cx))
+                    })
                     .when(!blank && !s.personal, |d| {
                         d.child(self.button(
                             "links",
@@ -504,7 +507,7 @@ impl Desk {
         let p = cx.ink();
         let value = self.editor.read(cx).value();
         let text = value.trim();
-        let empty = text.is_empty() && self.attached().is_empty();
+        let empty = text.is_empty() && self.attached().is_empty() && self.files().is_empty();
         let button = if empty && !self.attaching() && s.state == "running" {
             click("stop", Do::Call(Request::Stop { id: s.id.clone() }), cx)
                 .bg(p.status.error)
@@ -932,8 +935,11 @@ impl Desk {
                         ]);
                     }
                     if s.personal {
-                        if self.accepts_images() {
-                            choices.insert(0, (I::Plus, "Attach image".into(), Do::Attach));
+                        if self.accepts_files() {
+                            choices.insert(
+                                0,
+                                (I::Plus, tr("Attach files by reference").into(), Do::Attach),
+                            );
                         }
                         choices.retain(|(_, _, action)| {
                             !matches!(action, Do::Copy(_) | Do::Open(Menu::Tree))
@@ -1473,7 +1479,7 @@ impl Render for Desk {
             } else {
                 main.child(header).child(body)
             };
-            if self.accepts_images() && self.menu == Menu::Closed && self.media.zoom.is_none() {
+            if self.accepts_files() && self.menu == Menu::Closed && self.media.zoom.is_none() {
                 main = main
                     .relative()
                     .on_drop(cx.listener(|desk, paths: &ExternalPaths, _, cx| {
@@ -1495,7 +1501,7 @@ impl Render for Desk {
                             .border_2()
                             .border_color(p.accent.fill)
                             .rounded(px(PAGE_RADIUS))
-                            .child(label(tr("Drop to attach images"), p.accent.text)),
+                            .child(label(tr("Drop to reference original files"), p.accent.text)),
                     );
             }
         } else {

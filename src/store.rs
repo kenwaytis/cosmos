@@ -76,10 +76,12 @@ enum Event {
     },
 }
 struct Index {
+    attachments: Vec<attachments::Attachment>,
     reset: bool,
     // Last visible personal message along this branch. Never persisted.
     message: i64,
     text_bytes: usize,
+    handoff_bytes: usize,
     at: i64,
     label: String,
     parent: i64,
@@ -364,7 +366,13 @@ impl Journal {
                     {
                         s.usage = e.data["usage"].clone();
                     }
+                    let attachments = attachments::from_entry(&e)?;
+                    // Match the public projection used by external adapters. Never
+                    // charge for the local path/identity, or add them to the text.
+                    let handoff_bytes = e.text.len() + attachments::metadata(&attachments).len();
                     self.nodes.push(Index {
+                        attachments,
+                        handoff_bytes,
                         reset,
                         message,
                         text_bytes: e.text.len(),
@@ -617,6 +625,7 @@ impl Journal {
     }
     fn plan(&self, ids: Vec<i64>) -> ReadPlan {
         ReadPlan {
+            handoff: false,
             path: self.path.clone(),
             context: BTreeMap::new(),
             nodes: ids
@@ -722,6 +731,7 @@ impl Journal {
 /// Immutable offsets captured together with the revision. Reading payloads
 /// (including attachments) needs neither the writer lock nor a copy of the tree.
 pub struct ReadPlan {
+    handoff: bool,
     path: PathBuf,
     nodes: Vec<(i64, u64)>,
     context: BTreeMap<i64, u64>,
@@ -784,6 +794,17 @@ impl ReadPlan {
                 };
                 ensure!(node == e.id, "wrong context owner");
                 e.data["context"] = updates.into();
+            }
+            // Handoff consumers only need the public reference. The active
+            // branch index, not this projection, remains the read authority.
+            if self.handoff
+                && matches!(e.kind.as_str(), "user" | "peer")
+                && let Some(files) = e.data.get_mut("attachments").and_then(Value::as_array_mut)
+            {
+                for file in files {
+                    file["path"] = json!("");
+                    file["identity"] = json!("");
+                }
             }
             visit(&mut e);
             entries.push(e);
@@ -1126,6 +1147,20 @@ impl Store {
     pub fn append_context(&mut self, id: &str, node: i64, updates: Vec<Value>) -> Result<()> {
         self.writer(id)?.commit(Event::Context { node, updates })
     }
+    pub fn attachments(&self, id: &str) -> Result<Vec<attachments::Attachment>> {
+        let log = self.log(id)?;
+        let mut allowed = Vec::new();
+        let mut head = log.session.head;
+        while head > 0 {
+            let n = log.node(head);
+            if n.reset {
+                break;
+            }
+            allowed.extend_from_slice(&n.attachments);
+            head = n.parent;
+        }
+        Ok(allowed)
+    }
     pub fn model_path(&self, id: &str) -> Result<ReadPlan> {
         self.log(id)?.context()
     }
@@ -1195,6 +1230,17 @@ impl Store {
         images: Vec<String>,
         edit_parent: Option<i64>,
     ) -> Result<()> {
+        self.enqueue_attached(id, text, mode, images, edit_parent, vec![])
+    }
+    pub fn enqueue_attached(
+        &mut self,
+        id: &str,
+        text: String,
+        mode: String,
+        images: Vec<String>,
+        edit_parent: Option<i64>,
+        attachments: Vec<attachments::Attachment>,
+    ) -> Result<()> {
         let l = self.writer(id)?;
         let start = l.session.state != "running";
         ensure!(
@@ -1206,6 +1252,7 @@ impl Store {
             l.check_resume(node)?;
         }
         let item = Pending {
+            attachments,
             id: l.queue_high.checked_add(1).context("queue key overflow")?,
             text,
             mode,
@@ -1332,7 +1379,7 @@ impl Store {
             ids.drain(..reset);
         }
         ids.retain(|id| {
-            l.node(*id).text_bytes > 0
+            l.node(*id).handoff_bytes > 0
                 && matches!(
                     l.node(*id).kind.as_str(),
                     "user"
@@ -1357,11 +1404,13 @@ impl Store {
                 omitted = true;
                 return false;
             }
-            left = left.saturating_sub(l.node(*id).text_bytes.min(budget / 4) + 24);
+            left = left.saturating_sub(l.node(*id).handoff_bytes.min(budget / 4) + 24);
             true
         });
         ids.reverse();
-        Ok((l.plan(ids), omitted))
+        let mut plan = l.plan(ids);
+        plan.handoff = true;
+        Ok((plan, omitted))
     }
     pub fn memory_plan(&self, id: &str, cursor: i64) -> Result<ReadPlan> {
         let l = self.log(id)?;
@@ -1402,6 +1451,9 @@ impl Store {
             "wake" => "wake",
             _ => "user",
         };
+        if !p.attachments.is_empty() {
+            data["attachments"] = json!(p.attachments);
+        }
         if !images.is_empty() {
             data["images"] = json!(images);
         }

@@ -4,6 +4,8 @@ const WINDOW_TITLE: &str = concat!("Cosmos ", env!("CARGO_PKG_VERSION"));
 
 mod appearance;
 mod attachments;
+mod files;
+use cosmos_agent::attachments::Attachment;
 mod blobatar;
 mod drafts;
 mod home;
@@ -94,6 +96,7 @@ enum Do {
     Create(usize, String),
     Pick,
     Attach,
+    File(files::Action),
     RemoveImage(usize),
     Language(String),
     Login(String),
@@ -611,9 +614,17 @@ impl Desk {
         key: (usize, String),
         text: String,
         mut images: Vec<String>,
+        files: Vec<Attachment>,
         win: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !files.is_empty() {
+            self.attachments
+                .files
+                .entry(key.clone())
+                .or_default()
+                .splice(0..0, files);
+        }
         if !images.is_empty() {
             self.attachments.revision += 1;
             let saved = self.images.entry(key.clone()).or_default();
@@ -621,6 +632,9 @@ impl Desk {
             *saved = images;
         }
         if text.is_empty() {
+            if self.host == key.0 && self.id == key.1 {
+                self.capture_reply(cx);
+            }
             return;
         }
         if self.host == key.0 && self.id == key.1 {
@@ -643,6 +657,70 @@ impl Desk {
             }
             draft.insert_str(0, &text);
         }
+    }
+    fn submit_editor(
+        &mut self,
+        mode: &str,
+        text: String,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sending() || !self.machines[self.host].online {
+            return;
+        }
+        if text.is_empty()
+            && (mode == "shell" || (self.attached().is_empty() && self.files().is_empty()))
+        {
+            return;
+        }
+        if self.blank().is_some() {
+            self.start_blank(mode, text, cx);
+            cx.notify();
+            return;
+        }
+        let images = if mode == "shell" {
+            vec![]
+        } else {
+            if !self.attached().is_empty() {
+                self.attachments.revision += 1;
+            }
+            self.images
+                .remove(&(self.host, self.id.clone()))
+                .unwrap_or_default()
+        };
+        let req = Request::Submit {
+            branch: self.current().map(|s| s.branch),
+            images,
+            id: self.id.clone(),
+            text,
+            mode: mode.into(),
+        }
+        .with_attachments(self.files().to_vec());
+        if let Err(e) = self.links[self.host].try_send(Intent::Call(req)) {
+            if let Intent::Call(req) = e.into_inner() {
+                let inner = match req {
+                    Request::Attached { request, .. } => *request,
+                    r => r,
+                };
+                if let Request::Submit { images, .. } = inner
+                    && !images.is_empty()
+                {
+                    self.images.insert((self.host, self.id.clone()), images);
+                }
+            }
+            self.error = tr("Offline · request not sent").into();
+            cx.notify();
+            return;
+        }
+        self.attachments.files.remove(&(self.host, self.id.clone()));
+        if !self.prefs.manual_scroll {
+            self.list.set_follow_mode(FollowMode::Tail);
+        }
+        self.editor.update(cx, |i, cx| {
+            i.set_value("", win, cx);
+            i.focus(win, cx);
+        });
+        self.capture_reply(cx);
     }
     fn request(&self, req: Request) {
         let _ = self.links[self.host].try_send(Intent::Call(req));
@@ -874,13 +952,15 @@ impl Desk {
                         let key = (n, id);
                         self.drafts.remove(&key);
                         self.images.remove(&key);
+                        self.attachments.forget(&key);
                         self.questions.remove(&key);
                         self.recalling.remove(&key);
                     }
                     Request::Recall { id, .. } => {
                         let key = (n, id);
                         self.recalling.remove(&key);
-                        self.restore_input(key, reply.text, reply.recalled_images, win, cx);
+                        let files = self.recalled_files(&key, reply.recalled_attachments);
+                        self.restore_input(key, reply.text, reply.recalled_images, files, win, cx);
                     }
                     Request::Provider { action, .. } => {
                         self.machines[n].pending = false;
@@ -972,6 +1052,13 @@ impl Desk {
                 self.machines[n].error = e;
             }
             Update::Error(e, req) => {
+                let (req, files) = match req {
+                    Some(Request::Attached {
+                        request,
+                        attachments,
+                    }) => (Some(*request), attachments),
+                    other => (other, vec![]),
+                };
                 if let Some(Request::Recall { id, .. }) = &req {
                     self.recalling.remove(&(n, id.clone()));
                 }
@@ -1023,7 +1110,7 @@ impl Desk {
                     } else {
                         text
                     };
-                    self.restore_input((n, id), text, images, win, cx);
+                    self.restore_input((n, id), text, images, files, win, cx);
                 }
             }
         }
@@ -1034,8 +1121,10 @@ impl Desk {
     }
     fn act(&mut self, action: Do, win: &mut Window, cx: &mut Context<Self>) {
         if self.temporary.is_some() {
-            if let Do::Temporary(a) = action {
-                self.temporary_action(a, win, cx);
+            match action {
+                Do::Temporary(a) => self.temporary_action(a, win, cx),
+                Do::File(a) => self.temporary_action(temporary::Action::File(a), win, cx),
+                _ => {}
             }
             return;
         }
@@ -1207,6 +1296,7 @@ impl Desk {
                     self.error = tr("Request not sent").into();
                 }
             }
+            Do::File(a) => self.file_action(a, cx),
             Do::Attach => {
                 if self.sending() {
                     return;
@@ -1216,7 +1306,7 @@ impl Desk {
                     files: true,
                     directories: false,
                     multiple: true,
-                    prompt: Some(tr("Attach image").into()),
+                    prompt: Some(tr("Attach files by reference").into()),
                 });
                 cx.spawn(async move |this, cx| {
                     if let Ok(Ok(Some(paths))) = paths.await {
@@ -1654,38 +1744,11 @@ impl Desk {
                     };
                     (mode, value)
                 };
-                if text.is_empty() && (mode == "shell" || self.attached().is_empty()) {
-                    return;
-                }
-                if self.blank().is_some() {
-                    self.start_blank(mode, text, cx);
-                    cx.notify();
-                    return;
-                }
-                let images = if mode == "shell" {
-                    vec![]
+                if self.files().is_empty() {
+                    self.submit_editor(mode, text, win, cx);
                 } else {
-                    if !self.attached().is_empty() {
-                        self.attachments.revision += 1;
-                    }
-                    self.images
-                        .remove(&(self.host, self.id.clone()))
-                        .unwrap_or_default()
-                };
-                self.request(Request::Submit {
-                    branch: self.current().map(|s| s.branch),
-                    images,
-                    id: self.id.clone(),
-                    text,
-                    mode: mode.into(),
-                });
-                if !self.prefs.manual_scroll {
-                    self.list.set_follow_mode(FollowMode::Tail);
+                    self.prepare_files(mode, text, win, cx);
                 }
-                self.editor.update(cx, |i, cx| {
-                    i.set_value("", win, cx);
-                    i.focus(win, cx);
-                });
             }
             Do::Cursor => {}
             Do::Parameter(field, value) => {

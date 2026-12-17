@@ -666,7 +666,9 @@ impl Desk {
         let user = e.kind == "user";
         let full = wide(text);
         let image = matches!(&self.timeline.rows[ix].part, Part::Body(range) if range.start == 0)
-            && e.data["images"].as_array().is_some_and(|v| !v.is_empty());
+            && ["images", "attachments"]
+                .iter()
+                .any(|k| e.data[*k].as_array().is_some_and(|v| !v.is_empty()));
         let picture = image && text.is_empty();
         let mut bubble = col()
             .min_w_0()

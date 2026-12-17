@@ -451,6 +451,8 @@ impl Desk {
         }
         if self.personal() {
             body = body.child(self.attachments(col(), e, cx));
+        } else {
+            body = body.child(self.history_files(col(), e, cx));
         }
         body = body.child(div().child(e.text.clone()));
         area.child(bar).child(body).child(

@@ -1054,3 +1054,40 @@ Settings changed; reload|设置已更改，请刷新。|設定已變更，請重
 Wait for this turn to finish|请等待当前轮次结束。|請等待目前輪次結束。|現在のターンが終わるまでお待ちください。
 1 document|1 份文档|1 份文件|1 件のドキュメント
 Organized · no net reduction in tokens.|已整理，Token 用量未减少。|已整理，Token 用量未減少。|整理しました。トークン使用量の減少はありません。
+Attach files by reference|引用本机文件|引用本機檔案|ローカルファイルを参照
+Checking attachments…|正在检查附件…|正在檢查附件…|添付を確認中…
+Drop to reference original files|松开以引用原文件|放開以引用原始檔案|ドロップして元ファイルを参照
+Shell commands cannot include file references|命令不能附带文件引用|命令不能附帶檔案引用|コマンドにファイル参照は添付できません
+This session only|仅当前会话|僅目前工作階段|このセッションのみ
+Delegate to all sessions on:|允许委派给以下 Host 的所有会话：|允許委派給以下 Host 的所有工作階段：|次の Host の全セッションに委任：
+Original reference|原件引用|原件引用|元ファイル参照
+Missing or inaccessible|已移动、删除或无权访问|已移動、刪除或無權存取|移動・削除済み、またはアクセス不可
+Changed · select again|已变更 · 请重新选择|已變更 · 請重新選取|変更済み · 再選択してください
+Unsupported file or path|不支持的文件或路径|不支援的檔案或路徑|非対応のファイルまたはパス
+Attachment count or metadata limit|附件数量或元数据超限|附件數量或中繼資料超限|添付数またはメタデータの上限超過
+Not attached|未附加|未附加|未添付
+Source|来源|來源|参照元
+Remote reference · select the original again|远端引用 · 请重新选择原件|遠端引用 · 請重新選取原件|リモート参照 · 元ファイルを再選択してください
+Remote Host attachment relay unavailable|远程 Host 不支持附件转发|遠端 Host 不支援附件轉送|リモート Host で添付の中継は利用できません
+Temporary attachment tools unavailable|临时会话不支持附件工具|暫時對話不支援附件工具|一時チャットで添付ツールは利用できません
+Attachment delegation unavailable on this Host|此 Host 不支持附件委派|此 Host 不支援附件委派|この Host では添付の委任は利用できません
+Attachment source offline or unsupported|附件源离线或不受支持|附件來源離線或不受支援|添付元がオフラインまたは非対応です
+Attachment changed or replaced; select it again|附件已变更或被替换，请重新选择|附件已變更或遭取代，請重新選取|添付が変更または置換されました。再選択してください
+Attachment moved, deleted or inaccessible|附件已移动、删除或无权访问|附件已移動、刪除或無權存取|添付が移動・削除済み、またはアクセスできません
+Binary attachment or unsupported encoding|二进制附件或不支持的编码|二進位附件或不支援的編碼|バイナリ添付または非対応のエンコード
+Too many attachments or excessive metadata|附件数量或元数据超限|附件數量或中繼資料超限|添付数またはメタデータの上限超過
+Attachment not authorized for this destination|未授权此目标读取附件|未授權此目標讀取附件|この宛先には添付の読み取り権限がありません
+Remote Host reads excerpts through this device. Keep it online.|远程 Host 通过此设备按需读取片段，请保持在线。|遠端 Host 透過此裝置按需讀取片段，請保持在線。|リモート Host はこの端末経由で必要な部分を読み取ります。オンラインを維持してください。
+Memory only until you end or quit. No history or indexing. Tools can only read selected attachments. The provider may retain and charge for requests.|仅在内存中保留至结束或退出。不保存历史或索引，工具仅读取所选附件。提供商可能留存请求并收费。|僅在記憶體中保留至結束或退出。不儲存歷史或索引，工具僅讀取所選附件。供應商可能保留請求並收費。|終了までメモリ内のみ。履歴保存・索引作成なし。ツールは選択した添付のみ読み取れます。提供元がリクエストを保存・課金する場合があります。
+Attachments stay available until removed or this chat ends|本次临时会话可读取附件，直至移除或结束会话|本次暫時對話可讀取附件，直至移除或結束對話|添付は削除またはチャット終了まで参照できます
+Please include a message|请输入消息|請輸入訊息|メッセージを入力してください
+Temporary attachment request failed. Choose a model that supports tool calls or remove the attachments.|临时附件请求失败。请选择支持工具调用的模型或移除附件。|暫時附件請求失敗。請選擇支援工具呼叫的模型或移除附件。|一時添付の要求に失敗しました。ツール対応モデルを選ぶか、添付を削除してください。
+Temporary attachment budget exceeded; request a smaller range|临时附件读取超限，请缩小范围|暫時附件讀取超限，請縮小範圍|一時添付の上限を超えました。範囲を狭めてください
+Delegated reference|委派引用|委派引用|委任された参照
+Remote reference|远端引用|遠端引用|リモート参照
+Remote attachments require a newer Host|远程附件需要更新 Host|遠端附件需要更新 Host|リモート添付には Host の更新が必要です
+Attachment source offline or disconnected; select the file again|附件源离线或断开，请重新选择文件|附件來源離線或中斷，請重新選取檔案|添付元がオフラインまたは切断されました。再選択してください
+Attachment source offline, expired or disconnected; select it again|附件源离线、过期或断开，请重新选择|附件來源離線、過期或中斷，請重新選取|添付元がオフライン、期限切れ、または切断されました。再選択してください
+SSH Host changed or restarted; reconnect and select files again|SSH Host 已更改或重启，请重连并重新选择文件|SSH Host 已變更或重新啟動，請重連並重新選取檔案|SSH Host が変更または再起動されました。再接続してファイルを選び直してください
+Delegation access|委派授权|委派授權|委任の許可
+Specific project sessions|限定项目会话|限定專案工作階段|特定のプロジェクトセッション

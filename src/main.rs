@@ -20,6 +20,41 @@ struct Args {
     #[command(subcommand)]
     command: Option<Cmd>,
 }
+#[derive(Clone, clap::Args)]
+struct FileArgs {
+    /// Reference an absolute local file by ID (repeatable). No upload or inline content.
+    /// Over SSH, run/send wait for completion: access expires when this CLI exits
+    /// or the relay times out. Remote --detach and onward delegation are unsupported.
+    #[arg(long, visible_alias = "attach", value_name = "ABSOLUTE_PATH")]
+    file: Vec<std::path::PathBuf>,
+    /// Personal sessions: allow delegating ALL --file references to local, HOST or HOST/SESSION (repeatable).
+    /// By default only this session can read them.
+    #[arg(long, requires = "file", value_name = "TARGET")]
+    file_target: Vec<String>,
+}
+impl FileArgs {
+    fn select(&self, remote: bool, detach: bool) -> Result<Vec<attachments::Attachment>> {
+        ensure!(
+            !remote || !detach || self.file.is_empty(),
+            "Remote --file requires the source CLI to stay connected; remove --detach"
+        );
+        ensure!(
+            !remote || self.file_target.is_empty(),
+            "Remote file references cannot be delegated again; remove --file-target"
+        );
+        ensure!(self.file.len() <= 64, "Too many attachments (maximum 64)");
+        self.file
+            .iter()
+            .map(|path| {
+                let mut file = attachments::select(path)
+                    .with_context(|| format!("Cannot attach {}", path.display()))?;
+                file.targets.clone_from(&self.file_target);
+                Ok(file)
+            })
+            .collect()
+    }
+}
+
 #[derive(Clone, Subcommand)]
 enum Cmd {
     #[command(hide = true)]
@@ -87,7 +122,10 @@ enum Cmd {
     },
     /// Create a session and start an agent. Use --detach to return immediately.
     Run {
-        prompt: String,
+        #[arg(required_unless_present = "file")]
+        prompt: Option<String>,
+        #[command(flatten)]
+        files: FileArgs,
         /// Start a local Home conversation in this profile's Personal Workspace.
         #[arg(long, conflicts_with = "path")]
         personal: bool,
@@ -102,7 +140,10 @@ enum Cmd {
     },
     Send {
         id: String,
-        prompt: String,
+        #[arg(required_unless_present = "file")]
+        prompt: Option<String>,
+        #[command(flatten)]
+        files: FileArgs,
         #[arg(long)]
         image: Vec<std::path::PathBuf>,
         #[arg(long)]
@@ -440,6 +481,12 @@ async fn execute(args: Args) -> Result<()> {
         return Ok(());
     }
     let remote = !h.ssh.is_empty();
+    // Resolve only on the CLI machine. Client::call owns the SSH grant protocol.
+    let files = match &cmd {
+        Cmd::Run { files, detach, .. } => files.select(remote, *detach)?,
+        Cmd::Send { files, .. } => files.select(remote, false)?,
+        _ => vec![],
+    };
     let mut client = Client::connect_with(h, |stage| {
         use std::io::IsTerminal;
         if !args.json && std::io::stderr().is_terminal() {
@@ -511,6 +558,7 @@ async fn execute(args: Args) -> Result<()> {
             model,
             detach,
             image,
+            ..
         } => {
             ensure!(
                 !personal || !remote,
@@ -518,21 +566,24 @@ async fn execute(args: Args) -> Result<()> {
             );
             let images = attach(image)?;
             let id = client
-                .call(Request::Start {
-                    personal,
-                    id: uuid::Uuid::new_v4().simple().to_string(),
-                    path: if personal {
-                        String::new()
-                    } else {
-                        path(p, remote)?
-                    },
-                    model,
-                    effort: None,
-                    fast: None,
-                    images,
-                    text: prompt,
-                    mode: "follow".into(),
-                })
+                .call(
+                    Request::Start {
+                        personal,
+                        id: uuid::Uuid::new_v4().simple().to_string(),
+                        path: if personal {
+                            String::new()
+                        } else {
+                            path(p, remote)?
+                        },
+                        model,
+                        effort: None,
+                        fast: None,
+                        images,
+                        text: prompt.unwrap_or_default(),
+                        mode: "follow".into(),
+                    }
+                    .with_attachments(files),
+                )
                 .await?
                 .id;
             if !args.json {
@@ -562,13 +613,15 @@ async fn execute(args: Args) -> Result<()> {
             prompt,
             steer,
             image,
+            ..
         } => Request::Submit {
             branch: None,
             images: attach(image)?,
             id,
-            text: prompt,
+            text: prompt.unwrap_or_default(),
             mode: if steer { "steer" } else { "follow" }.into(),
-        },
+        }
+        .with_attachments(files),
         Cmd::Shell { id, command } => Request::Submit {
             branch: None,
             images: vec![],
@@ -641,6 +694,13 @@ async fn execute(args: Args) -> Result<()> {
         _ => unreachable!(),
     };
     let reply = client.call(req).await?;
+    // The reverse reader lives on this Tokio runtime, not on the remote Host.
+    if remote
+        && let Cmd::Send { id, files, .. } = &cmd
+        && !files.file.is_empty()
+    {
+        return watch(&mut client, id.clone(), args.json).await;
+    }
     if args.json {
         println!("{}", serde_json::to_string(&reply)?);
         return Ok(());
@@ -772,4 +832,86 @@ async fn execute(args: Args) -> Result<()> {
         println!("{id}  #{}  {}", e.id, e.text.replace('\n', " "));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod attachment_cli {
+    use super::*;
+
+    #[test]
+    fn image_and_text_keep_the_legacy_request() -> Result<()> {
+        let Some(Cmd::Run {
+            files,
+            image,
+            prompt,
+            ..
+        }) = Args::try_parse_from(["cosmos", "run", "describe", "--image", "shot.png"])?.command
+        else {
+            unreachable!()
+        };
+        assert_eq!(prompt.as_deref(), Some("describe"));
+        assert_eq!(image, [std::path::PathBuf::from("shot.png")]);
+        assert!(files.select(false, false)?.is_empty());
+        assert!(Args::try_parse_from(["cosmos", "run"]).is_err());
+        assert!(
+            Args::try_parse_from(["cosmos", "send", "id", "hello", "--file-target", "local"])
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn files_are_local_references_and_targets_are_opt_in() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let p = dir.path().join("sample file.txt");
+        std::fs::write(&p, "never-inline-this")?;
+        let path = p.to_str().unwrap();
+        let Some(Cmd::Send {
+            files,
+            steer,
+            prompt,
+            ..
+        }) = Args::try_parse_from(["cosmos", "send", "id", "--steer", "--file", path])?.command
+        else {
+            unreachable!()
+        };
+        assert!(steer && prompt.is_none());
+        let refs = files.select(false, false)?;
+        assert!(refs[0].targets.is_empty());
+        assert!(files.select(true, true).is_err());
+        assert!(files.select(true, false).is_ok());
+        assert_eq!(refs[0].path, path);
+        assert!(!serde_json::to_string(&refs)?.contains("never-inline-this"));
+        let Some(Cmd::Run { files, prompt, .. }) = Args::try_parse_from([
+            "cosmos",
+            "run",
+            "inspect",
+            "--file",
+            path,
+            "--attach",
+            path,
+            "--file-target",
+            "local",
+            "--file-target",
+            "host/session",
+        ])?
+        .command
+        else {
+            unreachable!()
+        };
+        assert_eq!(prompt.as_deref(), Some("inspect"));
+        let refs = files.select(false, false)?;
+        assert_eq!(refs.len(), 2);
+        assert!(files.select(true, false).is_err());
+        assert!(refs.iter().all(|a| a.targets == ["local", "host/session"]));
+        std::fs::remove_file(p)?;
+        assert!(files.select(false, false).is_err());
+        let Some(Cmd::Run { files, .. }) =
+            Args::try_parse_from(["cosmos", "run", "--file", "relative.txt"])?.command
+        else {
+            unreachable!()
+        };
+        assert!(files.select(false, false).is_err());
+        Ok(())
+    }
 }
