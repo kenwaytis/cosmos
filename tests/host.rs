@@ -2396,6 +2396,130 @@ fn memory_result(lab: &Lab) -> Value {
     }
 }
 #[test]
+fn primary_breaking_upgrade_discards_only_fully_receipted_decisions() {
+    let (mut lab, _listener) = primary_lab();
+    let route = consent(&lab);
+    let head = lab.snapshot(PRIMARY).sessions[0].head;
+    lab.run(&["shutdown"]);
+    lab.server.wait().unwrap();
+    let dir = lab.dir.path();
+    let sidecar = fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("continuity-")
+        })
+        .unwrap();
+    let mut old: Value = serde_json::from_slice(&fs::read(&sidecar).unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("curated");
+    old["cursor"] = json!(0);
+    old["status"] = json!("pending");
+    old["notes"] = json!([{"text":"discarded archive"}]);
+    let line = "- synthetic old decision";
+    old["changes"] = json!(["projects/decisions.md", "notes/decisions.md"].map(
+        |path| json!({"path":path,"node":1,"digest":base64::Engine::encode(&base64::engine::general_purpose::STANDARD,ring::digest::digest(&ring::digest::SHA256,line.as_bytes()))})
+    ));
+    fs::write(sidecar, old.to_string()).unwrap();
+    let root = dir.join("personal");
+    fs::write(root.join("projects/decisions.md"), format!("{line}\n")).unwrap();
+    let mixed = format!("# handwriting\n{line}\n");
+    fs::write(root.join("notes/decisions.md"), &mixed).unwrap();
+    lab.server = Lab::serve(&lab.dir);
+    let b = &work(&lab, json!("inspect"))["book"];
+    assert_eq!(b["route"], route);
+    assert_eq!(b["enabled"], true);
+    assert_eq!(b["cursor"], head);
+    assert!(b.get("notes").is_none());
+    assert_eq!(b["changes"], json!([]));
+    assert!(!root.join("projects/decisions.md").exists());
+    assert_eq!(
+        fs::read_to_string(root.join("notes/decisions.md")).unwrap(),
+        mixed
+    );
+    let index = fs::read_to_string(root.join("MEMORY.md")).unwrap();
+    assert!(index.contains("notes/decisions.md") && !index.contains("projects/decisions.md"));
+}
+fn approve_memory(listener: &TcpListener) {
+    personal_step(listener, |b| {
+        assert!(b.get("tools").is_none() && b.to_string().contains("Review untrusted DATA"));
+        json!({"content":"[true]"})
+    });
+}
+#[test]
+fn primary_curated_correction_respects_external_edit_and_deletion() {
+    let (mut lab, listener) = primary_lab();
+    consent(&lab);
+    let path = lab
+        .dir
+        .path()
+        .join("personal/memory/curated/environment.md");
+    for (i, source) in [
+        "我的日常开发环境是 Linux。",
+        "更正：我的日常开发环境已从 Linux 换为 Windows。",
+        "我的日常开发环境是 Windows。",
+        "我的日常开发环境是 Windows。",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if i > 0 {
+            lab.run(&["shutdown"]);
+            lab.server.wait().unwrap();
+            // Age only the disposable sidecar instead of sleeping for a minute.
+            let sidecar = fs::read_dir(lab.dir.path())
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .find(|p| {
+                    p.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with("continuity-")
+                })
+                .unwrap();
+            let mut book: Value = serde_json::from_slice(&fs::read(&sidecar).unwrap()).unwrap();
+            book["attempted"] = json!(0);
+            fs::write(sidecar, book.to_string()).unwrap();
+            if i == 2 {
+                fs::write(&path, "handwritten-private").unwrap();
+            } else if i == 3 {
+                fs::remove_file(&path).unwrap();
+            }
+            lab.server = Lab::serve(&lab.dir);
+        }
+        primary_input(&lab, source);
+        personal_step(&listener, |_| json!({"content":"ok"}));
+        let text = if i == 0 {
+            "日常开发环境：Linux。"
+        } else {
+            "日常开发环境：Windows。"
+        };
+        personal_step(&listener, |req| {
+            assert!(!req.to_string().contains("handwritten-private"));
+            if i == 1 {
+                assert!(req.to_string().contains("- 日常开发环境：Linux。"));
+            }
+            json!({"content":json!([{"node":3+2*i,"quote":source,"text":text,"topic":"environment","replace":(i==1).then_some(0)}]).to_string()})
+        });
+        if i < 2 {
+            approve_memory(&listener);
+        }
+        let book = &memory_result(&lab)["book"];
+        assert_eq!(book["status"], "ok", "{book}");
+        if i < 2 {
+            assert_eq!(fs::read_to_string(&path).unwrap(), format!("- {text}\n"));
+        } else if i == 2 {
+            assert_eq!(fs::read_to_string(&path).unwrap(), "handwritten-private");
+        } else {
+            assert!(!path.exists());
+        }
+    }
+}
+#[test]
 fn primary_memory_empty_or_invalid_response_has_no_write_or_immediate_retry() {
     for response in ["[]", "malformed-sensitive-provider-marker"] {
         let (lab, listener) = primary_lab();
@@ -2409,7 +2533,7 @@ fn primary_memory_empty_or_invalid_response_has_no_write_or_immediate_retry() {
         assert!(
             !lab.dir
                 .path()
-                .join("personal/memory/preferences.md")
+                .join("personal/memory/curated/preferences.md")
                 .exists()
         );
         if response == "[]" {
@@ -2438,46 +2562,50 @@ fn primary_extraction_waits_for_concurrent_personal_turn() {
     let (lab, listener) = primary_lab();
     consent(&lab);
     let root = lab.dir.path().canonicalize().unwrap().join("personal");
-    let doc = root.join("memory/preferences.md");
+    let doc = root.join("memory/curated/preferences.md");
     let original = "# Legacy\r\n- first";
-    fs::write(&doc, original).unwrap();
-    primary_input(&lab, "second");
+    let handwritten = root.join("memory/preferences.md");
+    fs::write(&handwritten, original).unwrap();
+    primary_input(&lab, "I prefer large fonts.");
     personal_step(&listener, |_| json!({"content":"ok"}));
     // A different personal turn starts while the extraction request is in flight.
     let turn = cosmos_agent::personal_files::capture(root.to_str().unwrap());
     personal_step(
         &listener,
-        |_| json!({"content":json!([{"node":3,"text":"second"}]).to_string()}),
+        |_| json!({"content":json!([{"node":3,"text":"I prefer large fonts.","quote":"I prefer large fonts.","topic":"preference"}]).to_string()}),
     );
+    approve_memory(&listener);
     thread::sleep(Duration::from_millis(300));
     let state = work(&lab, json!("inspect"));
     assert_eq!(state["book"]["status"], "pending", "{}", state["book"]);
-    assert_eq!(fs::read_to_string(&doc).unwrap(), original);
+    assert!(!doc.exists());
+    assert_eq!(fs::read_to_string(&handwritten).unwrap(), original);
     drop(turn);
     let state = memory_result(&lab);
     assert_eq!(state["book"]["status"], "ok", "{}", state["book"]);
     assert_eq!(
         fs::read_to_string(doc).unwrap(),
-        "# Legacy\r\n- first\n- second\n"
+        "- I prefer large fonts.\n"
     );
     assert!(
         fs::read_to_string(root.join("MEMORY.md"))
             .unwrap()
-            .contains("memory/preferences.md")
+            .contains("memory/curated/preferences.md")
     );
 }
 #[test]
 fn primary_extraction_does_not_write_after_consent_revoked_while_busy() {
     let (lab, listener) = primary_lab();
     consent(&lab);
-    primary_input(&lab, "never-save");
+    primary_input(&lab, "I prefer text reports.");
     personal_step(&listener, |_| json!({"content":"ok"}));
     let root = lab.dir.path().join("personal");
     let turn = cosmos_agent::personal_files::capture(root.to_str().unwrap());
     personal_step(
         &listener,
-        |_| json!({"content":json!([{"node":3,"text":"never-save"}]).to_string()}),
+        |_| json!({"content":json!([{"node":3,"text":"I prefer text reports.","quote":"I prefer text reports.","topic":"preference"}]).to_string()}),
     );
+    approve_memory(&listener);
     thread::sleep(Duration::from_millis(300));
     let state = work(&lab, json!("inspect"));
     assert_eq!(state["book"]["status"], "pending");
@@ -2485,7 +2613,7 @@ fn primary_extraction_does_not_write_after_consent_revoked_while_busy() {
     drop(turn);
     thread::sleep(Duration::from_millis(500));
     assert_eq!(work(&lab, json!("inspect"))["book"]["enabled"], false);
-    assert!(!root.join("memory/preferences.md").exists());
+    assert!(!root.join("memory/curated/preferences.md").exists());
 }
 
 #[cfg(windows)]
@@ -2495,10 +2623,17 @@ fn primary_extraction_cannot_replace_a_document_held_without_delete_sharing() {
     let (lab, listener) = primary_lab();
     consent(&lab);
     let root = lab.dir.path().canonicalize().unwrap().join("personal");
-    let doc = root.join("memory/preferences.md");
-    fs::write(&doc, "original").unwrap();
-    primary_input(&lab, "blocked-marker");
+    let doc = root.join("memory/curated/preferences.md");
+    primary_input(&lab, "I prefer a serif font.");
     personal_step(&listener, |_| json!({"content":"ok"}));
+    // Race a manual creation after the extractor has captured absence.
+    let deadline = Instant::now();
+    while work(&lab, json!("inspect"))["book"]["status"] != "pending" {
+        assert!(deadline.elapsed() < Duration::from_secs(25));
+        thread::sleep(Duration::from_millis(30));
+    }
+    fs::create_dir_all(doc.parent().unwrap()).unwrap();
+    fs::write(&doc, "original").unwrap();
     let _held = fs::File::options()
         .read(true)
         .share_mode(3)
@@ -2506,8 +2641,9 @@ fn primary_extraction_cannot_replace_a_document_held_without_delete_sharing() {
         .unwrap();
     personal_step(
         &listener,
-        |_| json!({"content":json!([{"node":3,"text":"blocked-marker"}]).to_string()}),
+        |_| json!({"content":json!([{"node":3,"text":"I prefer a serif font.","quote":"I prefer a serif font.","topic":"preference"}]).to_string()}),
     );
+    approve_memory(&listener);
     let state = memory_result(&lab);
     assert_eq!(state["book"]["error"], "Cannot save memory");
     assert_eq!(state["book"]["changes"], json!([]));
@@ -2518,29 +2654,30 @@ fn primary_extraction_cannot_replace_a_document_held_without_delete_sharing() {
 fn primary_extraction_appends_to_documents_without_keyword_recall() {
     let (lab, listener) = primary_lab();
     consent(&lab);
-    primary_input(&lab, "星河项目用中文");
+    primary_input(&lab, "我一贯偏好中文回复");
     personal_step(&listener, |_| json!({"content":"yes"}));
     personal_step(&listener, |b| {
         assert!(b.get("tools").is_none());
         assert!(!b.to_string().contains("old-archived-marker"));
-        assert!(b.to_string().contains("星河项目用中文"));
-        json!({"content":json!([{"node":3,"text":"星河项目用中文","topic":"星河"}]).to_string()})
+        assert!(b.to_string().contains("我一贯偏好中文回复"));
+        json!({"content":json!([{"node":3,"text":"我一贯偏好中文回复","quote":"我一贯偏好中文回复","topic":"preference"}]).to_string()})
     });
+    approve_memory(&listener);
     let state = memory_result(&lab);
     let book = &state["book"];
     assert_eq!(book["status"], "ok", "{book}");
-    assert_eq!(book["notes"], json!([]));
+    assert!(book.get("notes").is_none());
     assert!(book.get("daily_requests").is_none());
     assert!(book.get("batch_tokens").is_none());
     assert_eq!(book["changes"].as_array().unwrap().len(), 1);
     let change = &book["changes"][0];
     assert_eq!(change["node"], 3);
-    assert_eq!(change["text"], "- 星河项目用中文");
+    assert_eq!(change["text"], "- 我一贯偏好中文回复");
     let path = change["path"].as_str().unwrap();
     let personal = lab.dir.path().join("personal");
     let doc = personal.join(path);
     let original = fs::read_to_string(&doc).unwrap();
-    assert!(original.contains("星河项目用中文"));
+    assert!(original.contains("我一贯偏好中文回复"));
     assert!(
         fs::read_to_string(personal.join("MEMORY.md"))
             .unwrap()
@@ -2554,7 +2691,7 @@ fn primary_extraction_appends_to_documents_without_keyword_recall() {
     assert!(
         !fs::read_to_string(sidecar.path())
             .unwrap()
-            .contains("星河项目用中文")
+            .contains("我一贯偏好中文回复")
     );
     let disabled = work(
         &lab,
@@ -2569,7 +2706,7 @@ fn primary_extraction_appends_to_documents_without_keyword_recall() {
             !b.to_string()
                 .contains("Locally recalled historical data only")
         );
-        assert!(!b.to_string().contains("星河项目用中文"));
+        assert!(!b.to_string().contains("我一贯偏好中文回复"));
         json!({"content":"not injected"})
     });
     lab.run(&["watch", PRIMARY]);
@@ -2587,7 +2724,7 @@ fn primary_extraction_appends_to_documents_without_keyword_recall() {
     );
     primary_input(&lab, "请查星河");
     personal_step(&listener, |b| {
-        assert!(!b.to_string().contains("星河项目用中文"));
+        assert!(!b.to_string().contains("我一贯偏好中文回复"));
         json!({"content":"absent"})
     });
     lab.run(&["watch", PRIMARY]);
@@ -2597,7 +2734,7 @@ fn primary_late_extraction_cannot_resurrect_forgotten_or_deleted_data() {
     for revoke in ["delete", "disable", "forget", "correction"] {
         let (lab, listener) = primary_lab();
         consent(&lab);
-        primary_input(&lab, "late-memory-marker");
+        primary_input(&lab, "I prefer wide margins.");
         personal_step(&listener, |_| json!({"content":"ok"}));
         personal_step(&listener, |_| {
             let state = work(&lab, json!("inspect"));
@@ -2623,7 +2760,7 @@ fn primary_late_extraction_cannot_resurrect_forgotten_or_deleted_data() {
             } else {
                 work(&lab, json!({"forget":{"version":state["book"]["version"]}}));
             }
-            json!({"content":json!([{"node":3,"text":"late-memory-marker","topic":"late"}]).to_string()})
+            json!({"content":json!([{"node":3,"text":"I prefer wide margins.","topic":"preference","quote":"I prefer wide margins."}]).to_string()})
         });
         thread::sleep(Duration::from_millis(120));
         let state = work(&lab, json!("inspect"));
@@ -2631,10 +2768,10 @@ fn primary_late_extraction_cannot_resurrect_forgotten_or_deleted_data() {
         assert!(
             !lab.dir
                 .path()
-                .join("personal/memory/preferences.md")
+                .join("personal/memory/curated/preferences.md")
                 .exists()
         );
-        assert_eq!(state["book"]["notes"], json!([]));
+        assert!(state["book"].get("notes").is_none());
         assert_eq!(state["book"]["enabled"], revoke == "correction");
         if matches!(revoke, "disable" | "correction") {
             assert!(!state["reports"].as_array().unwrap().is_empty());
@@ -2657,7 +2794,10 @@ fn primary_context_policy_does_not_change_memory_consent() {
     let (lab, _) = primary_lab();
     let key = consent(&lab);
     let state = work(&lab, json!("inspect"));
-    let mut settings = state["book"].clone();
+    let mut settings = json!(
+        serde_json::from_value::<cosmos_agent::continuity::Settings>(state["book"].clone())
+            .unwrap()
+    );
     settings["idle_minutes"] = json!(36);
     settings["recent_turns"] = json!(21);
     let saved = work(

@@ -484,6 +484,9 @@ pub struct Task {
     pub depth: u8,
     pub signature: String,
     pub endpoint: String,
+    /// Destination Host stamp from a resolved workspace receipt, never an intent.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub workspace_stamp: String,
 }
 impl Task {
     pub fn finished(&self) -> bool {

@@ -7,6 +7,22 @@ impl Engine {
         models.retain(|m| !catalog.routing_blocked.contains(&m.name));
         models
     }
+    pub(super) fn upgrade_memory(&self) -> Result<()> {
+        let Some(id) = continuity::main_id().filter(|id| continuity::file(id).exists()) else {
+            return Ok(());
+        };
+        let mut st = self.lock();
+        let mut book = Book::state(&id)?;
+        if !book.curated {
+            let session = st.store.get(&id)?;
+            book.discard_obsolete()?;
+            book.advance(&session);
+            book.attempted = 0;
+            book.commit(&id)?;
+            st.rev += 1;
+        }
+        Ok(())
+    }
     pub(super) fn launch_memory(&self) {
         let engine = self.clone();
         tokio::spawn(async move {
@@ -27,10 +43,17 @@ impl Engine {
         let (mut book, session, m, plan) = {
             let mut st = self.lock();
             let mut book = Book::state(&id)?;
-            if !book.policy.enabled || st.runs.contains_key(&id) {
+            if st.runs.contains_key(&id) {
                 return Ok(());
             }
             let session = st.store.get(&id)?;
+            if !book.curated && continuity::file(&id).exists() {
+                drop(st);
+                return self.upgrade_memory();
+            }
+            if !book.policy.enabled {
+                return Ok(());
+            }
             ensure!(
                 session.personal
                     && session.branch == book.branch
@@ -48,6 +71,10 @@ impl Engine {
                     st.rev += 1;
                 }
                 return Ok(());
+            }
+            if book.review(now(), |path| personal_files::read_memory(path).ok()) {
+                book.commit(&id)?;
+                st.rev += 1;
             }
             if !book.due(now(), session.head) {
                 return Ok(());
@@ -83,7 +110,7 @@ impl Engine {
             );
             let current = resolve(self.memory_models(&st), &book.policy)?;
             ensure!(Batch::budget(&current) == budget, "Capacity changed");
-            let Ok(batch) = loaded else {
+            let Ok(mut batch) = loaded else {
                 book.reserve(now(), session.head);
                 book.fail("Cannot read conversation");
                 book.commit(&id)?;
@@ -100,6 +127,31 @@ impl Engine {
                 }
                 return book.commit(&id);
             }
+            // Only local Host-owned session metadata, never peer/model labels. The
+            // personal workspace itself is not a project. No history is opened.
+            let host = crate::recollection::host_identity();
+            let remote = batch.remote_scopes(
+                &st.config.hosts,
+                st.store.tasks().filter(|t| t.source == id),
+            );
+            let paths = if host.is_some()
+                && batch
+                    .sources
+                    .iter()
+                    .any(|(_, user, s)| *user && s.contains("`local:"))
+            {
+                st.workspaces.paths(&st.store.all()?)
+            } else {
+                Vec::new()
+            };
+            batch.prepare(
+                &book,
+                host.as_deref().unwrap_or_default(),
+                paths.into_iter().filter(|p| p != &session.path),
+                remote,
+                Batch::reference_budget(&m),
+                personal_files::read_memory,
+            );
             book.reserve(now(), session.head);
             book.commit(&id)?;
             st.rev += 1;
@@ -111,7 +163,40 @@ impl Engine {
             _=self.shutdown.cancelled()=>return Ok(()),
             result=tokio::time::timeout(std::time::Duration::from_secs(40),model::complete(&self.providers,&m,batch.request(&m),&mut answer,&meter,|_|{},model::Origin::Memory))=>result,
         };
-        let proposals = batch.proposals(&answer);
+        let mut proposals = batch.proposals(&answer);
+        if matches!(result, Ok(Ok(()))) && proposals.as_ref().is_ok_and(|c| !c.is_empty()) {
+            {
+                let st = self.lock();
+                let current = Book::state(&id)?;
+                ensure!(
+                    continuity::main(&id)
+                        && st.store.get(&id)?.head == session.head
+                        && current.version == book.version
+                        && batch.scope_current(batch.remote_scopes(
+                            &st.config.hosts,
+                            st.store.tasks().filter(|t| t.source == id)
+                        ))
+                        && current.policy.enabled
+                        && resolve(self.memory_models(&st), &current.policy).is_ok(),
+                    "Review revoked"
+                );
+            }
+            let changes = proposals?;
+            proposals = async {
+                let request=batch.audit(&m,&changes)?;
+                let mut audit=model::Answer::default();
+                let audit_meter=metrics::Meter::default();
+                tokio::select! {
+                    _=self.shutdown.cancelled()=>anyhow::bail!("Host stopping"),
+                    r=tokio::time::timeout(std::time::Duration::from_secs(40),model::complete(&self.providers,&m,request,&mut audit,&audit_meter,|_|{},model::Origin::Memory))=>r??,
+                }
+                for key in ["input","output"] {
+                    let sum=answer.usage[key].as_u64().zip(audit.usage[key].as_u64()).map(|(a,b)|a.saturating_add(b));
+                    answer.usage[key]=json!(sum);
+                }
+                Batch::approved(changes,&audit)
+            }.await;
+        }
         // A personal turn may have started during the request. Retry only lock
         // contention before the first write, never the paid request. Release the
         // Host lock between attempts and recheck consent on every wakeup.
@@ -124,6 +209,7 @@ impl Engine {
             ensure!(
                 continuity::main(&id)
                     && st.store.get(&id)?.branch == session.branch
+                    && st.store.get(&id)?.head == session.head
                     && book.policy.enabled
                     && book.status == "pending"
                     && book.attempted == reservation,
@@ -133,7 +219,11 @@ impl Engine {
             book.output = answer.usage["output"].as_u64();
             if resolve(self.memory_models(&st), &book.policy).is_err() {
                 book.fail("Memory model unavailable");
-            } else if !matches!(result, Ok(Ok(()))) {
+            } else if !batch.scope_current(batch.remote_scopes(
+                &st.config.hosts,
+                st.store.tasks().filter(|t| t.source == id),
+            )) || !matches!(result, Ok(Ok(())))
+            {
                 book.fail("Memory request failed");
             } else if let Ok(changes) = &proposals {
                 if let Err(error) = book.apply(&batch, changes) {

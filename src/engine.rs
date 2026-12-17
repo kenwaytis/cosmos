@@ -301,6 +301,9 @@ impl Engine {
         };
         engine.launch_links();
         engine.launch_tasks();
+        // Establish the upgrade watermark before admitting new user turns. A busy
+        // workspace is retried by the idle scheduler; never block Host startup.
+        let _ = engine.upgrade_memory();
         engine.launch_memory();
         // A conversation may have crossed the idle deadline while offline.
         let resumed = engine.clone();

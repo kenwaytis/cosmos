@@ -390,39 +390,29 @@ fn update(root: &Path, path: &str, expected: Option<&str>, text: Option<&str>) -
     store(root, path, expected, path, text)
 }
 
-/// Append a complete entry once. The lock spans read, deduplication, backup
-/// and replacement; an unreadable document is never treated as empty.
-pub fn append_memory(path: &str, text: &str) -> Result<Option<String>> {
-    append(&workspace()?, path, text)
+/// No filename heuristic: every byte must be a plain LF-terminated bullet in
+/// the exact order of the old Host's successful append receipts. Incomplete
+/// provenance, mixed text and external changes all fail closed.
+fn obsolete_matches(text: &str, digests: &[String]) -> bool {
+    !digests.is_empty()
+        && text.ends_with('\n')
+        && !text.contains('\r')
+        && text.lines().all(|l| l.starts_with("- "))
+        && text.lines().map(fingerprint).eq(digests.iter().cloned())
 }
-
-fn append(root: &Path, path: &str, text: &str) -> Result<Option<String>> {
-    let rel = relative(path)?;
-    let text = text.trim();
-    ensure!(
-        path != index::NAME && !text.is_empty() && text.len() <= MAX_FILE,
-        "invalid memory entry"
-    );
-    let _lock = lock(root, true)?;
-    let mut next = String::new();
-    let mut expected = None;
-    if unlinked(root, rel) {
-        let current = load(root, path)?;
-        next = current.text;
-        let lines = next.replace("\r\n", "\n");
-        if format!("\n{lines}\n").contains(&format!("\n{}\n", text.replace("\r\n", "\n"))) {
-            return Ok(None);
-        }
-        expected = Some(current.fingerprint);
-        if !next.is_empty() && !next.ends_with('\n') {
-            next.push('\n');
+pub(crate) fn discard_obsolete(receipts: &BTreeMap<String, Vec<String>>) -> Result<()> {
+    let root = root()?;
+    let _lock = lock(&root, true)?;
+    for path in ["notes/decisions.md", "projects/decisions.md"] {
+        if let Some(hashes) = receipts.get(path)
+            && let Ok(file) = load(&root, path)
+            && obsolete_matches(&file.text, hashes)
+        {
+            apply(&root, Path::new(path), Some(&file.fingerprint), None, true)?;
         }
     }
-    next.push_str(text);
-    next.push('\n');
-    store(root, path, expected.as_deref(), path, Some(&next)).map(Some)
+    index::sync(&root)
 }
-
 pub fn move_memory(path: &str, expected: &str, new_path: &str, text: &str) -> Result<String> {
     let root = root()?;
     let _lock = lock(&root, true)?;
@@ -591,27 +581,19 @@ mod tests {
     }
 
     #[test]
-    fn append_preserves_original_and_deduplicates_whole_entries() -> Result<()> {
-        let profile = tempfile::tempdir()?;
-        let root = profile.path().join("personal");
-        initialize(&root)?;
-        let path = "memory/preferences.md";
-        assert!(append(&root, index::NAME, "not here").is_err());
-        assert!(append(&root, path, "  ").is_err());
-        assert!(append(&root, path, "- 第一条")?.is_some());
-        assert!(append(&root, path, "- 第一条\n")?.is_none());
-        let original = "# Core\r\n- 第一条\r\n- ab";
-        fs::write(root.join(path), original)?;
-        assert!(append(&root, path, "- 第一条")?.is_none());
-        let turn = capture(root.to_str().unwrap());
-        assert!(append(&root, path, "- a").is_err());
-        drop(turn);
-        let key = append(&root, path, "- a")?.unwrap();
-        assert_eq!(load(&root, path)?.text, format!("{original}\n- a\n"));
-        assert!(append(&root, path, &"x".repeat(MAX_FILE)).is_err());
-        revert(&root, &key, true)?;
-        assert_eq!(load(&root, path)?.text, original);
-        Ok(())
+    fn obsolete_cleanup_requires_complete_receipt_coverage() {
+        let hashes = vec![fingerprint("- old")];
+        assert!(obsolete_matches("- old\n", &hashes));
+        for text in [
+            "- old",
+            "- old\r\n",
+            "handwritten\n- old\n",
+            "- edited\n",
+            "- old\n- old\n",
+        ] {
+            assert!(!obsolete_matches(text, &hashes));
+        }
+        assert!(!obsolete_matches("- old\n", &[]));
     }
 
     #[test]
@@ -820,8 +802,6 @@ mod tests {
             assert!(update(&root, path, Some(&fingerprint("private")), None).is_err());
         }
         assert!(update(&root, "memory/linked/new.md", None, Some("new")).is_err());
-        assert!(append(&root, "notes/sym.md", "unsafe").is_err());
-        assert!(append(&root, "memory/linked/new.md", "unsafe").is_err());
         assert!(create_folder(&root, "memory/linked/escape").is_err());
         assert!(remove_folder(&root, "memory/linked").is_err());
         assert!(rename_folder(&root, "memory/linked", "escape").is_err());

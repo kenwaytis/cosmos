@@ -61,6 +61,10 @@ impl State {
     fn receipt(&self, id: &str, key: &str) -> Result<Task> {
         let s = self.developer(id)?;
         let mut t = self.store.receipt(id, key).context("No such delivery")?;
+        t.workspace_stamp = crate::recollection::host_identity()
+            .filter(|_| std::path::Path::new(&s.path).is_absolute())
+            .map(|h| context::fingerprint(&json!([h, s.path]).to_string()))
+            .unwrap_or_default();
         t.path = s.path;
         t.session = s.id;
         if !t.finished() && self.runs.get(id).is_some_and(|r| r.waiting.is_some()) {

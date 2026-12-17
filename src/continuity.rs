@@ -384,11 +384,6 @@ pub enum Control {
         version: String,
         consent: bool,
     },
-    Edit {
-        key: String,
-        text: Option<String>,
-        version: String,
-    },
     Forget {
         version: String,
     },
@@ -396,21 +391,18 @@ pub enum Control {
     Reset,
 }
 
-// Backward compatibility on disk must not turn an older client's capped
-// consent into permission for an uncapped, document-writing extractor.
+// Disk settings are flattened with other fields, but wire consent must cover
+// exactly the controls this Host understands (no silently ignored limits).
 fn incoming_settings<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Settings, D::Error> {
     use serde::de::Error;
-    let value = Value::deserialize(d)?;
-    if value["enabled"] == true
-        && ["daily_requests", "batch_tokens", "recall"]
-            .iter()
-            .any(|k| value.get(*k).is_some())
+    let v = Value::deserialize(d)?;
+    let known = json!(Settings::default());
+    if v.as_object()
+        .is_none_or(|obj| obj.keys().any(|k| known.get(k).is_none()))
     {
-        return Err(D::Error::custom(
-            "Update Desktop and confirm document memory settings",
-        ));
+        return Err(D::Error::custom("Unknown settings; update Desktop"));
     }
-    serde_json::from_value(value).map_err(D::Error::custom)
+    serde_json::from_value(v).map_err(D::Error::custom)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

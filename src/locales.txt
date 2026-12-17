@@ -1036,7 +1036,7 @@ Cleared short-term context will not be reintroduced automatically.|刚重置的�
 Confirm reset|确认重置|確認重設|リセットを確定
 Context reset. System instructions and long-term memory were kept.|已重置上下文，保留系统指令和长期记忆。|已重設上下文，保留系統指令和長期記憶。|コンテキストをリセットし、システム指示と長期記憶を残しました。
 Memory preferences|记忆偏好|記憶偏好|記憶の設定
-Cosmos remembers your preferences, important information and decisions from everyday conversations.|Cosmos 会从日常交流中主动记住你的偏好、重要信息和决定。|Cosmos 會從日常交流中主動記住你的偏好、重要資訊和決定。|Cosmos は日常の会話から好み、重要な情報や決定事項を記憶します。
+Save only lasting preferences, environment, lessons and clearly scoped project facts. Most turns need no memory.|仅保存长期偏好、环境、经验和归属明确的项目事实。多数轮次无需记忆。|僅保存長期偏好、環境、經驗及歸屬明確的專案事實。多數輪次無須記憶。|長期的な好み・環境・教訓と、対象が明確なプロジェクトの事実だけを保存します。通常は保存しません。
 When off, you can still say “Please remember this.”|关闭时，你仍可以直接说“请记住这件事”。|關閉時，你仍可以直接說「請記住這件事」。|オフでも「これを覚えて」と直接頼めます。
 Active memory settings|主动记忆设置|主動記憶設定|自動記憶の設定
 Enable active memory?|开启主动记忆？|開啟主動記憶？|自動記憶を有効にしますか？
@@ -1045,7 +1045,7 @@ Send to {destination}|发送至 {destination}|傳送至 {destination}|送信先�
 Thinking intensity|思考强度|思考強度|思考の強度
 Organization frequency|整理频率|整理頻率|整理の頻度
 Only runs for new conversations. The selected interval is the minimum time between calls.|仅在有新对话时整理，所选时间为两次调用的最短间隔。|僅在有新對話時整理，所選時間為兩次呼叫的最短間隔。|新しい会話がある場合のみ整理します。選択した時間は呼び出しの最短間隔です。
-Only new messages after activation, excluding temporary chats. Excerpts go to the selected model and may incur charges. Turning this off keeps existing memories.|仅处理开启后的新消息，不含临时对话。消息摘录会发送至所选模型，可能产生费用。关闭后保留已有记忆。|僅處理開啟後的新訊息，不含臨時對話。訊息摘錄會傳送至所選模型，可能產生費用。關閉後保留已有記憶。|有効化後の新しいメッセージのみ処理し、一時チャットは除外します。抜粋が選択したモデルに送られ、料金が発生する場合があります。オフにしても既存の記憶は残ります。
+New main-chat excerpts and relevant automatically managed memories go to the selected model and may incur charges (one extraction plus one review if there are candidates). Temporary chats and handwritten documents are excluded. Turning this off keeps documents.|主对话新摘录和相关自动管理的记忆会发往所选模型，可能产生费用（每批一次提取，有候选再复核一次）。不含临时对话和手写文档。关闭后保留文档。|主對話新摘錄和相關自動管理的記憶會傳送至所選模型，可能產生費用（每批一次提取，有候選再複核一次）。不含臨時對話和手寫文件。關閉後保留文件。|メイン会話の新しい抜粋と関連する自動管理の記憶を選択したモデルに送り、料金が発生する場合があります（抽出1回、候補があれば確認1回）。一時チャットや手書き文書は対象外です。オフにしても文書は残ります。
 Enable|确认开启|確認開啟|有効にする
 Updated 1 memory|已更新 1 条记忆|已更新 1 則記憶|メモリを 1 件更新しました
 Context usage will appear after the first message.|发送第一条消息后，这里会显示上下文用量。|傳送第一則訊息後，這裡會顯示上下文用量。|最初のメッセージを送るとコンテキスト使用量が表示されます。
@@ -1091,3 +1091,4 @@ Attachment source offline, expired or disconnected; select it again|附件源离
 SSH Host changed or restarted; reconnect and select files again|SSH Host 已更改或重启，请重连并重新选择文件|SSH Host 已變更或重新啟動，請重連並重新選取檔案|SSH Host が変更または再起動されました。再接続してファイルを選び直してください
 Delegation access|委派授权|委派授權|委任の許可
 Specific project sessions|限定项目会话|限定專案工作階段|特定のプロジェクトセッション
+Review suggested|建议人工核查|建議人工核查|手動での確認を推奨

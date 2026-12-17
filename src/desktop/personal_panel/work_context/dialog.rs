@@ -174,7 +174,7 @@ fn preferences(w: &Work, v: &View, cx: &Context<Desk>) -> Div {
     }
     let interval =
         "Only runs for new conversations. The selected interval is the minimum time between calls.";
-    let terms = "Only new messages after activation, excluding temporary chats. Excerpts go to the selected model and may incur charges. Turning this off keeps existing memories.";
+    let terms = "New main-chat excerpts and relevant automatically managed memories go to the selected model and may incur charges (one extraction plus one review if there are candidates). Temporary chats and handwritten documents are excluded. Turning this off keeps documents.";
     body.child(small(tr(interval), p).mt(px(4.)))
         .child(note(terms, p))
 }

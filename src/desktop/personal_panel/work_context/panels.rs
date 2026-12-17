@@ -426,7 +426,7 @@ impl Desk {
                 p,
             ));
         }
-        let help = "Cosmos remembers your preferences, important information and decisions from everyday conversations.";
+        let help = "Save only lasting preferences, environment, lessons and clearly scoped project facts. Most turns need no memory.";
         let heading = row()
             .gap_2()
             .text_color(p.accent.text)
@@ -439,6 +439,21 @@ impl Desk {
             .gap(px(4.))
             .child(heading)
             .child(small(tr(help), p))
+            .when(s.enabled && !v.book.review_paths.is_empty(), |d| {
+                d.child(small(
+                    format!(
+                        "{}: {}",
+                        tr("Review suggested"),
+                        v.book
+                            .review_paths
+                            .iter()
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                    p,
+                ))
+            })
             .child(slot);
         body.child(
             card(p)

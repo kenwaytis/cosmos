@@ -30,7 +30,7 @@ Compare the archive hash with [SHA256SUMS](https://github.com/kenwaytis/cosmos/r
 
 - Switch between Cosmos and Engineering without losing your place. Open the workbench to check live sessions and follow task receipts. Search the main timeline or start a temporary chat.
 - Use the searchable **Model center** to configure profiles, including multiple profiles for a single provider model. Set independent Cosmos and executor defaults, or pin a choice for one conversation.
-- **Memory** manages the Markdown files shared with Cosmos. Active memory is optional, off by default, and sends new excerpts to the model you confirm. Charges may apply. [Memory and privacy](docs/recollection.md)
+- **Memory** manages the Markdown files shared with Cosmos. Active memory is optional, off by default, and sends new main-chat excerpts plus bounded, relevant auto-managed entries to the model you confirm. It may save nothing; a one-off request is not a preference or standing permission. The curated format does not import old Decisions or replay old history. A nonempty candidate batch can incur a second review request. [Memory and privacy](docs/recollection.md)
 - **Context** shows current utilization and handoffs. Local idle organization is on by default at 75% after five idle minutes. [How checkpoints work](docs/epochs.md)
 - **Usage** shows local request counts, tokens, weighted cache hit rates, model comparisons and per-request diagnostics, not prices. [Prefix stability and reported usage](docs/prefix.md)
 

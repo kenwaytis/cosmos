@@ -45,7 +45,17 @@ impl Engine {
                         );
                     }
                     let mut book = Book::state(&id)?;
-                    if book.policy.enabled {
+                    let touched = if let Control::ReplaceMarkdown {
+                        ref path,
+                        ref destination,
+                        ..
+                    } = action
+                    {
+                        book.relinquish(path) | book.relinquish(destination)
+                    } else {
+                        false
+                    };
+                    if book.policy.enabled || touched {
                         book.advance(&s);
                         book.commit(&id)?;
                     }
@@ -87,16 +97,7 @@ impl Engine {
                     metrics::clear_prefix(&id)?;
                     book.advance(s);
                 }
-                let sources = book
-                    .notes
-                    .iter()
-                    .filter(|n| original.text.contains(&n.text))
-                    .flat_map(|n| n.sources.iter().copied())
-                    .collect::<std::collections::HashSet<_>>();
-                book.notes.retain(|n| {
-                    !original.text.contains(&n.text)
-                        && !n.sources.iter().any(|source| sources.contains(source))
-                });
+                book.relinquish(&path);
                 book.commit(&id)?;
                 let key = personal_files::delete_memory(&path, &fingerprint)?;
                 if let Some(s) = s {
@@ -152,7 +153,7 @@ impl Engine {
                 book.commit(&id)?;
                 st.config_epoch += 1;
             }
-            Control::Edit { .. } | Control::Forget { .. } => {
+            Control::Forget { version } => {
                 let mut st = self.lock();
                 let session = st.store.get(&id)?;
                 ensure!(
@@ -163,18 +164,9 @@ impl Engine {
                     "Wait for this turn to finish"
                 );
                 let mut book = Book::load(&id)?;
-                match action {
-                    Control::Edit { key, text, version } => {
-                        ensure!(book.version == version, "Reload first");
-                        book.edit(&key, text)?;
-                    }
-                    Control::Forget { version } => {
-                        ensure!(book.version == version, "Reload first");
-                        book.notes.clear();
-                        book.policy.enabled = false;
-                    }
-                    _ => unreachable!(),
-                }
+                ensure!(book.version == version, "Reload first");
+                book.forget_managed();
+                book.policy.enabled = false;
                 let fresh =
                     context::Initialization::primary(&session.path, &st.config.instructions);
                 let epoch =
