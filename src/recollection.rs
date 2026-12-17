@@ -1296,8 +1296,9 @@ mod tests {
         let rows = [
             "写评审意见，大家得先看得出你想说什么。",
             "说完结论还得交代为什么这样想，这是长期原则。",
-            "另外，有异议的意见也要留档。",
+            "另外，有人不同意的，要另外找个地方存下来。",
             "更正：分歧不用单独归档，跟着答复保存。",
+            "我们写意见好像是先交代理由再说结论？",
         ]
         .map(|s| format!("{marker} {s}"));
         let mut batch = Batch::new(
@@ -1320,13 +1321,19 @@ mod tests {
         );
         let mut make = |p: Value, verdict: bool| -> Result<Option<String>> {
             let mut a = model::Answer::default();
+            let node = p["node"].as_u64().unwrap() as usize;
+            let start = if node == 1 { 0 } else { node - 1 };
+            let end = if node == 1 { 2 } else { node };
+            batch.sources = (start..end)
+                .map(|i| ((i + 1) as i64, true, rows[i].clone()))
+                .collect();
             a.text = json!([p]).to_string();
             let proposed = batch.proposals(&a)?;
             if proposed.is_empty() {
                 return Ok(None);
             }
             let req = batch.audit(&Config::parse(TEMPLATE)?.models.remove(0), &proposed)?;
-            assert!(req.get("tools").is_none() && req.to_string().contains(&rows[0]));
+            assert!(req.get("tools").is_none() && req.to_string().contains(&rows[start]));
             a.text = json!([verdict]).to_string();
             let approved = Batch::approved(proposed, &a)?;
             let Some(c) = approved.first() else {
@@ -1366,6 +1373,8 @@ mod tests {
             make(fix, true)?,
             Some(format!("- {principle}；分歧随答复留存"))
         );
+        let conflict = json!({"node":5,"quote":rows[4],"topic":"project","text":"评审先解释理由，最后给出结论"});
+        assert!(make(conflict, false)?.is_none());
         Ok(())
     }
     #[test]
