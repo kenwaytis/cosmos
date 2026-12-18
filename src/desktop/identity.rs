@@ -118,7 +118,7 @@ impl Identity {
             i.main_id = d.session.id.clone();
         } else {
             i.main_id = uuid::Uuid::new_v4().simple().to_string();
-            i.greeting_version = 1;
+            i.greeting_version = u32::from(data.sessions.is_empty());
         }
         i
     }
@@ -263,9 +263,22 @@ impl Desk {
             }
         }
     }
+    pub fn main_chat(&self) -> bool {
+        self.personal() && self.identity.main_id == self.id
+    }
+    pub fn dismiss_guide(&mut self) {
+        if self.welcome() {
+            let id = self.id.clone();
+            self.edit_identity(|i| {
+                if i.main_id == id {
+                    i.greeting_version = 0;
+                }
+            });
+        }
+        self.guide_open = false;
+    }
     pub fn welcome(&self) -> bool {
-        self.personal()
-            && self.identity.main_id == self.id
+        self.main_chat()
             && self.identity.phase == Phase::Reserved
             && self.identity.greeting_version == 1
             && self.blank().is_some_and(|d| d.sent.is_none())
@@ -300,6 +313,25 @@ mod tests {
             &Host::default(),
             last,
         )
+    }
+    #[test]
+    fn guide_skip_is_durable_and_does_not_create_another_draft() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        let mut i = sync(dir, &[], "")?;
+        assert_eq!(i.greeting_version, 1);
+        let before = std::fs::read(dir.join("drafts.json"))?;
+        i.greeting_version = 0;
+        i.save(dir)?;
+        let reloaded = sync(dir, &[], "")?;
+        assert_eq!(reloaded.greeting_version, 0);
+        assert_eq!(reloaded.main_id, i.main_id);
+        assert_eq!(before, std::fs::read(dir.join("drafts.json"))?);
+        let mut old = snapshot(&["old-project"]);
+        old.sessions[0].personal = false;
+        let chosen = Identity::choose(&old, &Drafts::default(), &Host::default(), "");
+        assert_eq!(chosen.greeting_version, 0);
+        Ok(())
     }
     #[test]
     fn legacy_binding_does_not_track_activity_or_touch_history() -> Result<()> {

@@ -713,7 +713,6 @@ Reply preference|回复偏好|回覆偏好|返信のスタイル
 Back to Cosmos|返回 Cosmos|返回 Cosmos|Cosmos に戻る
 Open Cosmos folder|打开 Cosmos 文件夹|開啟 Cosmos 資料夾|Cosmos フォルダーを開く
 Hi, I'm {name}.|嗨，我是 {name}。|嗨，我是 {name}。|こんにちは、{name} です。
-Tell me what's on your mind. I can also bring in the agents in your projects to help make things happen.|以后有什么想法都可以直接跟我聊。你也可以让我去找项目里的 Agent，一起把事情做出来。|以後有什麼想法都可以直接跟我聊。你也可以讓我去找專案裡的 Agent，一起把事情做出來。|思いついたことは何でも気軽に話してください。プロジェクトのエージェントと一緒に形にすることもできます。
 Message {name}…|发消息给 {name}…|傳訊息給 {name}…|{name} にメッセージ…
 Cosmos can automatically coordinate work on this Host.|Cosmos 可以自动协调此 Host 上的工作。|Cosmos 可以自動協調此 Host 上的工作。|Cosmos はこのホストで作業を自動的に調整できます。
 Personal memory is busy; retry after the current turn|记忆正在使用中，请等本轮结束后重试|記憶使用中，請在本輪結束後重試|メモリは使用中です。現在のターンの終了後に再試行してください
@@ -1122,3 +1121,24 @@ Waiting for local tasks|等待本机任务完成|等待本機工作完成|ロー
 Update local Host|更新本机 Host|更新本機 Host|ローカル Host を更新
 Check failed|检查失败|檢查失敗|確認に失敗しました
 Desktop|桌面端|桌面端|デスクトップ
+Getting started|新手指引|新手指引|はじめに
+Skip|跳过|略過|スキップ
+Tell me what you want to do. We can chat without picking a project. When code needs to change, I’ll coordinate a Coding Agent and bring the results back here.|先告诉我你想做什么。我们可以直接聊，不用先选项目。需要动代码时，我会协调 Coding Agent，把结果带回这里。|先告訴我你想做什麼。我們可以直接聊，不用先選專案。需要改程式碼時，我會協調 Coding Agent，把結果帶回這裡。|まず、やりたいことを教えてください。プロジェクトを選ばずに話せます。コードの変更が必要なら、私が Coding Agent と連携し、結果をここに持ち帰ります。
+What should we start with?|想先试试什么？|想先試試什麼？|何から始めましょうか？
+Pick an example to edit, then send it when you’re ready.|点选示例填入输入框，改好后再发送。|點選範例填入輸入框，修改後再傳送。|例を選ぶと入力欄に入ります。編集してから送信してください。
+Plan a quick dinner|安排一顿快手晚餐|安排一頓簡單的晚餐|手早く作れる夕食を考える
+Plan a vegetarian dinner for two in 30 minutes. Give me a shopping list and a cooking timeline.|帮我安排一顿 30 分钟能做好的双人素食晚餐，列出采购清单和烹饪时间表。|幫我安排一頓 30 分鐘能做好的雙人素食晚餐，列出採購清單和烹飪時間表。|30 分で作れる 2 人分のベジタリアンの夕食を考えて、買い物リストと調理の段取りを教えて。
+Explore an unfamiliar project · read only|只读梳理陌生项目|唯讀梳理陌生專案|初めてのプロジェクトを読み取り専用で調べる
+Ask which project to inspect first. Read only: don’t change files or run commands. Explain how to get started, list the key files and tell me what each one does.|先问我想看哪个项目。请只读梳理，不改文件、不运行命令。给我启动步骤，列出关键文件并说明它们的作用。|先問我想看哪個專案。請唯讀梳理，不改檔案、不執行指令。給我啟動步驟，列出關鍵檔案並說明其作用。|まず調べるプロジェクトを聞いて。読み取りのみで、ファイル変更やコマンド実行はしないで。起動手順と主要ファイルの役割を教えて。
+Optional|可选|選用|任意
+Choose an available model for this chat|为当前对话选择可用模型|為目前對話選擇可用模型|このチャットで使えるモデルを選択
+The current model isn’t available. Changing it won’t configure a Coding Agent.|当前模型不可用。切换对话模型不会配置 Coding Agent。|目前模型無法使用。切換對話模型不會設定 Coding Agent。|現在のモデルは使えません。切り替えても Coding Agent は設定されません。
+Connect my chat model|连接我的对话模型|連接我的對話模型|私のチャットモデルに接続
+This is separate from the Coding Agent. Use settings, not chat, for credentials. API usage is billed separately from a ChatGPT plan.|这是主对话模型，和工程执行器分开设置。请在设置中填写密钥或登录，不要把凭据发给我。API 用量与 ChatGPT 订阅分开计费。|這是主對話模型，與工程執行器分開設定。請在設定中填寫金鑰或登入，不要把憑證傳給我。API 用量與 ChatGPT 訂閱分開計費。|開発用の Coding Agent とは別の設定です。認証情報はチャットに送らず、設定で入力してください。API 利用料は ChatGPT のサブスクリプションとは別です。
+OpenAI · ChatGPT plan|OpenAI · ChatGPT 订阅登录|OpenAI · ChatGPT 訂閱登入|OpenAI · ChatGPT プランでログイン
+Project setup|工程准备|專案準備|プロジェクトの準備
+No local coding route is available. Check agents and their models before delegating.|本机暂无可用的工程执行路径。委派前，请检查执行器和模型。|本機暫無可用的工程執行路徑。委派前，請檢查執行器和模型。|ローカルで利用できる開発経路がありません。委任前にエージェントとモデルを確認してください。
+You can grant directory access when asked. No need to enable full access.|需要时再授权项目目录即可，无需开启完全访问。|需要時再授權專案目錄即可，不必開啟完整存取。|必要になったらディレクトリへのアクセスを許可できます。フルアクセスは不要です。
+Cell is disabled. Choose an external agent to chat.|Cell 已停用。请配置外部 Agent 后再聊天。|Cell 已停用。請設定外部 Agent 後再聊天。|Cell が無効です。チャット用に外部エージェントを設定してください。
+Project directories · SSH|项目目录 · SSH 主机|專案目錄 · SSH 主機|プロジェクトディレクトリ · SSH ホスト
+Other providers|其他供应商|其他供應商|その他のプロバイダー

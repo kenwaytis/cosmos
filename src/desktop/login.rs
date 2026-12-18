@@ -26,10 +26,7 @@ pub fn quota(
 ) -> async_channel::Receiver<Event<cosmos_agent::quota::View>> {
     worker(move |tx| async move {
         let op = if op == "login" {
-            tokio::select! {
-                result = authorize(host.clone(), None, &tx) => result?,
-                _ = tx.closed() => anyhow::bail!("cancelled"),
-            }
+            authorize(host.clone(), None, &tx).await?;
             "open"
         } else {
             op
@@ -56,6 +53,19 @@ fn worker<T: Send + 'static, F: Future<Output = Result<T>>>(
     rx
 }
 async fn authorize<T>(
+    host: Host,
+    account: Option<String>,
+    tx: &async_channel::Sender<Event<T>>,
+) -> Result<()> {
+    // The desktop owns the receiver. Dropping its task releases the callback
+    // listener instead of making a retry wait for the browser timeout.
+    tokio::select! {
+        biased;
+        _ = tx.closed() => anyhow::bail!("cancelled"),
+        result = browser_flow(host, account, tx) => result,
+    }
+}
+async fn browser_flow<T>(
     host: Host,
     account: Option<String>,
     tx: &async_channel::Sender<Event<T>>,
@@ -144,4 +154,21 @@ async fn authorize<T>(
     };
     let _=socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n{msg}").as_bytes()).await;
     result.map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Event, Host, authorize};
+
+    #[tokio::test]
+    async fn closed_login_requests_cancel_before_host_or_browser_io() {
+        for _ in 0..2 {
+            let (tx, rx) = async_channel::unbounded::<Event>();
+            drop(rx);
+            let err = authorize(Host::default(), Some(String::new()), &tx)
+                .await
+                .unwrap_err();
+            assert_eq!(err.to_string(), "cancelled");
+        }
+    }
 }

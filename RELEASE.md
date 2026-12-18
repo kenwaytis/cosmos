@@ -1,10 +1,10 @@
-# Host updates and project directories
+# Meet Cosmos
 
-**Cosmos 0.9.3** makes the running Host visible, not just the version of the app or SSH relay. **Settings → Updates** separates Desktop downloads and release notes from each Host's version, source build, protocol, missing capabilities and update controls. Desktop release checks now run hourly by default. Host restarts disconnect clients; wait for work to finish. This is not a hot upgrade.
+**Cosmos 0.9.5** starts with your personal agent. Ask a question without opening a repository, or delegate project work to Cell, Codex, Claude Code or Pi and review the result in the same conversation.
 
-## Project directories
-
-Personal chat can browse and search project directories and add a workspace (`browse_directories`, `search_directories`, `add_workspace`). Review requests in chat. Access is per Host; grant full access only on trusted machines. Directory permissions do not grant shell or Git privileges. See [scope and limits](https://github.com/kenwaytis/cosmos/blob/v0.9.3/docs/runtime.md).
+- **Connect your chat model.** The local welcome opens DeepSeek key settings, experimental ChatGPT sign-in or other providers. Use Settings for credentials, never chat. API usage is billed separately from subscriptions. Each Host and external CLI needs its own authentication.
+- **Try a draft.** Choose a dinner plan or a project walkthrough, edit it and send when ready. A read-only prompt is not a sandbox. Use trusted projects and restrict OS permissions.
+- **Set up later.** Open Project setup for agents, directory access and SSH, or Memory for preferences. Skip and reopen via **+ → Getting started** in the main chat. [Quick start](https://github.com/kenwaytis/cosmos/blob/v0.9.5/README.md#quick-start) · [中文快速开始](https://github.com/kenwaytis/cosmos/blob/v0.9.5/README.zh.md#快速开始)
 
 ## Upgrade and recovery
 
@@ -13,4 +13,4 @@ Personal chat can browse and search project directories and add a workspace (`br
 3. If an old SSH bridge started the local daemon first (including v0.9.1), use **Update local Host** or run the **new** `cosmos update-host` on that machine with the same profile. It refuses busy or unverifiable shutdowns. Reconnect and check the running version and build. On Linux and Windows a verified copy under `hosts/<arch>` becomes the restart choice for managed bridges. Do not edit `active` or force-kill a writer.
 4. Manage actual SSH targets separately under their own policies. For custom binaries or same-version builds that cannot be ordered safely, install a matched pair on the target and run the local procedure there. If a legacy Host lacks idle-only upgrade support, finish work and stop it manually with the matching old client first.
 
-After a new writer is admitted, do not roll back the binary alone. Restore matched binaries and the pre-upgrade profile backup. [中文升级指南](https://github.com/kenwaytis/cosmos/blob/v0.9.3/docs/guide.zh.md#版本与更新) · [Verification](https://github.com/kenwaytis/cosmos/blob/v0.9.3/docs/verification.md)
+After a new writer is admitted, do not roll back the binary alone. Restore matched binaries and the pre-upgrade profile backup. [中文升级指南](https://github.com/kenwaytis/cosmos/blob/v0.9.5/docs/guide.zh.md#版本与更新) · [Verification](https://github.com/kenwaytis/cosmos/blob/v0.9.5/docs/verification.md)

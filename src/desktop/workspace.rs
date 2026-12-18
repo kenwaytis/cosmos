@@ -882,6 +882,9 @@ impl Desk {
                 )));
             }
             Menu::Actions => {
+                if self.main_chat() && !self.welcome() && !self.guide_open {
+                    choices.push((I::Orbit, "Getting started".into(), Do::Guide(true)));
+                }
                 choices.push((I::Orbit, "Agent center".into(), Do::Open(Menu::Agents)));
                 if self.personal() {
                     choices.push((
@@ -1157,6 +1160,7 @@ impl Render for Desk {
         let phone = win.viewport_size().width < px(740.);
         // A background sync, inactive window or history review is not a read.
         if personal
+            && !self.guide_open
             && !(phone && self.prefs.right_open)
             && self.menu == Menu::Closed
             && win.is_visible()
@@ -1348,8 +1352,8 @@ impl Render for Desk {
             let offset = if short { 0. } else { 84. };
             let mut body = col().flex_1().min_h_0().w_full();
             // Keep the editor mounted when a local draft becomes a live session.
-            if chat && blank {
-                body = body.child(self.welcome_message(cx));
+            if chat && (blank || (self.main_chat() && self.guide_open)) {
+                body = body.child(self.welcome_message(short, cx));
             } else if blank {
                 let size = if compact { 19. } else { 30. };
                 body = body.child(grow().min_h_0()).child(
@@ -1434,6 +1438,16 @@ impl Render for Desk {
                 && let Some(prompt) = &self.data().live.directory_prompt
             {
                 body = body.child(self.directory_card(prompt, cx));
+            }
+            if !chat
+                && blank
+                && let Some(hint) = self.executor_hint(cx)
+            {
+                body = body.child(
+                    row()
+                        .justify_center()
+                        .child(conversation::column().child(hint)),
+                );
             }
             body = body.child(self.composer(s, width < px(690.), cx));
             if blank && !chat && suggestions_height > 0. {

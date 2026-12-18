@@ -67,6 +67,10 @@ enum Menu {
 }
 #[derive(Clone)]
 enum Do {
+    Guide(bool),
+    ProjectGuide,
+    CancelLogin(usize),
+    Connect(settings::Connection),
     Directory(usize, Request),
     Temporary(temporary::Action),
     Project(view::ProjectAction),
@@ -139,7 +143,7 @@ struct Machine {
     online: bool,
     pending: bool,
     registered: HashSet<String>,
-    logging_in: bool,
+    login: Option<Task<()>>,
 }
 impl Machine {
     fn status(&self) -> &'static str {
@@ -277,6 +281,8 @@ impl Prefs {
 const TIMELINE_ROW_HINT: Pixels = px(80.);
 
 struct Desk {
+    guide_open: bool,
+    project_guide: bool,
     identity: identity::Identity,
     temporary: Option<temporary::Chat>,
     pa_panel: personal_panel::Panel,
@@ -517,6 +523,8 @@ impl Desk {
         let updates = updates::State::start(&prefs, cx);
         Self {
             updates,
+            guide_open: false,
+            project_guide: false,
             identity: Default::default(),
             temporary: None,
             pa_panel: personal_panel::Panel::new(win, cx),
@@ -1235,21 +1243,25 @@ impl Desk {
             }
             Do::UsageView(e) => self.usage_action(e, win, cx),
             Do::Usage => cx.open_url("https://chatgpt.com/settings/usage"),
+            Do::CancelLogin(n) => {
+                if self.settings.scope == n {
+                    self.machines[n].login = None;
+                }
+            }
             Do::Login(account) => {
                 let n = self.settings.scope;
-                if self.machines[n].logging_in {
+                if self.machines[n].login.is_some() {
                     return;
                 }
                 self.error.clear();
-                self.machines[n].logging_in = true;
                 let rx = login::start(self.hosts[n].clone(), account);
-                cx.spawn(async move |this, cx| {
+                self.machines[n].login = Some(cx.spawn(async move |this, cx| {
                     while let Ok(event) = rx.recv().await {
                         if this
                             .update(cx, |desk, cx| match event {
                                 login::Event::Browser(url) => cx.open_url(&url),
                                 login::Event::Finished(result) => {
-                                    desk.machines[n].logging_in = false;
+                                    desk.machines[n].login = None;
                                     if let Err(e) = result {
                                         desk.error = format!(
                                             "{} · {}",
@@ -1265,8 +1277,7 @@ impl Desk {
                             break;
                         }
                     }
-                })
-                .detach();
+                }));
             }
             Do::Manage(mut action, mut value) => {
                 let n = self.settings.scope;
@@ -1321,6 +1332,8 @@ impl Desk {
             }
             Do::RemoveImage(index) => self.remove_image(index),
             Do::Select(n, id) => {
+                self.guide_open = false;
+                self.project_guide = false;
                 self.save_reply = None;
                 self.capture_reply(cx);
                 self.reset_key(win, cx);
@@ -1413,8 +1426,31 @@ impl Desk {
                     });
                 }
             }
+            Do::ProjectGuide => {
+                self.project_guide = !self.project_guide;
+            }
+            Do::Guide(open) => {
+                self.project_guide = false;
+                if self.main_chat() {
+                    self.act(Do::Open(Menu::Closed), win, cx);
+                    if open {
+                        self.guide_open = true;
+                    } else {
+                        self.dismiss_guide();
+                    }
+                }
+            }
+            Do::Connect(target) => {
+                if self.main_chat() {
+                    self.act(Do::Open(Menu::Settings(Page::Models)), win, cx);
+                    self.settings.channels = true;
+                    self.settings.connection = Some(target);
+                }
+            }
             Do::Suggest(prompt) => {
-                if self.blank().is_some() && !self.sending() && !self.editor.read(cx).is_composing()
+                if (self.blank().is_some() || (self.guide_open && self.main_chat()))
+                    && !self.sending()
+                    && !self.editor.read(cx).is_composing()
                 {
                     self.editor.update(cx, |editor, cx| {
                         // Insert like typing: preserve undo and emit Change for draft saving.
@@ -1731,6 +1767,8 @@ impl Desk {
                 }
             }
             Do::Send(alternate) => {
+                self.guide_open = false;
+                self.project_guide = false;
                 if self.id.is_empty() || self.menu != Menu::Closed {
                     return;
                 }

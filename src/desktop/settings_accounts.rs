@@ -1,5 +1,19 @@
 use super::*;
-use crate::settings::same_host;
+use crate::settings::{Connection, same_host};
+
+// Native, local provider navigation. Never route credentials by display text.
+fn provider_groups<'a>(
+    target: Option<Connection>,
+    providers: Group<'a>,
+    openai: Group<'a>,
+    deepseek: Group<'a>,
+) -> [Group<'a>; 3] {
+    match target {
+        Some(Connection::DeepSeek) => [deepseek, openai, providers],
+        Some(Connection::OpenAI) => [openai, deepseek, providers],
+        None | Some(Connection::Providers) => [providers, openai, deepseek],
+    }
+}
 
 const KEY_HELP: &str =
     "DeepSeek key for models and Web Search & Fetch. Web calls are billed separately.";
@@ -268,7 +282,7 @@ impl Desk {
                     .py_2()
                     .child(command(
                         "chat-login",
-                        if machine.logging_in {
+                        if machine.login.is_some() {
                             "Waiting for browser…"
                         } else {
                             "Continue with OpenAI"
@@ -277,6 +291,9 @@ impl Desk {
                         p,
                         cx,
                     ))
+                    .when(machine.login.is_some(), |d| {
+                        d.child(action("cancel-login", "Cancel", Do::CancelLogin(n), p, cx))
+                    })
                     .child(grow())
                     .child(action("account-usage", "Usage & limits", Do::Usage, p, cx)),
             );
@@ -346,11 +363,28 @@ impl Desk {
                 ));
             }
         }
-        panels.extend(
-            [defaults, directory, channels, chat, deep, usage]
-                .into_iter()
-                .filter_map(|g| g.render(p)),
-        );
+        // Keep the same provider controls, but put the requested one first.
+        let target = self
+            .settings
+            .connection
+            .filter(|_| !search && show_channels && n == 0);
+        if target.is_some() {
+            panels.insert(
+                0,
+                line().child(action(
+                    "return-chat",
+                    "Back to chat",
+                    Do::Open(Menu::Closed),
+                    p,
+                    cx,
+                )),
+            );
+        }
+        let groups = [defaults, directory]
+            .into_iter()
+            .chain(provider_groups(target, channels, chat, deep))
+            .chain([usage]);
+        panels.extend(groups.filter_map(|g| g.render(p)));
         panels
     }
     pub(super) fn connections(&self, q: &str, cx: &Context<Self>) -> Vec<Div> {
@@ -847,6 +881,38 @@ impl Desk {
             )
             .child(paths)
             .child(label(scope, p.foreground.secondary))
+            .when(prompt.host == self.hosts[0].name, |d| {
+                d.children(self.executor_hint(cx))
+            })
             .child(buttons)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Connection, Group, Page, provider_groups};
+
+    #[test]
+    fn provider_links_put_the_requested_controls_first() {
+        let group = |title| Group::new(Page::Models, title, "");
+        let order = |target| {
+            provider_groups(
+                target,
+                group("Providers"),
+                group("OpenAI"),
+                group("DeepSeek"),
+            )
+            .map(|g| g.title)
+        };
+        assert_eq!(
+            order(Some(Connection::DeepSeek)),
+            ["DeepSeek", "OpenAI", "Providers"]
+        );
+        assert_eq!(
+            order(Some(Connection::OpenAI)),
+            ["OpenAI", "DeepSeek", "Providers"]
+        );
+        assert_eq!(order(None), ["Providers", "OpenAI", "DeepSeek"]);
+        assert_eq!(order(Some(Connection::Providers)), order(None));
     }
 }

@@ -4,6 +4,12 @@ use std::io::Write;
 use std::path::Path;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Connection {
+    Providers,
+    DeepSeek,
+    OpenAI,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Page {
     Cosmos,
     Memory,
@@ -135,6 +141,7 @@ pub(crate) struct Settings {
     pub accent: Entity<InputState>,
     pub theme_message: String,
     pub theme_scroll: ScrollHandle,
+    pub connection: Option<Connection>,
     pub channels: bool,
     pub filter: String,
     pub visibility: usize,
@@ -218,6 +225,7 @@ impl Settings {
             theme_message: String::new(),
             theme_scroll: ScrollHandle::new(),
             visibility: 0,
+            connection: None,
             channels: false,
             filter: String::new(),
             model: Default::default(),
@@ -372,6 +380,7 @@ impl Settings {
         self.categories = false;
         self.query.update(cx, |i, cx| i.set_value("", w, cx));
         self.reset_model_inputs(w, cx);
+        self.connection = None;
         self.channels = false;
         self.reset_directory();
         self.filter.clear();

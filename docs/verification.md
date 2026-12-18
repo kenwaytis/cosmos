@@ -1,5 +1,11 @@
 # What has been exercised
 
+## 0.9.5 · Meet Cosmos
+
+Linux: locked default and headless tests, plus the dedicated Desktop and update suite. An initial parallel run reported transient lock contention in two temporary host-settings tests; both the full rerun and Desktop rerun passed without changing the lock. Guide tests cover route selection, installed versus authenticated agents, draft-only examples, durable dismissal, provider ordering and cancellation before browser I/O.
+
+Reviewed isolated Linux captures of the Chinese light and English dark guide, compact layout, settings return, skip/restart, reopening, example drafts and project/memory navigation. The final Other providers shortcut and explicit SSH label were checked in code after those captures. These checks do not verify live OAuth, billing, provider availability or enforcement of read-only requests.
+
 ## 0.9.3 · Shared Host lifecycle
 
 On Linux run `bash tests/host_lifecycle.sh /path/to/new/cosmos /path/to/v0.9.1/cosmos` with separately built binaries. The test uses disposable profiles, races both launch paths, checks the atomic busy gate, corrupts only a staged fixture and restarts through the original bridge. `tests/host.rs` exercises real personal-chat directory calls against a fixture model. `tests/remote_host.rs` covers two concurrent managers, paused queues and preflight failure. Desktop tests check same-version build drift, missing capabilities and deferred restarts. A source fingerprint identifies source revisions, not compiler options or trust; verify the package checksum independently.

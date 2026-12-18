@@ -252,27 +252,6 @@ impl Desk {
                 )
             })
     }
-    pub(super) fn welcome_message(&self, cx: &Context<Self>) -> Div {
-        let p = cx.ink();
-        let bubble = |text: String| {
-            row().w_full().child(
-                div()
-                    .max_w(relative(0.8))
-                    .rounded(px(20.))
-                    .px_4()
-                    .py(px(11.))
-                    .bg(p.surface.subtle)
-                    .text_size(px(15.))
-                    .line_height(px(24.))
-                    .child(text),
-            )
-        };
-        let welcome = self.welcome();
-        row().flex_1().min_h_0().items_start().justify_center().pt(px(112.)).overflow_hidden().child(
-            conversation::column().gap(px(5.)).when(welcome,|d|d
-                .child(bubble(tr("Hi, I'm {name}.").replace("{name}",&self.identity.name)))
-                .child(bubble(tr("Tell me what's on your mind. I can also bring in the agents in your projects to help make things happen.").to_owned()))))
-    }
 }
 
 use cosmos_agent::ContactMessage;

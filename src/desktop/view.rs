@@ -60,6 +60,8 @@ const PAGE_RADIUS: f32 = 20.;
 
 #[path = "cosmos_view.rs"]
 mod cosmos_view;
+#[path = "guide.rs"]
+mod guide;
 #[path = "task_dock.rs"]
 pub(super) mod task_dock;
 #[path = "workbench.rs"]
