@@ -87,6 +87,7 @@ pub(super) fn desktop_prefs(dir: &Path) -> Result<Prefs> {
         return Ok(Prefs {
             right_open: true,
             auto_expand_work: true,
+            work_expansion_migrated: true,
             personal_tab: super::activity_tab(),
             ..Default::default()
         });
@@ -100,7 +101,13 @@ pub(super) fn desktop_prefs(dir: &Path) -> Result<Prefs> {
             json["left_width"] = json["other_layout"]["left_width"].clone();
         }
     }
-    Ok(serde_json::from_value(json)?)
+    let mut prefs: Prefs = serde_json::from_value(json)?;
+    // 0.10.3 opts existing profiles in once; subsequent choices survive restarts.
+    if !prefs.work_expansion_migrated {
+        prefs.auto_expand_work = true;
+        prefs.work_expansion_migrated = true;
+    }
+    Ok(prefs)
 }
 
 impl Identity {
@@ -319,6 +326,20 @@ mod tests {
         assert!(p.auto_expand_work);
         assert_eq!(p.personal_tab, super::activity_tab());
         assert_eq!(p.startup, super::Startup::Resume);
+        Ok(())
+    }
+    #[test]
+    fn upgrade_expands_work_once_then_respects_opt_out() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("desktop.json");
+        for previous in ["{}", r#"{"auto_expand_work":false}"#] {
+            std::fs::write(&path, previous)?;
+            let mut prefs = super::desktop_prefs(tmp.path())?;
+            assert!(prefs.auto_expand_work);
+            prefs.auto_expand_work = false;
+            std::fs::write(&path, serde_json::to_vec(&prefs)?)?;
+            assert!(!super::desktop_prefs(tmp.path())?.auto_expand_work);
+        }
         Ok(())
     }
     #[test]

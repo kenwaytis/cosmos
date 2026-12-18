@@ -190,6 +190,7 @@ impl SendTiming {
 struct Prefs {
     personal_pinned: bool,
     auto_expand_work: bool,
+    work_expansion_migrated: bool,
     fold_intermediate: bool,
     disable_update_checks: bool,
     remote_updates: HashMap<String, cosmos_agent::transport::UpdatePolicy>,
