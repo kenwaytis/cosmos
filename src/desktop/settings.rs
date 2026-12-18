@@ -1161,7 +1161,15 @@ fn update_hosts(
     use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
     const CONFLICT: &str = "Configuration changed on disk; reopen to avoid overwriting changes";
     const INVALID: &str = "Could not update hosts";
-    let _lock = Config::edit_lock(path)?;
+    // On Unix a concurrent fork can keep the file description alive until exec.
+    // Explicitly unlock on every return, after the final write or conflict check.
+    struct EditGuard(std::fs::File);
+    impl Drop for EditGuard {
+        fn drop(&mut self) {
+            let _ = self.0.unlock();
+        }
+    }
+    let _lock = EditGuard(Config::edit_lock(path)?);
     // Persist to the actual file, not over a symlink used for shared dotfiles.
     let target = path.canonicalize().context(INVALID)?;
     let path = target.as_path();

@@ -2,7 +2,7 @@
 
 ## 0.9.5 · Meet Cosmos
 
-Linux: locked default and headless tests, plus the dedicated Desktop and update suite. An initial parallel run reported transient lock contention in two temporary host-settings tests; both the full rerun and Desktop rerun passed without changing the lock. Guide tests cover route selection, installed versus authenticated agents, draft-only examples, durable dismissal, provider ordering and cancellation before browser I/O.
+Linux: locked default and headless tests, plus the dedicated Desktop and update suite. Parallel tests reproduced transient lock contention in temporary host settings. After adding explicit unlock on scope exit, 20 consecutive Desktop and update runs passed. Guide tests cover route selection, installed versus authenticated agents, draft-only examples, durable dismissal, provider ordering and cancellation before browser I/O.
 
 Reviewed isolated Linux captures of the Chinese light and English dark guide, compact layout, settings return, skip/restart, reopening, example drafts and project/memory navigation. The final Other providers shortcut and explicit SSH label were checked in code after those captures. These checks do not verify live OAuth, billing, provider availability or enforcement of read-only requests.
 
