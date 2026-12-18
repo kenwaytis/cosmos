@@ -11,13 +11,16 @@ use gpui_kit_assets::IconName as I;
 use stats::{Filter, Report, Totals};
 use std::{cell::Cell, collections::BTreeSet, rc::Rc, time::Duration};
 
-const SOURCES: [(&str, &str); 4] = [
+const SOURCES: [(&str, &str); 3] = [
     ("", "All"),
     ("cosmos", "Cosmos"),
-    ("memory", "Active memory"),
     ("coding", "Coding Agent"),
 ];
 fn source(s: &str) -> &'static str {
+    // Keep historical usage rows identifiable.
+    if s == "memory" {
+        return tr("Memory organization");
+    }
     tr(SOURCES
         .iter()
         .find(|(id, _)| *id == s)

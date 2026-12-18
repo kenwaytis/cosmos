@@ -1,10 +1,8 @@
 mod epochs;
 pub(crate) mod managed;
 mod network;
-mod remember;
 mod routes;
 mod runtime;
-mod temporary;
 mod title;
 use crate::{store::Store, tools::Progress, *};
 
@@ -136,9 +134,9 @@ pub struct Engine {
     route_gate: Arc<tokio::sync::RwLock<()>>,
     admission: Arc<tokio::sync::RwLock<()>>,
 }
-fn workspace_image(root: &str, path: &str) -> Result<String> {
-    let root = std::fs::canonicalize(root)?;
-    let file = root.join(path).canonicalize()?;
+fn workspace_image(session: &Session, path: &str) -> Result<String> {
+    let root = std::fs::canonicalize(&session.path)?;
+    let file = tools::file_path(session, path).canonicalize()?;
     ensure!(file.starts_with(&root), "Image outside workspace");
     image_url(&file)?.context("Invalid image")
 }
@@ -309,8 +307,7 @@ impl Engine {
         engine.launch_tasks();
         // Establish the upgrade watermark before admitting new user turns. A busy
         // workspace is retried by the idle scheduler; never block Host startup.
-        let _ = engine.upgrade_memory();
-        engine.launch_memory();
+        engine.launch_idle_context();
         // A conversation may have crossed the idle deadline while offline.
         let resumed = engine.clone();
         tokio::spawn(async move { resumed.idle_context().await });
@@ -400,18 +397,12 @@ impl Engine {
             match &req {
                 Request::Start { mode, .. } | Request::Submit { mode, .. }
                     if matches!(mode.as_str(), "follow" | "steer") => {}
-                Request::Temporary { messages, .. } if !messages.is_empty() => (),
                 _ => anyhow::bail!("Attachments require a chat message"),
             }
             files =
                 tokio::task::spawn_blocking(move || attachments::validate(attachments)).await??;
         }
         match req {
-            Request::Temporary {
-                route,
-                nonce,
-                messages,
-            } => return self.temporary(route, nonce, messages, files).await,
             Request::Timeline { id, query, before } => {
                 let (plan, tasks, branch) = {
                     let st = self.lock();
@@ -515,8 +506,8 @@ impl Engine {
                     })
                 }
                 ImageRef::Workspace(path) => {
-                    let root = self.lock().store.get(&id)?.path;
-                    Box::new(move || workspace_image(&root, &path))
+                    let session = self.lock().store.get(&id)?;
+                    Box::new(move || workspace_image(&session, &path))
                 }
             };
             return Ok(Reply {
@@ -651,9 +642,9 @@ impl Engine {
             let (path, cmd) = {
                 let st = self.lock();
                 let path = if let Some(project) = project {
-                    project_path(&project)?.display().to_string()
+                    project_path(&project)?
                 } else {
-                    st.store.get(&id)?.path
+                    tools::cwd(&st.store.get(&id)?)
                 };
                 let ext = st
                     .config
@@ -932,7 +923,6 @@ impl Engine {
             Request::Attached { .. }
             | Request::Discover
             | Request::PersonalFolder
-            | Request::Temporary { .. }
             | Request::Timeline { .. }
             | Request::Continuity { .. }
             | Request::Register { .. }
@@ -1545,12 +1535,6 @@ impl Engine {
                     Ok(None) => {
                         st.runs.remove(&id);
                         let _ = st.store.finish(&id, "idle", delivery.take());
-                        if st.store.get(&id).is_ok_and(|s| s.personal) && continuity::main(&id) {
-                            let engine = self.clone();
-                            tokio::spawn(async move {
-                                let _ = engine.extract().await;
-                            });
-                        }
                         return;
                     }
                     Err(e) => {
@@ -1678,7 +1662,7 @@ impl Engine {
 
         let timer = meter.tool();
         let output = tools::shell(
-            &s.path,
+            &tools::cwd(s),
             &item.text,
             None,
             86400,
@@ -1753,10 +1737,17 @@ impl Engine {
                         }
                     })
                     .await?;
+                    if primary {
+                        let messages = self.lock().store.contact();
+                        sources.insert(
+                            "Recent personal topics".into(),
+                            history::recent(messages, id),
+                        );
+                    }
                     for e in cfg.extensions.iter().filter(|e| e.slot == "context") {
                         let _timer = meter.tool();
                         let output = tools::shell(
-                            &s.path,
+                            &tools::cwd(&s),
                             &e.command,
                             Some(json!({"session":id,"input":input})),
                             60,
@@ -2064,7 +2055,7 @@ impl Engine {
                 Ok(ref args)
                     if call.name == "read"
                         && let Some(file) = args["path"].as_str()
-                        && let Ok(Some(url)) = image_url(&PathBuf::from(&s.path).join(file)) =>
+                        && let Ok(Some(url)) = image_url(&tools::file_path(s, file)) =>
                 {
                     if model::vision(m) {
                         images.push(url);
@@ -2073,7 +2064,7 @@ impl Engine {
                         Err(anyhow::anyhow!("Select a model with image input"))
                     }
                 }
-                Ok(args) => tools::execute(cfg, &s.path, &call.name, args, cancel, progress).await,
+                Ok(args) => tools::execute(cfg, s, &call.name, args, cancel, progress).await,
                 Err(e) => Err(e.into()),
             }
         };

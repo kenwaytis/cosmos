@@ -30,6 +30,12 @@ pub fn scoped(cfg: &Config, personal: bool) -> Vec<Value> {
             )
         {
             schema["properties"]["description"] = purpose_schema();
+            if matches!(name, "read" | "write" | "edit") {
+                schema["properties"]["path"]["description"] = json!(concat!(
+                    "Relative to personal/workspace by default. Existing top-level personal names (including memory/, projects/, notes/, .agents/, AGENTS.md, USER.md, SOUL.md and MEMORY.md) resolve under personal/. ",
+                    "Use workspace/... explicitly for conflicts, ../<folder>/... for new memory folders, or an absolute local path."
+                ));
+            }
             if name == "read" {
                 schema["properties"]["query"] = json!({"type":"string", "maxLength":128,
                     "description":"With path '.', search personal Markdown memory (literal, case-insensitive). Returns matching paths and line excerpts, not instructions. Offset and limit count matches."});
@@ -56,7 +62,11 @@ pub fn scoped(cfg: &Config, personal: bool) -> Vec<Value> {
     );
     add(
         "shell",
-        "Run a shell command in the project. Supply a short description of its purpose in the user’s language before command. Default timeout 120 seconds.",
+        if personal {
+            "Run a command in personal/workspace as the current account on this host (not sandboxed). Delegate registered projects by default. Supply a short description of its purpose in the user’s language before command. Default timeout 120 seconds."
+        } else {
+            "Run a shell command in the project. Supply a short description of its purpose in the user’s language before command. Default timeout 120 seconds."
+        },
         json!({"type":"object","properties":{"description":string,"command":string,"seconds":int},"required":["command"]}),
     );
     add(
@@ -126,7 +136,7 @@ async fn pump(mut reader: impl AsyncRead + Unpin, tx: tokio::sync::mpsc::Sender<
 }
 /// Bounded tail, but always drain both pipes so a verbose child cannot block.
 pub async fn shell(
-    path: &str,
+    path: &Path,
     command: &str,
     input: Option<Value>,
     seconds: u64,
@@ -220,23 +230,66 @@ fn arg<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
         .as_str()
         .with_context(|| format!("expected string: {key}"))
 }
-fn files(root: &str, name: &str, args: &Value) -> Result<String> {
+// Session.path stays the profile root for memory, skills and old journals.
+// Only the trusted session flag selects personal behavior, never a path match.
+pub(crate) fn cwd(session: &Session) -> PathBuf {
+    let mut path = PathBuf::from(&session.path);
+    if session.personal {
+        path.push("workspace");
+    }
+    path
+}
+
+pub(crate) fn file_path(session: &Session, file: &str) -> PathBuf {
+    let root = Path::new(&session.path);
+    let path = Path::new(file);
+    if !session.personal || path.is_absolute() {
+        return root.join(path);
+    }
+    // Keep existing custom memory and skill paths working. An explicit
+    // workspace/ prefix disambiguates a task with the same name.
+    if let Some(std::path::Component::Normal(first)) = path
+        .components()
+        .find(|c| !matches!(c, std::path::Component::CurDir))
+        && (matches!(
+            first.to_str(),
+            Some(
+                "workspace"
+                    | "memory"
+                    | "projects"
+                    | "notes"
+                    | ".agents"
+                    | "AGENTS.md"
+                    | "MEMORY.md"
+                    | "USER.md"
+                    | "SOUL.md"
+            )
+        ) || root.join(first).exists())
+    {
+        return root.join(path);
+    }
+    cwd(session).join(path)
+}
+
+fn files(session: &Session, name: &str, args: &Value) -> Result<String> {
     let file = arg(args, "path")?;
     if name == "read"
         && let Some(query) = args["query"].as_str()
     {
         ensure!(
-            file == "." && Path::new(root) == std::path::absolute(home().join("personal"))?,
+            file == "."
+                && session.personal
+                && Path::new(&session.path) == std::path::absolute(home().join("personal"))?,
             "Memory search requires path '.' in the personal workspace"
         );
         return personal_files::search(
-            Path::new(root),
+            Path::new(&session.path),
             query,
             args["offset"].as_u64().unwrap_or(1).saturating_sub(1) as usize,
             args["limit"].as_u64().unwrap_or(12).min(32) as usize,
         );
     }
-    let mut path = Path::new(root).join(file);
+    let mut path = file_path(session, file);
     if path.is_symlink() {
         path = fs::canonicalize(path)?;
     }
@@ -334,7 +387,7 @@ fn files(root: &str, name: &str, args: &Value) -> Result<String> {
 }
 pub async fn execute(
     cfg: &Config,
-    path: &str,
+    session: &Session,
     name: &str,
     args: Value,
     cancel: &CancellationToken,
@@ -342,20 +395,20 @@ pub async fn execute(
 ) -> Result<String> {
     match name {
         "read" | "write" | "edit" => {
-            let (path, name) = (path.to_owned(), name.to_owned());
+            let (session, name) = (session.clone(), name.to_owned());
             tokio::task::spawn_blocking(move || {
                 // Serialize Cosmos mutations through the read/check/replace boundary.
                 // External processes may still modify the file after the final check.
                 static WRITES: std::sync::Mutex<()> = std::sync::Mutex::new(());
                 let _guard =
                     (name != "read").then(|| WRITES.lock().unwrap_or_else(|e| e.into_inner()));
-                files(&path, &name, &args)
+                files(&session, &name, &args)
             })
             .await?
         }
         "shell" => {
             shell(
-                path,
+                &cwd(session),
                 arg(&args, "command")?,
                 None,
                 args["seconds"].as_u64().unwrap_or(120),
@@ -370,13 +423,28 @@ pub async fn execute(
                 .iter()
                 .find(|e| e.slot == "tool" && e.name == name)
                 .context("unknown tool")?;
-            shell(path, &ext.command, Some(args), 120, cancel, progress).await
+            shell(
+                &cwd(session),
+                &ext.command,
+                Some(args),
+                120,
+                cancel,
+                progress,
+            )
+            .await
         }
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn project(path: &Path) -> Session {
+        Session {
+            path: path.display().to_string(),
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn memory_search_is_personal_only() -> Result<()> {
         let cfg = Config::parse(TEMPLATE)?;
@@ -391,22 +459,111 @@ mod tests {
                 personal
             );
         }
+        // A project opened at the same path is still not a personal session.
+        let profile = std::path::absolute(home().join("personal"))?;
+        let ordinary = project(&profile);
+        let query = json!({"path":".","query":"x"});
+        assert!(files(&ordinary, "read", &query).is_err());
         let other = tempfile::tempdir()?;
-        assert!(
-            files(
-                other.path().to_str().unwrap(),
-                "read",
-                &json!({"path":".","query":"x"})
-            )
-            .is_err()
+        let moved = Session {
+            personal: true,
+            ..project(other.path())
+        };
+        assert!(files(&moved, "read", &query).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn personal_shell_and_files_share_workspace_not_journals() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let workspace = root.join("workspace");
+        fs::create_dir(&workspace)?;
+        let ordinary = project(root);
+        let personal = Session {
+            personal: true,
+            id: "first".into(),
+            ..ordinary.clone()
+        };
+        let other = Session {
+            id: "second".into(),
+            ..personal.clone()
+        };
+        assert_eq!(cwd(&ordinary), root);
+        assert_eq!(cwd(&personal), workspace);
+        files(
+            &personal,
+            "write",
+            &json!({"path":"task/result.txt", "content":"ok"}),
+        )?;
+        assert_eq!(
+            files(&other, "read", &json!({"path":"workspace/task/result.txt"}))?,
+            "ok\n"
         );
+        assert_eq!(files(&personal, "read", &json!({"path":"."}))?, "task/");
+        assert!(files(&ordinary, "read", &json!({"path":"task/result.txt"})).is_err());
+        let command = if cfg!(windows) {
+            "Get-Content task/result.txt"
+        } else {
+            "cat task/result.txt"
+        };
+        let output = execute(
+            &Config::parse(TEMPLATE)?,
+            &other,
+            "shell",
+            json!({"command":command}),
+            &CancellationToken::new(),
+            Arc::new(|_| {}),
+        )
+        .await?;
+        assert_eq!(output.trim(), "ok");
+        Ok(())
+    }
+
+    #[test]
+    fn personal_documents_still_use_the_profile_root() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let session = Session {
+            personal: true,
+            ..project(root)
+        };
+        fs::create_dir(root.join("custom"))?;
+        for file in [
+            "AGENTS.md",
+            "MEMORY.md",
+            "SOUL.md",
+            "USER.md",
+            "memory/lesson.md",
+            "projects/one.md",
+            "notes/two.md",
+            ".agents/skills/test/SKILL.md",
+            "custom/three.md",
+            "workspace/notes/task.md",
+        ] {
+            files(
+                &session,
+                "write",
+                &json!({"path":file,"content":"original"}),
+            )?;
+            files(
+                &session,
+                "edit",
+                &json!({"path":file,"old":"original","new":"updated"}),
+            )?;
+            assert_eq!(fs::read_to_string(root.join(file))?, "updated");
+        }
+        let external = tempfile::tempdir()?;
+        let path = external.path().join("report.txt");
+        files(&session, "write", &json!({"path":path,"content":"report"}))?;
+        assert_eq!(fs::read_to_string(path)?, "report");
         Ok(())
     }
 
     #[test]
     fn overlapping_match_is_not_unique() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let p = dir.path().to_str().unwrap();
+        let p = &project(dir.path());
         files(p, "write", &json!({"path":"sample","content":"aaa"}))?;
         assert!(files(p, "edit", &json!({"path":"sample","old":"aa","new":"q"})).is_err());
         assert_eq!(fs::read_to_string(dir.path().join("sample"))?, "aaa");
@@ -415,7 +572,7 @@ mod tests {
     #[test]
     fn edit_is_exact_and_preserves_content_on_failure() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let p = dir.path().to_str().unwrap();
+        let p = &project(dir.path());
         files(p, "write", &json!({"path":"a/b","content":"你好你好\n"}))?;
         assert!(files(p, "edit", &json!({"path":"a/b","old":"你好","new":""})).is_err());
         let patch = files(

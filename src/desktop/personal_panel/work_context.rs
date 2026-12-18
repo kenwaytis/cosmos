@@ -2,8 +2,7 @@
 //! refresh and never let an Inspect response authorize or overwrite a draft.
 use super::*;
 use cosmos_agent::{
-    continuity::{Control, Settings as Policy},
-    recollection::{Book, Route},
+    continuity::{Control, Profile, Settings as Policy},
     transport::Client,
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
@@ -19,8 +18,7 @@ use controls::*;
 struct View {
     #[serde(default)]
     memory_documents: bool,
-    book: Book,
-    routes: Vec<Route>,
+    book: Profile,
     cell: bool,
     context: Option<SnapshotUsage>,
     released: Option<u64>,
@@ -46,14 +44,10 @@ struct Last {
 pub(crate) enum Field {
     Idle,
     Recent,
-    Model,
-    Effort,
-    Frequency,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FormKind {
     Custom(Field),
-    Memory,
     Reset,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -78,8 +72,6 @@ pub(super) struct Work {
     drag: Option<u32>,
     menu: Option<(Field, Bounds<Pixels>)>,
     form: Option<FormKind>,
-    draft: Policy,
-    custom: bool,
     number: Option<Entity<InputState>>,
     invalid: bool,
 }
@@ -354,15 +346,9 @@ impl Desk {
         }
         let mut next = v.book.policy.clone();
         let version = v.book.version.clone();
-        let mut consent = false;
         match e {
             Edit::Open(kind) => {
                 w.open(kind, win, cx);
-                w.custom = !INTERVALS.contains(&next.interval_minutes);
-                w.draft = next;
-                if kind == FormKind::Memory && w.custom {
-                    w.number_input(w.draft.interval_minutes.to_string(), win, cx);
-                }
                 cx.notify();
                 return;
             }
@@ -383,38 +369,6 @@ impl Desk {
                         } else {
                             next.recent_turns = n;
                         }
-                    }
-                    Field::Model => {
-                        if let Some(route) = v.routes.get(index)
-                            && w.draft.route != route.key
-                        {
-                            w.draft.route.clone_from(&route.key);
-                            w.draft.effort = route.efforts.first().cloned().unwrap_or_default();
-                        }
-                        cx.notify();
-                        return;
-                    }
-                    Field::Effort => {
-                        if let Some(effort) = v
-                            .routes
-                            .iter()
-                            .find(|r| r.key == w.draft.route)
-                            .and_then(|r| r.efforts.get(index))
-                        {
-                            w.draft.effort.clone_from(effort);
-                        }
-                        cx.notify();
-                        return;
-                    }
-                    Field::Frequency => {
-                        w.custom = index >= INTERVALS.len();
-                        if let Some(&n) = INTERVALS.get(index) {
-                            w.draft.interval_minutes = n;
-                        } else if w.number.is_none() {
-                            w.number_input(w.draft.interval_minutes.to_string(), win, cx);
-                        }
-                        cx.notify();
-                        return;
                     }
                 }
             }
@@ -445,22 +399,6 @@ impl Desk {
                             next.recent_turns = n;
                         }
                     }
-                    FormKind::Memory => {
-                        if !v.routes.iter().any(|r| r.key == w.draft.route) {
-                            return;
-                        }
-                        next = w.draft.clone();
-                        if w.custom {
-                            let Some(n) = n else {
-                                w.invalid = true;
-                                cx.notify();
-                                return;
-                            };
-                            next.interval_minutes = n;
-                        }
-                        next.enabled = true;
-                        consent = true;
-                    }
                 }
             }
             _ => return,
@@ -472,7 +410,6 @@ impl Desk {
                 Control::Configure {
                     settings: next,
                     version,
-                    consent,
                 },
                 cx,
             );

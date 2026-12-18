@@ -63,10 +63,6 @@ impl State {
     fn receipt(&self, id: &str, key: &str) -> Result<Task> {
         let s = self.developer(id)?;
         let mut t = self.store.receipt(id, key).context("No such delivery")?;
-        t.workspace_stamp = crate::recollection::host_identity()
-            .filter(|_| std::path::Path::new(&s.path).is_absolute())
-            .map(|h| context::fingerprint(&json!([h, s.path]).to_string()))
-            .unwrap_or_default();
         t.path = s.path;
         t.session = s.id;
         if !t.finished() && self.runs.get(id).is_some_and(|r| r.waiting.is_some()) {
@@ -441,6 +437,53 @@ impl Engine {
         args.as_object_mut()
             .context("Invalid parameters")?
             .remove("description");
+        // Never route personal history through a host packet, even for local.
+        if name == "search_personal_history" {
+            ensure!(args.get("host").is_none(), "Local personal history only");
+            let query = str_arg(&args, "query")?.to_owned();
+            ensure!(query.chars().count() <= 512, "Query too long");
+            let target = args
+                .get("session")
+                .map(|_| str_arg(&args, "session"))
+                .transpose()?;
+            let before = args
+                .get("before")
+                .map(|v| {
+                    v.as_i64()
+                        .filter(|n| *n >= 0 && target.is_some())
+                        .context("before requires a session and a nonnegative node")
+                })
+                .transpose()?
+                .unwrap_or(0);
+            let (plans, branches) = {
+                let st = self.lock();
+                st.sender(token)?;
+                let mut plans = vec![];
+                let mut branches = vec![];
+                for s in st
+                    .store
+                    .personal_sessions()
+                    .filter(|s| target.is_none_or(|t| t == s.id))
+                {
+                    let plan = st.store.personal_messages(&s.id, before)?;
+                    if !plan.is_empty() {
+                        branches.push((s.id.clone(), s.branch, s.head));
+                        plans.push((s.id.clone(), plan));
+                    }
+                }
+                (plans, branches)
+            };
+            let result =
+                tokio::task::spawn_blocking(move || history::lookup(plans, &query)).await??;
+            {
+                let st = self.lock();
+                st.sender(token)?;
+                for (id, branch, head) in branches {
+                    st.store.check_personal_read(&id, branch, head)?;
+                }
+            }
+            return Ok(reply(result));
+        }
         let ids = args
             .as_object_mut()
             .unwrap()

@@ -1,5 +1,11 @@
 # What has been exercised
 
+## 0.10.0 · Unified conversations
+
+- Linux x86-64: `cargo fmt --all -- --check`, strict all-target Clippy with and without default features, locked headless, Desktop and updater, full tests and optimized binaries. The native long-answer scrolling probe also passed separately on Xvfb/Mesa. See [Actions](https://github.com/kenwaytis/cosmos/actions/workflows/ci.yml) for packaging and loopback SSH results.
+- [Native migration capture](sidebar-studies/native-migration.png) (synthetic messages). Built Desktop and CLI from the v0.9.5 tag. Created a disposable local conversation and an unsent reply with a loopback SSE provider; set a sample name and legacy style and added a custom rule and note. Launched the optimized v0.10.0 pair. Verified the same main ID and restored editor text, compared journal, custom rules and note hashes, checked four byte-identical preference backups and the `SOUL.md` style migration. Repeated new-topic actions reused an empty draft, while a named/edited draft and the original reply remained separate.
+- Tested personal and project chats with synthetic model output, local file creation in `personal/workspace/`, recent-topic context, history tool hits from two conversations, and absence of the personal history tool from the project request. Inspected 1440×900 and 680×500 layouts. No production profile, credentials, paid provider or real SSH deployment was used for these desktop checks. No claim of macOS or Windows visual verification.
+
 ## 0.9.5 · Meet Cosmos
 
 Linux: locked default and headless tests, plus the dedicated Desktop and update suite. Parallel tests reproduced transient lock contention in temporary host settings. After adding explicit unlock on scope exit, 20 consecutive Desktop and update runs passed. Guide tests cover route selection, installed versus authenticated agents, draft-only examples, durable dismissal, provider ordering and cancellation before browser I/O.

@@ -1,4 +1,4 @@
-//! Personal conversation surface. List indices always address Timeline.rows,
+//! Shared Agent conversation surface. List indices always address Timeline.rows,
 //! including while a draft is being replaced by its journal record.
 use super::*;
 use crate::timeline::Row;
@@ -6,10 +6,8 @@ use chrono::{DateTime, Datelike, Local, NaiveDate};
 use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
 
 // The transcript owns its width. Overlays can use only the space outside it.
-const CONTENT_WIDTH: f32 = 720.;
+const CONTENT_WIDTH: f32 = 676.;
 const PADDING: f32 = 18.;
-// Clearance belongs to row zero, so history can scroll under the floating header.
-const HEADER_CLEARANCE: f32 = 84.;
 
 pub(in crate::view) fn gutter(width: Pixels) -> Pixels {
     ((width - px(CONTENT_WIDTH)) / 2.).max(px(PADDING))
@@ -176,6 +174,29 @@ fn spacing(previous: &Row, current: &Row, s: &Snapshot) -> f32 {
     }
 }
 
+// Use journal time and measured tool latency, not the wall clock at replay.
+fn work_duration(group: &[Row], s: &Snapshot) -> Option<u64> {
+    let mut start = i64::MAX;
+    let mut end = 0;
+    let mut longest = 0;
+    for row in group {
+        if let Some(e) = row.entry(s).filter(|e| e.at > 0) {
+            start = start.min(e.at);
+            end = end.max(e.at);
+        }
+        if let Part::Tool {
+            result: Some(n), ..
+        } = row.part
+        {
+            let result = &s.entries[n];
+            end = end.max(result.at);
+            longest = longest.max(result.data["ms"].as_u64().unwrap_or_default());
+        }
+    }
+    let ms = longest.max(end.saturating_sub(start).max(0) as u64);
+    (ms > 0).then_some(ms)
+}
+
 impl Desk {
     pub(in crate::view) fn chat_jump(
         &self,
@@ -264,7 +285,7 @@ impl Desk {
             .message_times(ix)
             .and_then(|(prev, at)| separator(prev, at, Local::now().date_naive()));
         let gap = if ix == 0 {
-            HEADER_CLEARANCE + if stamp.is_some() { 22. } else { 12. }
+            26.
         } else if stamp.is_some() {
             22.
         } else {
@@ -280,7 +301,7 @@ impl Desk {
             .when(ix + 1 == rows.len(), |d| d.pb(px(20.)))
             .when_some(stamp, |d, time| {
                 d.child(
-                    row().justify_center().mb(px(32.)).child(
+                    row().justify_center().mb(px(20.)).child(
                         label(time, p.foreground.secondary)
                             .line_height(px(16.))
                             .font_weight(FontWeight::NORMAL),
@@ -305,19 +326,7 @@ impl Desk {
                 if let Some(changes) = task_cards::memory_changes(e) {
                     self.memory_notice(item, ix, changes, cx)
                 } else if side(r, s).is_some() {
-                    // Only Host receipts for this exact input are actionable.
-                    // Keep them in the same list row so neither read counts nor
-                    // persisted message anchors change when a task arrives.
-                    item.child(self.bubble(ix, e, text, cx)).children(
-                        self.timeline.tasks(s, e).map(|task| {
-                            div()
-                                .id(format!("inline-{}", task.id))
-                                .w_full()
-                                .max_w(px(420.))
-                                .mt_2()
-                                .child(self.task_card(task, cx))
-                        }),
-                    )
+                    item.child(self.bubble(ix, e, text, cx))
                 } else {
                     // Preserve source attribution, errors, and wake/task notices.
                     self.message(item, ix, e, text, cx)
@@ -348,9 +357,62 @@ impl Desk {
                     });
                 item.child(card)
             }
-            Part::Pending => item.child(self.typing(cx)),
-            Part::Thought(_) => unreachable!("personal thought is projected as work"),
+            Part::Pending => {
+                let action = &s.live.action;
+                let title = if action.is_empty() {
+                    tr("Thinking")
+                } else if action.contains("  ") {
+                    tr("Preparing tools")
+                } else {
+                    tr(action)
+                };
+                item.child(
+                    row()
+                        .min_w_0()
+                        .px(px(3.))
+                        .child(self.work_avatar(self.running_chat(), cx))
+                        .child(grow().child(self.activity_row(
+                            ix,
+                            I::Orbit,
+                            single_line(title),
+                            Phase::Active,
+                            cx,
+                        ))),
+                )
+                .when(self.expanded(ix) && !s.live.text.is_empty(), |d| {
+                    d.child(self.details(cx).child(text_block(&s.live.text)))
+                })
+            }
+            Part::Thought(_) => unreachable!("thought is projected as work"),
         };
+        // Place the launch after its input's first work disclosure when available.
+        // Keep receipts within an existing row to preserve journal anchors.
+        if self.personal() {
+            let work = |row: &Row| matches!(&row.part, Part::Work(g) if !matches!(g[0].part, Part::Body(_)));
+            let anchor = if work(r) {
+                ix.checked_sub(1).and_then(|i| rows.get(i))
+            } else if rows.get(ix + 1).is_some_and(work) {
+                None
+            } else {
+                Some(r)
+            };
+            let inputs = anchor.into_iter().flat_map(|row| match &row.part {
+                Part::Work(group) => group.as_slice(),
+                _ => std::slice::from_ref(row),
+            });
+            for input in inputs.filter_map(|r| r.entry(s)) {
+                for task in self.timeline.tasks(s, input) {
+                    item = item.child(row().mt_2().child(self.delegation_event(task, None, cx)));
+                    if task.finished() && !task.notified && !task.follow_up_blocked {
+                        item = item.child(row().mt_1().child(self.delegation_event(
+                            task,
+                            Some((&task.state, &task.result)),
+                            cx,
+                        )));
+                    }
+                }
+            }
+        }
         row()
             .w_full()
             .min_w_0()
@@ -368,58 +430,37 @@ impl Desk {
         self.current().is_some_and(|v| v.state == "running") && self.machines[self.host].online
     }
 
-    fn typing(&self, cx: &Context<Self>) -> Div {
-        let sweep = self.sweep.clone();
-        let active = self.running_chat();
-        let dots = canvas(
-            |_, _, _| (),
-            move |bounds, _, win, cx| {
-                if bounds.is_empty() || !win.content_mask().bounds.intersects(&bounds) {
-                    return;
-                }
-                let t = if active && !cx.reduce_motion() {
-                    sweep.phase(win, cx)
-                } else {
-                    0.
-                };
-                for i in 0..3 {
-                    let phase = (t - i as f32 * 0.18) * std::f32::consts::TAU;
-                    let strength = 0.65 + 0.35 * phase.cos();
-                    let color = cx.ink().foreground.muted.opacity(strength);
-                    let dot = Bounds::new(
-                        bounds.origin + point(px(i as f32 * 10.), px(0.)),
-                        size(px(6.), px(6.)),
-                    );
-                    win.paint_quad(fill(dot, color).corner_radii(px(3.)));
-                }
-            },
+    fn work_avatar(&self, active: bool, cx: &Context<Self>) -> AnyElement {
+        use crate::blobatar::{self, State};
+        let seed = if self.personal() {
+            &self.identity.seed
+        } else {
+            &self.id
+        };
+        let preset = if self.personal() {
+            self.identity.preset as u8
+        } else {
+            0
+        };
+        blobatar::avatar(
+            seed,
+            preset,
+            18.,
+            if active { State::Working } else { State::Idle },
+            active && self.identity.motion,
+            cx,
         )
-        .w(px(26.))
-        .h(px(6.));
-        row()
-            .gap_2()
-            .child(
-                row()
-                    .rounded_full()
-                    .px(px(17.))
-                    .py(px(14.))
-                    .bg(cx.ink().surface.subtle)
-                    .child(dots),
-            )
-            .child(label(tr("Typing…"), cx.ink().foreground.muted))
+        .into_any_element()
     }
 
     fn disclosure(&self, ix: usize, cx: &Context<Self>) -> Stateful<Div> {
-        let p = cx.ink();
         click(("work", ix), Do::ToggleTool(ix), cx)
             .min_w_0()
             .max_w_full()
             .gap_2()
-            .rounded_full()
-            .px(px(13.))
-            .py(px(7.))
-            .border_1()
-            .border_color(p.border.default)
+            .rounded_md()
+            .px(px(3.))
+            .py(px(3.))
             .text_size(px(13.))
             .line_height(px(20.))
             .font_weight(FontWeight::MEDIUM)
@@ -449,24 +490,61 @@ impl Desk {
             .last()
             .map(|e| clock(e.at))
             .unwrap_or_default();
+        let mut item = item;
+        let mut linked = Vec::new();
+        if self.personal() {
+            for e in entries.clone() {
+                let data = serde_json::from_str::<Value>(&e.text).unwrap_or_default();
+                for o in data["outcomes"].as_array().into_iter().flatten() {
+                    if let Some(id) = o["task"].as_str()
+                        && let Some(task) = self
+                            .data()
+                            .tasks
+                            .iter()
+                            .find(|t| t.id == id && t.source == self.id)
+                    {
+                        let result = (
+                            o["state"].as_str().unwrap_or_default(),
+                            o["result"].as_str().unwrap_or_default(),
+                        );
+                        linked.push(self.delegation_event(task, Some(result), cx));
+                    }
+                }
+            }
+        }
+        let summary =
+            linked.is_empty() || blocked || report.state.is_empty() || report.state == "mixed";
         let pill = self
             .disclosure(ix, cx)
             .text_color(p.foreground.secondary)
             .hover(move |d| d.bg(p.interaction.hover))
-            .child(glyph(I::Clock, 15.))
-            .child(div().flex_shrink_0().child(tr("Task report")))
-            .child(label(tr(state), color).flex_shrink_0())
-            .child(div().min_w_0().truncate().child(report.title))
-            .child(label(time, p.foreground.muted).flex_shrink_0())
+            .when(summary, |d| {
+                d.child(glyph(I::Clock, 14.))
+                    .child(div().flex_shrink_0().child(tr("Task report")))
+                    .child(label(tr(state), color).flex_shrink_0())
+                    .child(div().min_w_0().truncate().child(report.title))
+                    .child(label(time, p.foreground.muted).flex_shrink_0())
+            })
             .child(glyph(
                 if open {
                     I::ChevronDown
                 } else {
                     I::ChevronRight
                 },
-                14.,
+                12.,
             ));
-        let mut item = item.child(row().min_w_0().child(pill));
+        let mut actions = Some(pill);
+        for event in linked {
+            item = item.child(
+                row()
+                    .min_w_0()
+                    .child(event)
+                    .when(!summary, |d| d.children(actions.take())),
+            );
+        }
+        if let Some(pill) = actions {
+            item = item.child(row().min_w_0().child(pill));
+        }
         if open {
             if blocked {
                 item = item.child(
@@ -522,19 +600,7 @@ impl Desk {
             }
             _ => r.phase(s),
         };
-        let active = running
-            && s.live.question.is_none()
-            && group
-                .iter()
-                .any(|r| matches!(phase(r), Phase::Active | Phase::Waiting));
-        if active
-            && group.iter().all(|r| {
-                matches!(r.part, Part::Tool { result: None, .. })
-                    && self.timeline.row_tool(r, s, running).name == "emit_chat"
-            })
-        {
-            return item.child(self.typing(cx));
-        }
+        let active = self.timeline.work_active(ix, s, running);
         // Pair an exceptional status with the actual failing call, not
         // an unrelated later success in the same disclosure.
         let focus = group
@@ -549,6 +615,7 @@ impl Desk {
                 _ => 1,
             });
         let purpose = focus
+            .filter(|r| !active || matches!(phase(r), Phase::Waiting | Phase::Active))
             .map(|r| {
                 let tool = self.timeline.row_tool(r, s, running);
                 if !tool.preview.is_empty() {
@@ -571,34 +638,39 @@ impl Desk {
                     "Thinking"
                 })
             });
-        let (icon, color, status) = if active {
-            (I::Orbit, p.accent.text, "")
+        let (color, status) = if active {
+            (p.accent.text, String::new())
         } else if group.iter().any(|r| phase(r) == Phase::Failed) {
-            (I::CircleAlert, p.status.error, "Failed")
+            (p.status.error, title(tr("Failed"), purpose))
         } else if group.iter().any(|r| phase(r) == Phase::Cancelled) {
-            (I::Square, p.foreground.muted, "Cancelled")
+            (p.foreground.muted, title(tr("Cancelled"), purpose))
         } else if group.iter().any(|r| phase(r) != Phase::Done) {
-            (I::CircleQuestionMark, p.foreground.muted, "Result unknown")
+            (p.foreground.muted, title(tr("Result unknown"), purpose))
         } else {
-            // A successful peer call only means that the request was delivered.
-            // The target can still be waiting for the user or even fail later.
-            match focus.map(|r| self.timeline.row_tool(r, s, running).name) {
-                Some("start_session") => (I::ArrowUpRight, p.foreground.secondary, "Delegate work"),
-                Some("send_message") => {
-                    (I::ArrowUpRight, p.foreground.secondary, "Coordinate work")
-                }
-                _ => (I::CircleCheck, p.foreground.secondary, "Completed"),
-            }
+            let duration = work_duration(group, s);
+            (
+                p.foreground.secondary,
+                if let Some(ms) = duration {
+                    tr("Worked for {time}").replace(
+                        "{time}",
+                        &crate::formatter::duration(ms.saturating_mul(1000)),
+                    )
+                } else if matches!(group[0].part, Part::Body(_)) {
+                    tr("Context summary").to_owned()
+                } else {
+                    tr("Completed").to_owned()
+                },
+            )
         };
         let pill = self
             .disclosure(ix, cx)
             .text_color(color)
             .hover(move |d| d.bg(p.interaction.hover))
-            .child(glyph(icon, 15.))
+            .child(self.work_avatar(active, cx))
             .when_else(
                 active,
                 |d| d.child(self.sweep.purpose(purpose.to_owned())),
-                |d| d.child(div().min_w_0().truncate().child(title(tr(status), purpose))),
+                |d| d.child(div().min_w_0().truncate().child(status)),
             )
             .child(glyph(
                 if open {
@@ -606,7 +678,7 @@ impl Desk {
                 } else {
                     I::ChevronRight
                 },
-                14.,
+                12.,
             ));
         let mut item = item.child(row().child(pill));
         if !open {
@@ -625,34 +697,66 @@ impl Desk {
                         .child(self.copy_header(ix, "thought", "Thinking", text, cx))
                         .child(self.markdown(ix, &format!("work-thought-{sub}"), text, cx))
                 }
-                Part::Tool { .. } => {
+                Part::Tool { slot, .. } => {
                     let tool = self.timeline.row_tool(r, s, running);
                     let (_, name) = tool_name(tool.name);
+                    let key = (r.source, *slot);
+                    let expanded = self
+                        .timeline
+                        .tool_choices
+                        .get(&key)
+                        .copied()
+                        .unwrap_or(self.prefs.expand_tools);
+                    let status = tr(match tool.phase {
+                        Phase::Done => "Completed",
+                        Phase::Cancelled => "Cancelled",
+                        Phase::Failed => "Failed",
+                        Phase::Active if tool.preparing => "Preparing…",
+                        Phase::Active => "running",
+                        Phase::Waiting => "Waiting",
+                        Phase::Asking => "Awaiting reply",
+                        Phase::Unknown => "Result unknown",
+                    });
+                    let head = row()
+                        .id("tool-summary")
+                        .min_w_0()
+                        .gap_1()
+                        .rounded_md()
+                        .py_1()
+                        .cursor_pointer()
+                        .text_color(if tool.phase == Phase::Failed {
+                            p.status.error
+                        } else {
+                            p.foreground.secondary
+                        })
+                        .hover(move |d| d.bg(p.interaction.hover))
+                        .child(glyph(
+                            if expanded {
+                                I::ChevronDown
+                            } else {
+                                I::ChevronRight
+                            },
+                            12.,
+                        ))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(13.))
+                                .child(title(status, &title(name, tool.preview))),
+                        )
+                        .on_click(cx.listener(move |desk, _, _, cx| {
+                            desk.timeline.tool_choices.insert(key, !expanded);
+                            if !expanded {
+                                desk.list.pause_following_tail();
+                            }
+                            desk.list.remeasure_items(ix..ix + 1);
+                            cx.notify();
+                        }));
                     col()
                         .min_w_0()
-                        .child(
-                            label(
-                                title(
-                                    tr(match tool.phase {
-                                        Phase::Done => "Completed",
-                                        Phase::Cancelled => "Cancelled",
-                                        Phase::Failed => "Failed",
-                                        Phase::Active => "running",
-                                        Phase::Waiting => "Waiting",
-                                        Phase::Asking => "Awaiting reply",
-                                        Phase::Unknown => "Result unknown",
-                                    }),
-                                    &title(name, tool.preview),
-                                ),
-                                if tool.phase == Phase::Failed {
-                                    p.status.error
-                                } else {
-                                    p.foreground.secondary
-                                },
-                            )
-                            .truncate(),
-                        )
-                        .child(self.tool_details(ix, r, tool, cx))
+                        .child(head)
+                        .when(expanded, |d| d.child(self.tool_details(ix, r, tool, cx)))
                 }
                 _ => unreachable!(),
             };
@@ -664,31 +768,57 @@ impl Desk {
     fn bubble(&self, ix: usize, e: &Entry, text: &str, cx: &Context<Self>) -> Div {
         let p = cx.ink();
         let user = e.kind == "user";
-        let full = wide(text);
+        let intermediate = self.timeline.intermediate(ix, self.data());
+        let foldable = intermediate && self.prefs.fold_intermediate;
+        let open = !foldable || self.expanded(ix);
+        let mut body = col().w_full().min_w_0();
+        if foldable {
+            let preview = if open {
+                tr("Progress update").to_owned()
+            } else {
+                single_line(text)
+            };
+            body = body.child(
+                row().min_w_0().child(
+                    self.disclosure(ix, cx)
+                        .text_color(p.foreground.secondary)
+                        .hover(move |d| d.bg(p.interaction.hover))
+                        .child(glyph(
+                            if open {
+                                I::ChevronDown
+                            } else {
+                                I::ChevronRight
+                            },
+                            13.,
+                        ))
+                        .child(div().min_w_0().truncate().child(preview)),
+                ),
+            );
+            if !open {
+                return body;
+            }
+        }
         let image = matches!(&self.timeline.rows[ix].part, Part::Body(range) if range.start == 0)
             && ["images", "attachments"]
                 .iter()
                 .any(|k| e.data[*k].as_array().is_some_and(|v| !v.is_empty()));
-        let picture = image && text.is_empty();
         let mut bubble = col()
             .min_w_0()
             .overflow_hidden()
-            .rounded(px(20.))
-            .when(!full, |d| d.max_w(relative(if user { 0.8 } else { 0.85 })))
-            .when(full, |d| d.w_full())
-            .when(!picture, |d| {
-                d.px(px(15.)).py(px(11.)).bg(if user {
-                    p.accent.subtle
-                } else {
-                    p.surface.subtle
-                })
+            .when_else(
+                user && !wide(text),
+                |d| d.max_w(relative(0.84)),
+                |d| d.w_full(),
+            )
+            .when(user, |d| {
+                d.rounded(px(15.))
+                    .px(px(18.))
+                    .py(px(13.))
+                    .bg(p.surface.subtle)
             })
             .text_size(px(15.))
-            .line_height(px(22.))
+            .line_height(px(25.))
             .gap(px(8.));
-        if image {
-            bubble = self.attachments(bubble, e, cx);
-        }
         if !text.is_empty() {
             let key = match self.timeline.rows[ix].part {
                 Part::Chat { ordinal, .. } => format!("chat-{}-{ordinal}", e.id),
@@ -696,45 +826,117 @@ impl Desk {
             };
             bubble = bubble.child(self.markdown(ix, &key, text, cx));
         }
-        let row = row().min_w_0().w_full().when(user, |d| d.justify_end());
-        if text.is_empty() {
-            return row.child(bubble);
+        if image {
+            bubble = self.attachments(bubble, e, cx);
+        }
+        let line = row().min_w_0().w_full().when(user, |d| d.justify_end());
+        let node = (!self.personal() && e.id > 0).then_some(e.id);
+        if text.is_empty() && node.is_none() {
+            return body.child(line.child(bubble));
+        }
+        if !user && !intermediate && self.timeline.rows[ix].source < self.data().entries.len() {
+            let reply = quote(text);
+            bubble = bubble.child(
+                row()
+                    .gap_1()
+                    .text_color(p.foreground.muted)
+                    .child(
+                        self.button(("copy", ix), I::Copy, "", Do::Copy(text.to_owned()), cx)
+                            .h(px(24.))
+                            .px_1(),
+                    )
+                    .child(
+                        row()
+                            .id(("quote", ix))
+                            .h(px(24.))
+                            .px_1()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(p.interaction.hover))
+                            .child(glyph(I::Undo2, 14.))
+                            .tooltip(|w, cx| {
+                                gpui_component::tooltip::Tooltip::new(tr("Quote")).build(w, cx)
+                            })
+                            .on_click(cx.listener(move |desk, _, win, cx| {
+                                desk.insert_quote(&reply, win, cx)
+                            })),
+                    )
+                    .when(!self.personal() && e.id > 0, |d| {
+                        d.child(
+                            self.button(
+                                ("fork", ix),
+                                I::GitFork,
+                                "",
+                                Do::Tree(tree::Action::Locate(e.id)),
+                                cx,
+                            )
+                            .h(px(24.))
+                            .px_1(),
+                        )
+                    })
+                    .when(e.at > 0, |d| {
+                        d.child(label(clock(e.at), p.foreground.muted).ml_1())
+                    }),
+            );
         }
         // Capture the displayed slice, not a virtual list index that can be reused.
         let text = text.to_owned();
         let session = self.id.clone();
         let view = cx.weak_entity();
-        row.child(
-            bubble
-                .id(format!("bubble-{session}-{}-{ix}", e.id))
-                .context_menu(move |menu, _, _| {
-                    let copy = text.clone();
-                    let reply = quote(&text);
-                    let session = session.clone();
-                    let view = view.clone();
-                    menu.item(PopupMenuItem::new(tr("Copy")).on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
-                    }))
-                    .item(PopupMenuItem::new(tr("Quote")).on_click(move |_, win, cx| {
-                        let _ = view.update(cx, |desk, cx| {
-                            if desk.id != session
-                                || !desk.personal()
-                                || desk.editor.read(cx).is_composing()
-                                || desk.sending()
-                            {
-                                return;
-                            }
-                            desk.editor.update(cx, |editor, cx| {
-                                editor.set_selected_range(0..0, cx);
-                                editor.insert(reply.clone(), win, cx);
-                                editor.focus(win, cx);
+        let host = self.host;
+        body.child(
+            line.child(
+                bubble
+                    .id(format!("bubble-{session}-{}-{ix}", e.id))
+                    .context_menu(move |menu, _, _| {
+                        let copy = text.clone();
+                        let reply = quote(&text);
+                        let session = session.clone();
+                        let view = view.clone();
+                        let menu = if let Some(node) = node {
+                            let view = view.clone();
+                            let session = session.clone();
+                            menu.item(PopupMenuItem::new(tr("Conversation Tree")).on_click(
+                                move |_, win, cx| {
+                                    let _ = view.update(cx, |desk, cx| {
+                                        if desk.host == host && desk.id == session {
+                                            desk.act(Do::Tree(tree::Action::Locate(node)), win, cx);
+                                        }
+                                    });
+                                },
+                            ))
+                        } else {
+                            menu
+                        };
+                        if text.is_empty() {
+                            return menu;
+                        }
+                        menu.item(PopupMenuItem::new(tr("Copy")).on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                        }))
+                        .item(PopupMenuItem::new(tr("Quote")).on_click(move |_, win, cx| {
+                            let _ = view.update(cx, |desk, cx| {
+                                if desk.host == host && desk.id == session {
+                                    desk.insert_quote(&reply, win, cx);
+                                }
                             });
-                            desk.capture_reply(cx);
-                            cx.notify();
-                        });
-                    }))
-                }),
+                        }))
+                    }),
+            ),
         )
+    }
+
+    fn insert_quote(&mut self, reply: &str, win: &mut Window, cx: &mut Context<Self>) {
+        if self.editor.read(cx).is_composing() || self.sending() {
+            return;
+        }
+        self.editor.update(cx, |editor, cx| {
+            editor.set_selected_range(0..0, cx);
+            editor.insert(reply.to_owned(), win, cx);
+            editor.focus(win, cx);
+        });
+        self.capture_reply(cx);
+        cx.notify();
     }
 }
 
@@ -742,6 +944,42 @@ impl Desk {
 mod tests {
     use super::{Local, quote, separator, wide};
     use chrono::TimeZone;
+
+    #[test]
+    fn work_time_uses_journal_span_or_measured_latency_without_double_counting() {
+        use super::{Entry, Part, Row, Snapshot, work_duration};
+        let mut s = Snapshot {
+            entries: vec![
+                Entry {
+                    at: 1_000,
+                    ..Default::default()
+                },
+                Entry {
+                    at: 1_500,
+                    data: serde_json::json!({"ms": 600}),
+                    ..Default::default()
+                },
+                Entry {
+                    at: 2_000,
+                    data: serde_json::json!({"ms": 800}),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let group = [1, 2].map(|n| Row {
+            source: 0,
+            part: Part::Tool {
+                slot: n - 1,
+                result: Some(n),
+                preview: String::new(),
+            },
+        });
+        assert_eq!(work_duration(&group, &s), Some(1_000));
+        s.entries[0].at = 0;
+        assert_eq!(work_duration(&group, &s), Some(800));
+        assert_eq!(work_duration(&[], &s), None);
+    }
 
     #[test]
     fn role_and_activity_gaps() {

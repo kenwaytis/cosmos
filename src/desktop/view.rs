@@ -1,16 +1,11 @@
 #[path = "personal_panel.rs"]
 pub(super) mod personal_panel;
-#[path = "temporary_view.rs"]
-mod temporary_view;
 use super::*;
 #[path = "session_status.rs"]
 mod session_status;
 use session_status::{Status, Summary};
-#[path = "memory_notice.rs"]
-mod memory_notice;
 #[path = "metrics_bar.rs"]
 mod metrics_bar;
-pub(crate) use memory_notice::Notice;
 #[path = "right_bar.rs"]
 mod right_bar;
 #[path = "sidebars.rs"]
@@ -53,7 +48,7 @@ impl Render for Sidebar {
 use gpui_component::input::{Input, Textarea};
 use gpui_kit_assets::IconName as I;
 
-const DEFAULT_LEFT_WIDTH: f32 = 254.;
+const DEFAULT_LEFT_WIDTH: f32 = 266.;
 const PAGE_INSET: f32 = 12.;
 const TOOLS_INSET: f32 = 5.;
 const PAGE_RADIUS: f32 = 20.;
@@ -64,8 +59,6 @@ mod cosmos_view;
 mod guide;
 #[path = "task_dock.rs"]
 pub(super) mod task_dock;
-#[path = "workbench.rs"]
-pub(super) mod workbench;
 
 pub(crate) fn row() -> Div {
     div().flex().flex_row().items_center()
@@ -153,6 +146,17 @@ fn activity(text: &str) -> String {
     let action = text.split("  ").next().unwrap_or_default();
     timeline::single_line(conversation::tool_name(action).1)
 }
+fn sidebar_time(ms: i64) -> String {
+    let Some(time) = chrono::DateTime::from_timestamp_millis(ms) else {
+        return String::new();
+    };
+    let time = time.with_timezone(&chrono::Local);
+    match (chrono::Local::now().date_naive() - time.date_naive()).num_days() {
+        0 => time.format("%H:%M").to_string(),
+        1 => tr("Yesterday").to_owned(),
+        _ => time.format("%m/%d").to_string(),
+    }
+}
 fn age(ms: i64) -> String {
     let d = (chrono::Utc::now().timestamp_millis() - ms) / 1000;
     match d {
@@ -234,8 +238,14 @@ impl Desk {
             I::Copy if matches!(action, Do::Project(_)) => "Copy path",
             I::FolderOpen if matches!(action, Do::Project(_)) => "Reveal in file manager",
             I::Minus if matches!(action, Do::Project(_)) => "Unstage",
+            I::Pin if matches!(action, Do::PinPersonal) => {
+                if self.prefs.personal_pinned {
+                    "Unpin personal project"
+                } else {
+                    "Pin personal project"
+                }
+            }
             I::PanelLeft => "Toggle sidebar",
-            I::Search if matches!(action, Do::SearchChats) => "Search chats",
             I::Search => "Find session",
             I::LayoutGrid => "All workspaces",
             I::Command | I::Ellipsis => "Session actions",
@@ -298,6 +308,55 @@ impl Desk {
             .child(glyph(icon, 16.))
             .when(!text.is_empty(), |d| d.child(tr(text).to_owned()))
     }
+    fn find_sessions(&self, value: &str) -> Vec<(I, String, Do)> {
+        let mut matches = Vec::new();
+        let query = value.to_lowercase();
+        let project = self.personal_project_name();
+        for s in self
+            .global_session()
+            .into_iter()
+            .chain(self.personal_topics())
+        {
+            let title = self.personal_session_title(s);
+            if format!("{project} {title} {}", s.title)
+                .to_lowercase()
+                .contains(&query)
+            {
+                matches.push((
+                    I::MessageSquare,
+                    format!("{project}   /   {title}"),
+                    Do::Select(0, s.id.clone()),
+                ));
+                if matches.len() == 30 {
+                    break;
+                }
+            }
+        }
+        for (n, m) in self.machines.iter().enumerate() {
+            let mut seen = HashSet::new();
+            for s in m
+                .data
+                .sessions
+                .iter()
+                .filter(|s| !s.personal)
+                .chain(self.blank_projects(n))
+                .filter(|s| {
+                    seen.insert(&s.id)
+                        && format!("{} {}", s.path, s.title)
+                            .to_lowercase()
+                            .contains(&query)
+                })
+                .take(30)
+            {
+                matches.push((
+                    I::MessageSquare,
+                    format!("{}   /   {}", leaf(&s.path), session_title(&s.title)),
+                    Do::Select(n, s.id.clone()),
+                ));
+            }
+        }
+        matches
+    }
     fn projects(&self, n: usize) -> impl Iterator<Item = &String> {
         let mut paths = HashSet::new();
         let data = &self.machines[n].data;
@@ -329,11 +388,16 @@ impl Desk {
         } else {
             self.blank().filter(|d| d.session.id == item.id)
         };
-        let editable = self.machines[n].online && blank.is_none();
+        let global = n == 0 && item.personal && self.identity.main_id == item.id;
+        let editable = !global
+            && match blank {
+                Some(d) => item.personal && !d.sending && !self.blanks.read_only,
+                None => self.machines[n].online,
+            };
         let selected = self.host == n && self.id == item.id;
         let state = self.status(n, item);
         let tint = state.color(p);
-        let color = if selected && !state.tinted() {
+        let color = if selected {
             p.interaction.selected_foreground
         } else {
             p.foreground.primary
@@ -343,6 +407,11 @@ impl Desk {
         } else {
             state.icon()
         };
+        let title = if item.personal {
+            self.personal_session_title(item)
+        } else {
+            session_title(&item.title)
+        };
         click(
             format!("session-{n}-{}", item.id),
             Do::Select(n, item.id.clone()),
@@ -350,89 +419,101 @@ impl Desk {
         )
         .group("session-row")
         .flex_shrink_0()
-        .h(px(34.))
-        .pl_5()
-        .pr_2()
+        .h(px(35.))
+        .pl(px(if item.personal { 16. } else { 32. }))
+        .pr(px(10.))
         .rounded_md()
         .gap_2()
-        .text_size(px(13.))
+        .text_size(px(14.))
         .text_color(color)
         .relative()
-        .when(state.tinted(), |d| {
-            d.bg(tint.alpha(0.14))
-                .hover(move |d| d.bg(tint.alpha(0.22)))
-                .when(selected, |d| {
-                    d.border_1().border_color(p.foreground.primary.alpha(0.46))
+        .when(global, |d| {
+            d.h(px(46.))
+                .my(px(7.))
+                .rounded(px(12.))
+                .border_1()
+                .border_color(if selected {
+                    p.accent.text
+                } else {
+                    p.border.default
                 })
+                .bg(p.surface.elevated)
+                .font_weight(FontWeight::SEMIBOLD)
         })
-        .when(!state.tinted() && selected, |d| {
+        .when(selected, |d| {
             d.bg(p.interaction.selected)
+                .font_weight(FontWeight::SEMIBOLD)
         })
-        .when(!state.tinted() && !selected, |d| {
-            d.hover(move |e| e.bg(p.interaction.hover))
-        })
-        .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
+        .when(!selected, |d| d.hover(move |e| e.bg(p.interaction.hover)))
         .when(state.active(), |d| d.child(state.tide(clock.clone())))
         .when(state != Status::Idle, |d| {
             d.tooltip(move |w, cx| {
                 gpui_component::tooltip::Tooltip::new(tr(state.title())).build(w, cx)
             })
         })
-        .child(row().w(px(14.)).justify_center().text_color(tint).child(
-            if state == Status::Running {
-                // GPUI rotates the cached sprite and honors reduced motion.
-                gpui::svg()
-                    .path(icon.path())
-                    .size(px(14.))
-                    .flex_shrink_0()
-                    .text_color(tint)
-                    .with_timed_transformation(gpui::TimedTransformation::rotation(
-                        std::time::Duration::from_secs(1),
-                        gpui::Transformation::default(),
-                    ))
-                    .into_any_element()
-            } else {
-                glyph(icon, 14.).into_any_element()
-            },
-        ))
-        .child(
-            grow()
-                .truncate()
-                .child(if let Some(d) = blank.filter(|_| item.personal) {
-                    if d.text.trim().is_empty() {
-                        tr("New chat").to_owned()
-                    } else {
-                        clip(d.text.trim(), 70)
-                    }
-                } else {
-                    session_title(&item.title)
-                }),
-        )
-        .child(
-            label(
-                if blank.is_some() {
-                    String::new()
-                } else if item.queued > 0 {
-                    format!("+{}", item.queued)
-                } else {
-                    age(item.updated)
-                },
-                if selected && !state.tinted() {
-                    p.interaction.selected_foreground
-                } else {
-                    p.foreground.muted
-                },
+        .when(global, |d| {
+            d.child(
+                row()
+                    .text_color(p.accent.text)
+                    .child(glyph(I::Sparkles, 17.)),
             )
-            .text_size(px(11.))
-            .when(editable, |d| {
-                d.min_w(px(40.))
-                    .text_right()
-                    .group_hover("session-row", |d| d.invisible())
-            }),
+        })
+        .child(grow().truncate().child(title))
+        .child(
+            row()
+                .gap_1()
+                .flex_shrink_0()
+                .when(editable, |d| {
+                    d.group_hover("session-row", |d| d.invisible())
+                })
+                .when(state != Status::Idle || (item.pinned && !global), |d| {
+                    d.text_color(tint).child(if state == Status::Running {
+                        gpui::svg()
+                            .path(icon.path())
+                            .size(px(14.))
+                            .flex_shrink_0()
+                            .text_color(tint)
+                            .with_timed_transformation(gpui::TimedTransformation::rotation(
+                                std::time::Duration::from_secs(1),
+                                gpui::Transformation::default(),
+                            ))
+                            .into_any_element()
+                    } else {
+                        glyph(icon, 14.).into_any_element()
+                    })
+                })
+                .when(
+                    item.queued > 0 || (state == Status::Idle && (global || blank.is_none())),
+                    |d| {
+                        let text = if item.queued > 0 {
+                            format!("+{}", item.queued)
+                        } else if global {
+                            tr("Chat anytime").to_owned()
+                        } else {
+                            sidebar_time(item.updated)
+                        };
+                        d.child(
+                            label(text, if selected { color } else { p.foreground.muted })
+                                .text_size(px(11.)),
+                        )
+                    },
+                )
+                .when(global, |d| {
+                    d.child(
+                        row()
+                            .text_color(p.accent.text)
+                            .child(glyph(I::ChevronRight, 13.)),
+                    )
+                }),
         )
         .when(editable, |d| {
             d.child(
                 row()
+                    .bg(if selected {
+                        p.surface.base.blend(p.interaction.selected)
+                    } else {
+                        p.surface.base.blend(p.interaction.hover)
+                    })
                     .absolute()
                     .right_1()
                     .invisible()
@@ -462,6 +543,18 @@ impl Desk {
             )
         })
     }
+    // Only explicit navigation should reopen a group. Snapshot refreshes and
+    // status animations must respect a manual collapse of the current project.
+    pub(super) fn reveal_sidebar_group(&mut self) {
+        if let Some(s) = self.current() {
+            let group = if s.personal {
+                cosmos_view::personal_group_key()
+            } else {
+                (self.host, s.path.clone())
+            };
+            self.collapsed.remove(&group);
+        }
+    }
     fn sidebar(&mut self, clock: &Sweep, cx: &mut Context<Self>) -> AnyElement {
         // Search, resume and snapshot reordering can select a row beyond the
         // current page. Only grow the prefix; never undo a manual expansion.
@@ -476,7 +569,19 @@ impl Desk {
             self.project_pages
                 .reveal((self.host, active.path.clone()), index);
         }
-        let contact = (self.menu != Menu::Drawer).then(|| self.cosmos_brand(cx).flex_1());
+        if self.personal() && !self.main_chat() {
+            let active = self.personal_topics().position(|s| s.id == self.id);
+            if let Some(index) = active {
+                self.project_pages
+                    .reveal(cosmos_view::personal_group_key(), index);
+            }
+        }
+        let mut personal = Some(self.personal_group(clock, cx));
+        let fixed = if self.prefs.personal_pinned {
+            personal.take()
+        } else {
+            None
+        };
         let p = cx.ink();
         let mut tree = col()
             .id("tree")
@@ -484,8 +589,8 @@ impl Desk {
             .overflow_y_scroll()
             .min_h_0()
             .flex_1()
-            .px_2()
-            .gap_1();
+            .px(px(14.))
+            .children(personal);
         for (n, m) in self.machines.iter().enumerate() {
             let host = &self.hosts[n];
             let counts: Summary = m
@@ -497,9 +602,9 @@ impl Desk {
                 .collect();
             tree = tree.child(
                 row()
-                    .h(px(32.))
+                    .h(px(35.))
                     .flex_shrink_0()
-                    .mt_3()
+                    .mt_4()
                     .gap_1()
                     .pl_2()
                     .child(dot(if m.online {
@@ -511,7 +616,7 @@ impl Desk {
                         grow()
                             .pl_1()
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(px(13.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(if n == 0 {
                                 tr("This computer").into()
@@ -601,14 +706,13 @@ impl Desk {
                 let key = format!("group-{n}-{}", path);
                 tree = tree.child(
                     click(key, Do::ToggleGroup(n, path.clone()), cx)
-                        .px_2()
-                        .mt_1()
+                        .pl_3()
                         .flex_shrink_0()
-                        .h(px(30.))
+                        .h(px(35.))
                         .rounded_md()
                         .gap_2()
-                        .text_size(px(13.))
-                        .text_color(p.foreground.secondary)
+                        .text_size(px(14.))
+                        .text_color(p.foreground.primary)
                         .hover(move |d| d.bg(p.interaction.hover))
                         .child(glyph(if folded { I::Folder } else { I::FolderOpen }, 15.))
                         .child(
@@ -662,89 +766,73 @@ impl Desk {
                 }
             }
         }
+        tree = tree.when(
+            !self
+                .machines
+                .iter()
+                .any(|m| m.data.sessions.iter().any(|s| !s.personal)),
+            |d| {
+                d.child(
+                    col()
+                        .px_3()
+                        .child(
+                            self.button("first-folder", I::FolderOpen, "Open folder", Do::Pick, cx)
+                                .justify_start(),
+                        )
+                        .child(
+                            self.button(
+                                "first-host",
+                                I::Server,
+                                "Connect over SSH",
+                                Do::Open(Menu::Settings(Page::Hosts)),
+                                cx,
+                            )
+                            .justify_start(),
+                        ),
+                )
+            },
+        );
         col()
             .size_full()
             .flex_shrink_0()
-            .pt_2()
-            .when_some(contact, |d, contact| {
-                d.child(
-                    row()
-                        .px_3()
-                        .gap_1()
-                        .flex_shrink_0()
-                        .child(contact)
-                        .when(CUSTOM_TITLE_BAR, |d| {
-                            d.child(self.button("bar", I::PanelLeft, "", Do::ToggleBar, cx))
-                        }),
-                )
-            })
             .child(
-                col()
-                    .px_3()
-                    .py_2()
-                    .gap_1()
-                    .child(
-                        self.button(
-                            "sidebar-agents",
-                            I::Orbit,
-                            "Agent center",
-                            Do::Open(Menu::Agents),
-                            cx,
-                        )
-                        .justify_start()
-                        .h(px(34.)),
-                    )
-                    .child(
-                        row()
-                            .child(
-                                self.button(
-                                    "search",
-                                    I::Search,
-                                    "Find session",
-                                    Do::Open(Menu::Find),
-                                    cx,
-                                )
-                                .justify_start()
-                                .flex_1()
-                                .h(px(34.)),
-                            )
-                            .child(self.button("index", I::LayoutGrid, "", Do::Overview, cx)),
-                    ),
+                self.button(
+                    "search",
+                    I::Search,
+                    "Find session",
+                    Do::Open(Menu::Find),
+                    cx,
+                )
+                .mx(px(17.))
+                .mb_4()
+                .px(px(10.))
+                .h(px(35.))
+                .rounded_lg()
+                .border_1()
+                .border_color(p.border.default)
+                .justify_start()
+                .child(grow())
+                .child(label(
+                    if cfg!(target_os = "macos") {
+                        "⌘ K"
+                    } else {
+                        "Ctrl K"
+                    },
+                    p.foreground.muted,
+                )),
             )
-            .when(
-                !self
-                    .machines
-                    .iter()
-                    .any(|m| m.data.sessions.iter().any(|s| !s.personal)),
-                |d| {
-                    d.child(
-                        col()
-                            .px_3()
-                            .child(
-                                self.button(
-                                    "first-folder",
-                                    I::FolderOpen,
-                                    "Open folder",
-                                    Do::Pick,
-                                    cx,
-                                )
-                                .justify_start(),
-                            )
-                            .child(
-                                self.button(
-                                    "first-host",
-                                    I::Server,
-                                    "Connect over SSH",
-                                    Do::Open(Menu::Settings(Page::Hosts)),
-                                    cx,
-                                )
-                                .justify_start(),
-                            ),
-                    )
-                },
-            )
+            .when_some(fixed, |d, panel| {
+                d.child(panel.mx(px(14.)).max_h(relative(0.55)))
+            })
             .child(tree)
-            .child(row().p_3().child(self.settings_button(false, cx)))
+            .child(
+                row()
+                    .flex_shrink_0()
+                    .px_4()
+                    .py_2()
+                    .child(grow().child(self.settings_button(false, cx)))
+                    .child(self.button("index", I::LayoutGrid, "", Do::Overview, cx)),
+            )
             .into_any_element()
     }
     fn overview(&self, cx: &Context<Self>) -> AnyElement {

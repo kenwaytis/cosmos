@@ -9,12 +9,6 @@ pub(super) const POSES: [(State, &str); 7] = [
     (State::Error, "Failed"),
     (State::Disconnected, "Offline"),
 ];
-const STYLES: [(&str, &str); 3] = [
-    ("natural", "Natural"),
-    ("brief", "Concise"),
-    ("detailed", "Detailed"),
-];
-
 pub(super) fn preference(
     id: &'static str,
     title: &'static str,
@@ -114,9 +108,6 @@ impl Desk {
                         })
                 }));
         }
-        if !global {
-            return self.quick_settings(cx);
-        }
         let reduced = !self.identity.motion;
         let body = col()
             .min_w_0()
@@ -164,137 +155,119 @@ impl Desk {
                         p.surface.elevated
                     }),
             );
-        body.child(
-            div()
-                .pt(px(12.))
-                .px(px(6.))
-                .text_size(px(13.))
-                .child(tr("Reply preference")),
-        )
-        .child(
-            row()
-                .mt_2()
-                .rounded_lg()
-                .p_1()
-                .bg(p.surface.subtle)
-                .children(STYLES.iter().map(|&(style, title)| {
-                    click(style, PA(Action::Style(style)), cx)
-                        .flex_1()
-                        .h(px(28.))
-                        .text_size(px(12.))
-                        .justify_center()
-                        .rounded_md()
-                        .when(self.identity.style == style, |d| {
-                            d.bg(p.surface.canvas).shadow_sm()
-                        })
-                        .when(self.identity.style != style, |d| {
-                            d.hover(|d| d.bg(p.interaction.hover))
-                        })
-                        .child(tr(title))
-                })),
-        )
-        .child(header("Appearance", p))
-        .child(
-            preference("pa-motion", "Reduce motion", PA(Action::Motion), cx)
-                .child(grow())
-                .child(switch),
-        )
-        .child(
-            preference(
-                "pa-preview",
-                "Preview avatar states",
-                PA(Action::Preview),
-                cx,
-            )
-            .child(grow())
-            .child(glyph(I::ChevronRight, 14.)),
-        )
-    }
-
-    pub(super) fn quick_settings(&self, cx: &Context<Self>) -> Div {
-        let p = cx.ink();
-        let mut body = col().child(header("This conversation", p));
-        if let Some(s) = self.current() {
-            let capability = self.data().catalog.metadata.get(&s.model);
-            let anchor = self.model_menu.anchor.clone();
-            let mut selectors = col()
-                .on_children_prepainted(move |children, _, _| {
-                    if let Some(bounds) = children.first() {
-                        anchor.set(*bounds);
-                    }
-                })
-                .child(
-                    preference("pa-model", "Model", Do::Open(Menu::Model), cx)
-                        .child(
-                            label(
-                                capability.map_or(&s.model, |c| &c.display).clone(),
-                                p.foreground.secondary,
-                            )
-                            .min_w_0()
-                            .flex_1()
-                            .truncate()
-                            .text_right(),
-                        )
-                        .child(glyph(I::ChevronDown, 14.)),
-                );
-            if let Some(c) = capability.filter(|c| !c.levels.is_empty() || c.priority) {
-                selectors = selectors.child(
-                    preference("pa-effort", "Reasoning", Do::Open(Menu::Effort), cx)
-                        .child(
-                            label(
-                                model_menu::effort_label(c.level(&s.effort)),
-                                p.foreground.secondary,
-                            )
-                            .min_w_0()
-                            .flex_1()
-                            .truncate()
-                            .text_right(),
-                        )
-                        .child(glyph(I::ChevronDown, 14.)),
-                );
-            }
-            body = body.child(selectors);
-        }
-
-        if self.data().route_defaults.is_some() {
-            if self.current().is_some_and(|s| s.follow_personal) {
-                body = body.child(hint("Following Cosmos defaults", p));
-            } else {
-                body = body.child(
-                    self.button(
-                        "pa-inherit",
-                        I::RefreshCw,
-                        "Restore inheritance",
-                        Do::Change("inherit_personal".into(), String::new()),
-                        cx,
-                    )
-                    .mt_1()
-                    .justify_start(),
-                );
-            }
-        } else {
-            body = body.child(hint("Update this Host to configure model defaults", p));
-        }
-        body = body.child(header("Settings", p));
-        for (id, title, target) in [
-            (
-                "pa-policy",
-                "Delegation policy",
-                Do::Open(Menu::Settings(Page::Delegation)),
-            ),
-            ("pa-customize", "Personalization", PA(Action::Customize)),
-            (
-                "pa-all",
-                "All settings",
-                Do::Open(Menu::Settings(Page::Cosmos)),
-            ),
-        ] {
-            body = body.child(
-                preference(id, title, target, cx)
+        body.child(header("Appearance", p))
+            .child(
+                preference("pa-motion", "Reduce motion", PA(Action::Motion), cx)
                     .child(grow())
-                    .child(glyph(I::ChevronRight, 14.)),
-            );
-        }
-        body
+                    .child(switch),
+            )
+            .child(
+                preference(
+                    "pa-preview",
+                    "Preview avatar states",
+                    PA(Action::Preview),
+                    cx,
+                )
+                .child(grow())
+                .child(glyph(I::ChevronRight, 14.)),
+            )
     }
+
+    pub(super) fn profile_document(
+        &self,
+        name: &'static str,
+        title: &'static str,
+        icon: I,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let p = cx.ink();
+        click(name, PA(Action::Document(name)), cx)
+            .w_full()
+            .h(px(48.))
+            .gap_2()
+            .px(px(6.))
+            .rounded_md()
+            .hover(|d| d.bg(p.interaction.hover))
+            .text_size(px(14.))
+            .child(glyph(icon, 15.))
+            .child(grow().truncate().child(tr(title)))
+            .child(label(name, p.foreground.secondary).text_size(px(12.)))
+            .child(glyph(I::ArrowUpRight, 13.))
+    }
+    pub(super) fn persona(&self, cx: &Context<Self>) -> Div {
+        let p = cx.ink();
+        col()
+            .pt_2()
+            .child(self.profile_document("SOUL.md", "Identity and persona", I::Sparkles, cx))
+            .when_some(
+                self.pa_panel.soul.as_ref().filter(|s| !s.is_empty()),
+                |d, text| {
+                    d.child(
+                        label(text.clone(), p.foreground.secondary)
+                            .px(px(6.))
+                            .pb_2()
+                            .text_size(px(13.))
+                            .line_height(px(21.)),
+                    )
+                },
+            )
+            .child(self.profile_document("AGENTS.md", "Work rules", I::FileText, cx))
+    }
+    pub(super) fn load_soul(&mut self, cx: &mut Context<Self>) {
+        self.pa_panel.soul = Some(String::new());
+        let job = cx.background_executor().spawn(async {
+            use std::io::Read;
+            let mut text = Vec::new();
+            std::fs::File::open(profile_path("SOUL.md")?)
+                .ok()?
+                .take(4096)
+                .read_to_end(&mut text)
+                .ok()?;
+            let text = String::from_utf8_lossy(&text);
+            let prose = text
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty() && !line.starts_with('#'))
+                .collect::<Vec<_>>()
+                .join(" ");
+            Some(clip(&prose, 200))
+        });
+        cx.spawn(async move |this, cx| {
+            let excerpt = job.await;
+            let _ = this.update(cx, |s, cx| {
+                s.pa_panel.soul = Some(excerpt.unwrap_or_default());
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    pub(super) fn open_profile_document(&mut self, name: &'static str, cx: &mut Context<Self>) {
+        let job = cx
+            .background_executor()
+            .spawn(async move { profile_path(name) });
+        cx.spawn(async move |this, cx| {
+            let path = job.await;
+            let _ = this.update(cx, |s, cx| {
+                if let Some(path) = path {
+                    cx.open_with_system(&path);
+                } else {
+                    s.error = format!("{}: {name}", tr("Cannot open path"));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+// Resolve only fixed local profile documents, never a path supplied by a session.
+fn profile_path(name: &str) -> Option<std::path::PathBuf> {
+    if !matches!(name, "USER.md" | "SOUL.md" | "AGENTS.md") {
+        return None;
+    }
+    let root = std::path::PathBuf::from(cosmos_agent::personal_files::ensure().ok()?)
+        .canonicalize()
+        .ok()?;
+    let file = root.join(name);
+    targets::safe_file(&file).filter(|path| *path == file)
 }

@@ -443,38 +443,4 @@ mod tests {
         );
         Ok(())
     }
-    #[tokio::test]
-    async fn dedicated_temporary_disconnect_cancels_and_wins_ready_race() -> Result<()> {
-        let (client, server) = tokio::io::duplex(64);
-        let mut lines = BufReader::new(server).lines();
-        let (tx, rx) = oneshot::channel::<()>();
-        {
-            let work = while_connected(&mut lines, rx);
-            tokio::pin!(work);
-            tokio::select! {biased;_=&mut work=>panic!(),_=tokio::task::yield_now()=>{}}
-            drop(client);
-            assert!(work.await.is_none());
-        }
-        assert!(tx.send(()).is_err());
-        assert_eq!(while_connected(&mut lines, async { 42 }).await, None);
-        let temp = Request::Temporary {
-            route: "route".into(),
-            nonce: String::new(),
-            messages: vec!["turn".into()],
-        };
-        let wrapped = |r| Request::Attached {
-            request: Box::new(r),
-            attachments: vec![],
-        };
-        assert!(ephemeral(&temp) && ephemeral(&wrapped(temp)));
-        let submit = Request::Submit {
-            id: "id".into(),
-            branch: None,
-            text: "message".into(),
-            mode: "follow".into(),
-            images: vec![],
-        };
-        assert!(!ephemeral(&submit) && !ephemeral(&wrapped(submit)));
-        Ok(())
-    }
 }

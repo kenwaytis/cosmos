@@ -120,6 +120,8 @@ pub(crate) enum Setting {
     AutoUpdates,
     Sidebar,
     Tools,
+    AutoExpandWork,
+    FoldIntermediate,
     Follow,
     Startup(Startup),
     SendTiming(SendTiming),
@@ -428,9 +430,13 @@ impl Desk {
         }
     }
     pub fn expanded(&self, i: usize) -> bool {
-        self.timeline
-            .default_open(i, self.data(), self.prefs.expand_tools)
-            ^ self.toggled.contains(&i)
+        self.toggled.get(&i).copied().unwrap_or_else(|| {
+            self.timeline.default_open(
+                i,
+                self.data(),
+                self.prefs.auto_expand_work && self.machines[self.host].online,
+            )
+        })
     }
     // A host can publish its first catalog (or replace it) while settings is open.
     // Never reuse another route's draft, or overwrite typing on ordinary redraws.
@@ -916,7 +922,6 @@ impl Desk {
             }
             Setting::SendTiming(timing) => self.prefs.send_timing = timing,
             Setting::Startup(mode) => {
-                self.prefs.start_overview = false;
                 self.prefs.startup = mode;
             }
             Setting::AutoUpdates => {
@@ -925,22 +930,17 @@ impl Desk {
                     self.check_updates(false, cx);
                 }
             }
-            Setting::Sidebar => {
-                let hidden = self.prefs.engineering_sidebar_hidden();
-                if self.prefs.showing_cosmos {
-                    self.prefs.other_layout.hide_sidebar = !hidden;
-                } else {
-                    self.prefs.hide_sidebar = !hidden;
-                }
+            Setting::Sidebar => self.prefs.hide_sidebar = !self.prefs.hide_sidebar,
+            Setting::AutoExpandWork => {
+                self.prefs.auto_expand_work = !self.prefs.auto_expand_work;
+                self.list.remeasure();
+            }
+            Setting::FoldIntermediate => {
+                self.prefs.fold_intermediate = !self.prefs.fold_intermediate;
+                self.list.remeasure();
             }
             Setting::Tools => {
                 self.prefs.expand_tools = !self.prefs.expand_tools;
-                self.toggled.retain(|i| {
-                    !matches!(
-                        self.timeline.rows.get(*i).map(|r| &r.part),
-                        Some(timeline::Part::Tool { .. })
-                    )
-                });
                 self.list.remeasure();
             }
             Setting::Follow => {
@@ -965,7 +965,7 @@ impl Desk {
                 let Menu::Settings(page) = self.menu else {
                     return;
                 };
-                if (matches!(page, Page::Memory | Page::Context) && self.dismiss_work(cx))
+                if (page == Page::Context && self.dismiss_work(cx))
                     || (page == Page::Usage && self.dismiss_usage(cx))
                 {
                     return;
@@ -1322,7 +1322,7 @@ mod tests {
             r#"{"dark":true,"language":"zh-CN","session":"last","seen":{"last":8}}"#,
         )
         .unwrap();
-        assert!(p.theme.mode == crate::Mode::Dark && !p.hide_sidebar && !p.start_overview);
+        assert!(p.theme.mode == crate::Mode::Dark && !p.hide_sidebar);
         assert!(!p.expand_tools);
         assert!(!p.disable_update_checks && p.pending_version.is_none());
         assert_eq!(p.follow_mode(), FollowMode::Tail);

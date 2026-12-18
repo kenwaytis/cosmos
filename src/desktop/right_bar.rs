@@ -5,6 +5,7 @@ use std::{path::PathBuf, time::Duration};
 #[derive(Clone)]
 pub(crate) enum ProjectAction {
     Toggle,
+    Cosmos,
     Tab(bool),
     Refresh,
     Copy,
@@ -17,6 +18,8 @@ use ProjectAction as A;
 
 #[derive(Default)]
 pub(crate) struct Tools {
+    pub(super) project: bool,
+    full: bool,
     root: Option<PathBuf>,
     open: HashSet<PathBuf>,
     selected: Option<PathBuf>,
@@ -32,16 +35,25 @@ impl Desk {
         if !self.hosts[self.host].ssh.is_empty() {
             return None;
         }
-        Some(PathBuf::from(&self.current().filter(|s| !s.personal)?.path))
+        let session = self.current()?;
+        let root = PathBuf::from(&session.path);
+        if !root.is_absolute() {
+            return None;
+        }
+        Some(if session.personal {
+            root.join("workspace")
+        } else {
+            root
+        })
     }
     pub(crate) fn tools_visible(&self) -> bool {
-        !self.personal()
-            && self.prefs.right_open
-            && self.menu != Menu::Tree
-            && self.tools.root.is_some()
+        self.prefs.right_open && self.menu != Menu::Tree
+    }
+    fn show_project(&self) -> bool {
+        self.tools_visible() && self.tools.project && self.tools.root.is_some()
     }
     pub(super) fn composing_commit(&self, cx: &App) -> bool {
-        self.tools_visible()
+        self.show_project()
             && self.prefs.right_git
             && self
                 .tools
@@ -50,20 +62,21 @@ impl Desk {
                 .is_some_and(|input| input.read(cx).is_composing())
     }
     pub(super) fn sync_tools(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.personal() {
-            // Keep the project input, opened folders and selection while away.
-            self.tools.poll = None;
-            self.tools.loading = None;
-            return;
-        }
         let root = self.local_project();
         if root != self.tools.root {
             self.tools = Tools {
+                project: self.tools.project,
                 root,
                 ..Default::default()
             };
         }
-        if !self.tools_visible() {
+        self.tools.full =
+            sidebars::Layout::new(w.viewport_size().width, &self.prefs, self.tools_visible()).right
+                == Some(w.viewport_size().width);
+        if self.tools_visible() && !self.tools.project {
+            self.restore_persona(cx);
+        }
+        if !self.show_project() {
             self.tools.poll = None;
             self.tools.loading = None;
             return;
@@ -92,7 +105,7 @@ impl Desk {
         }
     }
     fn refresh_tools(&mut self, cx: &mut Context<Self>) {
-        if !self.tools_visible() || self.tools.writing {
+        if !self.show_project() || self.tools.writing {
             return;
         }
         let Some(root) = self.tools.root.clone() else {
@@ -113,19 +126,19 @@ impl Desk {
         }));
     }
     pub(crate) fn project_action(&mut self, a: A, w: &mut Window, cx: &mut Context<Self>) {
-        if self.tools.root.is_none() || self.local_project() != self.tools.root {
-            return;
-        }
         match a {
             A::Toggle => {
                 self.prefs.right_open = !self.prefs.right_open;
                 self.save_prefs();
             }
+            A::Cosmos => self.tools.project = false,
             A::Tab(git) => {
+                self.tools.project = true;
                 self.prefs.right_git = git;
                 self.save_prefs();
                 self.refresh_tools(cx);
             }
+            _ if !self.show_project() || self.local_project() != self.tools.root => (),
             A::Refresh => self.refresh_tools(cx),
             A::Copy | A::Reveal => {
                 if let Some(path) = &self.tools.selected {
@@ -194,76 +207,98 @@ impl Desk {
             }
         }
     }
-    pub(super) fn right_bar(&self, width: Pixels, cx: &Context<Self>) -> Div {
+    pub(super) fn right_bar(&self, width: Pixels, cx: &mut Context<Self>) -> Div {
         let p = cx.ink();
+        let project = self.tools.project;
         let git = self.prefs.right_git;
-        let count = self
-            .tools
-            .snapshot
-            .repo
-            .as_ref()
-            .map_or(0, |r| r.changes.len());
-        let head = row()
-            .h(px(48.))
+        let tabs = row()
+            .h(px(38.))
             .flex_shrink_0()
-            .gap_1()
-            .child(
-                self.button("explorer", I::Files, "", Do::Project(A::Tab(false)), cx)
-                    .when(!git, |d| d.bg(p.interaction.selected)),
-            )
-            .child(
-                self.button(
-                    "source-control",
-                    I::GitBranch,
-                    "",
-                    Do::Project(A::Tab(true)),
-                    cx,
-                )
-                .when(git, |d| d.bg(p.interaction.selected))
-                .when(count > 0, |d| {
-                    d.child(
-                        label(count.to_string(), p.accent.on_fill)
-                            .px_1()
-                            .rounded_full()
-                            .bg(p.accent.fill),
-                    )
+            .rounded(px(10.))
+            .p(px(3.))
+            .bg(p.surface.subtle)
+            .children(
+                [
+                    ("Cosmos", I::Orbit, A::Cosmos, !project),
+                    ("Files", I::Files, A::Tab(false), project && !git),
+                    ("Git", I::GitBranch, A::Tab(true), project && git),
+                ]
+                .into_iter()
+                .map(|(title, icon, action, active)| {
+                    click(title, Do::Project(action), cx)
+                        .h_full()
+                        .min_w_0()
+                        .flex_1()
+                        .rounded(px(7.))
+                        .gap(px(5.))
+                        .justify_center()
+                        .text_size(px(13.))
+                        .text_color(p.foreground.secondary)
+                        .when(active, |d| {
+                            d.bg(p.surface.canvas)
+                                .shadow_sm()
+                                .text_color(p.accent.text)
+                                .font_weight(FontWeight::SEMIBOLD)
+                        })
+                        .when(!active, |d| d.hover(|d| d.bg(p.interaction.hover)))
+                        .when(width >= px(275.), |d| d.child(glyph(icon, 14.)))
+                        .child(div().truncate().child(tr(title)))
                 }),
-            )
-            .child(grow())
-            .child(self.button(
-                "tools-refresh",
-                I::RefreshCw,
-                "",
-                Do::Project(A::Refresh),
-                cx,
+            );
+        let inset = TOOLS_INSET + 11.;
+        let body = if !project {
+            self.personal_panel(width - px(inset + 16.), cx)
+        } else if self.tools.root.is_none() {
+            col().pt_4().child(label(
+                tr("Select a local project to use Files and Git."),
+                p.foreground.secondary,
             ))
-            .child(self.button("tools-close", I::X, "", Do::Project(A::Toggle), cx));
-        let body = col()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .pr_2()
-            .pb_3()
-            .overflow_hidden()
-            .child(head)
-            .child(
-                label(
-                    tr(if git { "Source Control" } else { "Explorer" }),
-                    p.foreground.primary,
+        } else {
+            col()
+                .flex_1()
+                .min_h_0()
+                .pb_3()
+                .child(
+                    row()
+                        .h(px(44.))
+                        .flex_shrink_0()
+                        .child(
+                            label(
+                                tr(if git { "Source Control" } else { "Explorer" }),
+                                p.foreground.primary,
+                            )
+                            .font_weight(FontWeight::SEMIBOLD),
+                        )
+                        .child(grow())
+                        .child(self.button(
+                            "tools-refresh",
+                            I::RefreshCw,
+                            "",
+                            Do::Project(A::Refresh),
+                            cx,
+                        )),
                 )
-                .font_weight(FontWeight::SEMIBOLD)
-                .mb_1(),
-            )
-            .child(if git {
-                self.git_panel(cx)
-            } else {
-                self.file_panel(cx)
-            });
-        row()
+                .child(if git {
+                    self.git_panel(cx)
+                } else {
+                    self.file_panel(cx)
+                })
+        };
+        col()
             .w(width)
             .h_full()
             .flex_shrink_0()
-            .pl(px(TOOLS_INSET))
+            .pl(px(inset))
+            .pr(px(16.))
+            .overflow_hidden()
+            .child(
+                row()
+                    .flex_shrink_0()
+                    .child(tabs.flex_1())
+                    .when(self.tools.full, |d| {
+                        d.child(self.button("tools-close", I::X, "", Do::Project(A::Toggle), cx))
+                    }),
+            )
             .child(body)
     }
 }
@@ -508,7 +543,7 @@ impl Desk {
         panel
             .child(changes)
             .child(
-                label(tr("History"), p.foreground.secondary)
+                label(tr("Commit history"), p.foreground.secondary)
                     .border_t_1()
                     .border_color(p.border.default)
                     .pt_1()

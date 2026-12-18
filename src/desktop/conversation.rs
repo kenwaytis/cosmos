@@ -8,10 +8,9 @@ pub(super) mod chat;
 mod question_view;
 #[path = "task_cards.rs"]
 mod task_cards;
-pub(super) use task_cards::task_status;
 
 pub(super) fn column() -> Div {
-    col().w_full().min_w_0().max_w(px(858.)).px_7()
+    col().w_full().min_w_0().max_w(px(712.)).px(px(18.))
 }
 
 pub(super) fn tool_name(name: &str) -> (I, &str) {
@@ -52,110 +51,6 @@ fn text_block(text: &str) -> Div {
 }
 
 impl Desk {
-    pub(super) fn timeline_item(&self, ix: usize, cx: &Context<Self>) -> AnyElement {
-        let snap = self.data();
-        let item = column().overflow_hidden();
-        let content = if let Some(r) = self.timeline.rows.get(ix) {
-            let open = self.expanded(ix);
-            let entry = r.entry(snap);
-            match &r.part {
-                Part::Chat { .. } | Part::Work(_) => return div().into_any_element(),
-                Part::Body(range) => {
-                    let e = entry.unwrap();
-                    if let Some(changes) = task_cards::memory_changes(e) {
-                        self.memory_notice(item, ix, changes, cx)
-                    } else {
-                        self.message(item, ix, e, &e.text[range.clone()], cx)
-                            .children(
-                                self.timeline
-                                    .tasks(snap, e)
-                                    .map(|task| self.task_card(task, cx)),
-                            )
-                    }
-                }
-                Part::Thought(range) => {
-                    let thought =
-                        &entry.unwrap().data["reasoning"].as_str().unwrap()[range.clone()];
-                    let preview =
-                        single_line(thought.trim_start().lines().next().unwrap_or_default())
-                            .replace("**", "");
-                    let state = if self
-                        .timeline
-                        .rows
-                        .get(ix + 1)
-                        .is_some_and(|next| next.source == r.source)
-                    {
-                        Phase::Done
-                    } else {
-                        r.phase(snap)
-                    };
-                    let mut line = item.child(self.activity_row(
-                        ix,
-                        I::Atom,
-                        title(tr("Thinking"), &preview),
-                        state,
-                        cx,
-                    ));
-                    if open {
-                        line = line.child(
-                            self.details(cx)
-                                .child(self.copy_header(ix, "thought", "Thinking", thought, cx))
-                                .child(self.markdown(ix, "thought", thought, cx)),
-                        );
-                    }
-                    line
-                }
-                Part::Tool { .. } => {
-                    let running = self.current().is_some_and(|s| s.state == "running");
-                    let tool = self.timeline.tool(ix, snap, running);
-                    let (icon, name) = tool_name(tool.name);
-                    let summary = if tool.preparing && tool.preview.is_empty() {
-                        tr("Preparing…")
-                    } else {
-                        tool.preview
-                    };
-                    item.child(self.activity_row(ix, icon, title(name, summary), tool.phase, cx))
-                        .when(open, |line| line.child(self.tool_details(ix, r, tool, cx)))
-                }
-                Part::Pending => {
-                    let live = &snap.live;
-                    let shell = live.action == "Shell";
-                    let label = if shell {
-                        tr("Run command")
-                    } else if live.action.contains("  ") {
-                        tr("Preparing tools")
-                    } else {
-                        tr(&live.action)
-                    };
-                    let mut line = item.child(self.activity_row(
-                        ix,
-                        if shell { I::Terminal } else { I::Atom },
-                        single_line(label),
-                        Phase::Active,
-                        cx,
-                    ));
-                    if open
-                        && !live.text.is_empty()
-                        && !live.action.contains("  ")
-                        && live.action != "Preparing tools"
-                    {
-                        line = line.child(self.details(cx).child(text_block(&live.text)));
-                    }
-                    line
-                }
-            }
-        } else {
-            return div().into_any_element();
-        };
-        row()
-            .w_full()
-            .min_w_0()
-            .justify_center()
-            .overflow_hidden()
-            .child(content)
-            .into_any_element()
-    }
-
     fn tool_details(
         &self,
         ix: usize,
@@ -278,7 +173,18 @@ impl Desk {
         } else {
             p.foreground.secondary
         })
-        .child(glyph(if open { I::ChevronDown } else { icon }, 14.))
+        .when(!pending || expandable, |d| {
+            d.child(glyph(
+                if open {
+                    I::ChevronDown
+                } else if pending {
+                    I::ChevronRight
+                } else {
+                    icon
+                },
+                14.,
+            ))
+        })
         .child(self.sweep.label(text, running))
         .when(phase == Phase::Failed, |d| {
             d.child(label(tr("Failed"), p.status.error).flex_shrink_0())
@@ -377,7 +283,7 @@ impl Desk {
             .collect::<Vec<_>>();
         let session = id.clone();
         let row_id = format!("{key}-{host}-{id}-{ix}");
-        let bubble = self.personal() && (key == "chat" || key.starts_with("chat-"));
+        let bubble = key == "chat" || key.starts_with("chat-");
         let style = bubble.then(|| chat::bubble_style(cx));
         let configure = move |state: &Entity<gpui_base::TextViewState>| {
             let picture = move |uri: &SharedUri| {
@@ -515,12 +421,8 @@ impl Desk {
     fn message(&self, item: Div, ix: usize, e: &Entry, text: &str, cx: &Context<Self>) -> Div {
         let p = cx.ink();
         let kind = e.kind.as_str();
-        let user = kind == "user";
         let (name, color) = match kind {
             "peer" => ("Agent", p.status.info),
-            "wake" => ("Wake notification", p.status.info),
-            "user" => ("You", p.foreground.primary),
-            "assistant" => (e.data["model"].as_str().unwrap_or("Agent"), p.accent.text),
             "summary" => ("Context summary", p.accent.text),
             "command" => ("Command", p.status.info),
             "output" => ("Output", p.foreground.secondary),
@@ -533,14 +435,9 @@ impl Desk {
             .min_w_0()
             .gap_2()
             .text_color(color)
-            .when(user, |d| d.justify_end())
             .child(glyph(
-                if kind == "assistant" {
+                if kind == "peer" {
                     I::Orbit
-                } else if kind == "wake" {
-                    I::Clock
-                } else if user {
-                    I::UserRound
                 } else {
                     I::Terminal
                 },
@@ -552,58 +449,50 @@ impl Desk {
                     .truncate()
                     .text_size(px(13.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(single_line(&if kind == "assistant" {
-                        let model = e.data["actual_model"]
-                            .as_str()
-                            .filter(|v| !v.is_empty())
-                            .map(str::to_string)
-                            .unwrap_or_else(|| model_title(self.data(), name));
-                        if let Some(agent) = self
-                            .data()
-                            .agent(name)
-                            .filter(|a| !model.starts_with(&a.name))
-                        {
-                            format!("{} · {model}", agent.name)
+                    .child(single_line(
+                        &if kind == "peer" && e.data["source"]["personal"] == true {
+                            format!(
+                                "{} · {}",
+                                tr("Cosmos"),
+                                e.data["source"]["agent"].as_str().unwrap_or("Agent")
+                            )
+                        } else if kind == "peer" {
+                            format!(
+                                "{} · {}",
+                                e.data["source"]["agent"].as_str().unwrap_or("Agent"),
+                                clip(e.data["source"]["from"].as_str().unwrap_or_default(), 8)
+                            )
                         } else {
-                            model
-                        }
-                    } else if kind == "peer" && e.data["source"]["personal"] == true {
-                        format!(
-                            "{} · {}",
-                            tr("Cosmos"),
-                            e.data["source"]["agent"].as_str().unwrap_or("Agent")
-                        )
-                    } else if kind == "peer" {
-                        format!(
-                            "{} · {}",
-                            e.data["source"]["agent"].as_str().unwrap_or("Agent"),
-                            clip(e.data["source"]["from"].as_str().unwrap_or_default(), 8)
-                        )
-                    } else {
-                        tr(name).into()
-                    })),
+                            tr(name).into()
+                        },
+                    )),
             )
             .child(label(clock(e.at), p.foreground.muted).flex_shrink_0());
-        if kind == "wake" {
-            // Runtime metadata belongs to the journal, not the conversation surface.
-            let names = serde_json::from_str::<Value>(text)
-                .ok()
-                .and_then(|v| {
-                    Some(
-                        v["outcomes"]
-                            .as_array()?
-                            .iter()
-                            .filter_map(|o| o["title"].as_str())
-                            .map(single_line)
-                            .collect::<Vec<_>>()
-                            .join(" · "),
-                    )
-                })
-                .unwrap_or_default();
-            return item
-                .py_2()
-                .child(head.child(label(names, p.foreground.secondary).truncate()));
-        }
+        let head = if kind == "peer"
+            && e.data["source"]["personal"] == true
+            && let Some(source) = e.data["source"]["from"].as_str()
+            && self.machines[0].data.tasks.iter().any(|t| {
+                t.source == source
+                    && e.data["source"]["message_id"] == t.id
+                    && self.task_target(t) == Some(self.host)
+                    && t.session == self.id
+            })
+            && self.machines[0]
+                .data
+                .sessions
+                .iter()
+                .any(|s| s.personal && s.id == source)
+        {
+            head.child(self.button(
+                ("task-origin", ix),
+                I::Undo2,
+                "Source chat",
+                Do::Select(0, source.to_owned()),
+                cx,
+            ))
+        } else {
+            head
+        };
         let actions = row()
             .gap_1()
             .when(!text.is_empty(), |d| {
@@ -626,15 +515,8 @@ impl Desk {
                     .px_1(),
                 )
             });
-        let mut item = item
-            .py_2()
-            .gap_1()
-            .child(head)
-            .when(user, |d| d.items_end());
-        item = self.attachments(item, e, cx);
-        if matches!(kind, "assistant" | "summary")
-            || kind == "partial" && e.data["blocks"].is_array()
-        {
+        let item = self.attachments(item.py_2().gap_1().child(head), e, cx);
+        if kind == "summary" || kind == "partial" && e.data["blocks"].is_array() {
             item.child(self.markdown(ix, "body", text, cx))
                 .child(actions)
         } else {
@@ -642,31 +524,16 @@ impl Desk {
                 .min_w_0()
                 .max_w_full()
                 .overflow_hidden()
-                .when(user, |d| d.bg(p.surface.subtle).rounded_lg().px_3().py_2())
                 .when(kind == "error", |d| d.text_color(p.status.error))
                 .when(matches!(kind, "command" | "output"), |d| {
                     d.font_family(mono()).text_size(px(13.))
                 })
-                .child(if user && text.contains(['/', '\\', '`', ']']) {
-                    self.markdown(ix, "user", text, cx).into_any_element()
-                } else if matches!(kind, "error" | "notice") {
+                .child(if matches!(kind, "error" | "notice") {
                     diagnostic(text).into_any_element()
                 } else {
                     text.to_owned().into_any_element()
                 });
-            if user {
-                item.child(
-                    col()
-                        .max_w(relative(0.86))
-                        .min_w_0()
-                        .items_end()
-                        .gap_1()
-                        .when(!text.is_empty(), |d| d.child(body))
-                        .child(actions),
-                )
-            } else {
-                item.child(body).child(actions)
-            }
+            item.child(body).child(actions)
         }
     }
 }

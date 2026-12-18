@@ -53,7 +53,7 @@ impl Desk {
             )
             .child(self.button("skip-guide", I::X, skip, Do::Guide(false), cx));
         let intro = tr(
-            "Tell me what you want to do. We can chat without picking a project. When code needs to change, I’ll coordinate a Coding Agent and bring the results back here.",
+            "We can start right away. I can work with files, run commands as your local account and delegate project work. Topics have separate conversations but share memory. This is not a sandbox.",
         );
         let mut guide = conversation::column()
             .flex_shrink_0()

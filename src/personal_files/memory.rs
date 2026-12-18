@@ -109,8 +109,17 @@ fn safe_part(part: &str) -> bool {
     })
 }
 
+// Task artifacts are not personal knowledge. Keep this check on the first
+// component only: notes/workspace/ is still a valid user-created topic.
+pub(super) fn task_path(path: &Path) -> bool {
+    path.iter()
+        .next()
+        .is_some_and(|name| name.eq_ignore_ascii_case("workspace"))
+}
+
 pub(super) fn visible(path: &Path) -> bool {
-    path.to_str().is_some_and(|s| s.len() <= 1024)
+    !task_path(path)
+        && path.to_str().is_some_and(|s| s.len() <= 1024)
         && path.components().count() <= 8
         && path
             .components()
@@ -390,29 +399,6 @@ fn update(root: &Path, path: &str, expected: Option<&str>, text: Option<&str>) -
     store(root, path, expected, path, text)
 }
 
-/// No filename heuristic: every byte must be a plain LF-terminated bullet in
-/// the exact order of the old Host's successful append receipts. Incomplete
-/// provenance, mixed text and external changes all fail closed.
-fn obsolete_matches(text: &str, digests: &[String]) -> bool {
-    !digests.is_empty()
-        && text.ends_with('\n')
-        && !text.contains('\r')
-        && text.lines().all(|l| l.starts_with("- "))
-        && text.lines().map(fingerprint).eq(digests.iter().cloned())
-}
-pub(crate) fn discard_obsolete(receipts: &BTreeMap<String, Vec<String>>) -> Result<()> {
-    let root = root()?;
-    let _lock = lock(&root, true)?;
-    for path in ["notes/decisions.md", "projects/decisions.md"] {
-        if let Some(hashes) = receipts.get(path)
-            && let Ok(file) = load(&root, path)
-            && obsolete_matches(&file.text, hashes)
-        {
-            apply(&root, Path::new(path), Some(&file.fingerprint), None, true)?;
-        }
-    }
-    index::sync(&root)
-}
 pub fn move_memory(path: &str, expected: &str, new_path: &str, text: &str) -> Result<String> {
     let root = root()?;
     let _lock = lock(&root, true)?;
@@ -578,22 +564,6 @@ mod tests {
         assert_eq!(disk()?, core);
         remove_folder(&root, "旅行")?;
         Ok(())
-    }
-
-    #[test]
-    fn obsolete_cleanup_requires_complete_receipt_coverage() {
-        let hashes = vec![fingerprint("- old")];
-        assert!(obsolete_matches("- old\n", &hashes));
-        for text in [
-            "- old",
-            "- old\r\n",
-            "handwritten\n- old\n",
-            "- edited\n",
-            "- old\n- old\n",
-        ] {
-            assert!(!obsolete_matches(text, &hashes));
-        }
-        assert!(!obsolete_matches("- old\n", &[]));
     }
 
     #[test]

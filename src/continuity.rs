@@ -93,16 +93,8 @@ mod tests {
     #[test]
     fn policy_migration_and_deadline() {
         let p = Settings::default();
-        assert!(p.auto && !p.enabled);
-        assert_eq!(
-            (
-                p.idle_minutes,
-                p.soft_percent,
-                p.recent_turns,
-                p.interval_minutes
-            ),
-            (5, 75, 0, 30)
-        );
+        assert!(p.auto);
+        assert_eq!((p.idle_minutes, p.soft_percent, p.recent_turns), (5, 75, 0));
         let mut session = Session {
             updated: 123,
             state: "idle".into(),
@@ -145,7 +137,6 @@ mod tests {
             Settings {
                 idle_minutes: u32::MAX,
                 recent_turns: u32::MAX,
-                interval_minutes: u32::MAX,
                 ..p
             }
             .validate()
@@ -229,7 +220,7 @@ mod tests {
         assert_eq!(split.iter().sum::<u64>(), 420);
     }
     #[test]
-    fn legacy_limits_must_not_be_silently_dropped_from_incoming_consent() {
+    fn reject_legacy_extraction_controls() {
         let cmd = json!({"configure":{"version":"old","consent":true,"settings":{"enabled":true,"daily_requests":1}}});
         assert!(serde_json::from_value::<Control>(cmd).is_err());
     }
@@ -260,10 +251,6 @@ mod tests {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
-    pub enabled: bool,
-    pub route: String,
-    pub effort: String,
-    pub interval_minutes: u32,
     pub auto: bool,
     pub idle_minutes: u32,
     pub soft_percent: u32,
@@ -272,10 +259,6 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            enabled: false,
-            route: String::new(),
-            effort: String::new(),
-            interval_minutes: 30,
             auto: true,
             idle_minutes: 5,
             soft_percent: 75,
@@ -289,7 +272,6 @@ impl Settings {
         self.soft_percent = ((self.soft_percent.clamp(50, 90) + 2) / 5) * 5;
     }
     pub(crate) fn validate(&self) -> Result<()> {
-        ensure!(self.interval_minutes > 0, "Invalid extraction interval");
         ensure!(
             self.idle_minutes > 0
                 && (50..=90).contains(&self.soft_percent)
@@ -323,16 +305,25 @@ pub(crate) fn new_dialogue(entries: &[Entry]) -> bool {
         .any(|e| e.id > boundary && matches!(e.kind.as_str(), "user" | "peer"))
 }
 
-// Kept separate from the frozen v1 identity schema. Changing the main
-// designation revokes consent even if the same chat is later promoted again.
-pub fn revoke_binding() -> Result<()> {
-    save(
-        &home().join("primary-consent.json"),
-        &uuid::Uuid::new_v4().simple().to_string(),
-    )
+// Keep the saved context policy and optimistic version from older profiles.
+// Serde ignores obsolete sidecar fields; only context settings are written back.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Profile {
+    #[serde(flatten)]
+    pub policy: Settings,
+    pub version: String,
 }
-pub(crate) fn binding() -> Result<String> {
-    read(&home().join("primary-consent.json"))
+impl Profile {
+    pub(crate) fn load(id: &str) -> Result<Self> {
+        let mut profile: Self = read(&file(id))?;
+        profile.policy.migrate();
+        Ok(profile)
+    }
+    pub(crate) fn commit(&mut self, id: &str) -> Result<()> {
+        self.version = uuid::Uuid::new_v4().simple().to_string();
+        save(&file(id), self)
+    }
 }
 
 pub(crate) fn file(id: &str) -> PathBuf {
@@ -382,17 +373,12 @@ pub enum Control {
         #[serde(deserialize_with = "incoming_settings")]
         settings: Settings,
         version: String,
-        consent: bool,
-    },
-    Forget {
-        version: String,
     },
     Organize,
     Reset,
 }
 
-// Disk settings are flattened with other fields, but wire consent must cover
-// exactly the controls this Host understands (no silently ignored limits).
+// Accept legacy fields on disk, but not in new settings requests.
 fn incoming_settings<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Settings, D::Error> {
     use serde::de::Error;
     let v = Value::deserialize(d)?;

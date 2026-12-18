@@ -1,7 +1,6 @@
 //! No model work and no lock across the potentially expensive projection read.
 use super::*;
-use continuity::{Boundary, Control};
-use recollection::Book;
+use continuity::{Boundary, Control, Profile};
 
 impl Engine {
     pub(super) fn main_model(&self, st: &State, s: &Session) -> Option<Model> {
@@ -23,9 +22,6 @@ impl Engine {
         match action {
             Control::Inspect => {}
             Control::ReplaceMarkdown { .. } | Control::UndoMarkdown { .. } => {
-                // A manual correction must win even against a paid proposal that
-                // is already in flight. Serialize both operations on the Host;
-                // unlike deletion, editing does not replace the frozen context.
                 let mut st = self.lock();
                 ensure!(continuity::main(&id), "Main conversation required");
                 if let Ok(s) = st.store.get(&id) {
@@ -33,32 +29,6 @@ impl Engine {
                         s.personal && s.queued == 0 && !st.runs.contains_key(&id),
                         "Wait for this turn to finish"
                     );
-                    if let Control::ReplaceMarkdown {
-                        ref path,
-                        ref fingerprint,
-                        ..
-                    } = action
-                    {
-                        ensure!(
-                            personal_files::read_memory(path)?.fingerprint == *fingerprint,
-                            "Memory changed"
-                        );
-                    }
-                    let mut book = Book::state(&id)?;
-                    let touched = if let Control::ReplaceMarkdown {
-                        ref path,
-                        ref destination,
-                        ..
-                    } = action
-                    {
-                        book.relinquish(path) | book.relinquish(destination)
-                    } else {
-                        false
-                    };
-                    if book.policy.enabled || touched {
-                        book.advance(&s);
-                        book.commit(&id)?;
-                    }
                 }
                 let text = match action {
                     Control::ReplaceMarkdown {
@@ -88,22 +58,23 @@ impl Engine {
                         && continuity::main(&id),
                     "Wait for this turn to finish"
                 );
-                let mut book = Book::load(&id)?;
+                let profile = Profile::load(&id)?;
                 let original = personal_files::read_memory(&path)?;
                 ensure!(original.fingerprint == fingerprint, "Memory changed");
-                // Invalidate extraction batches before changing the documents.
-                // Snapshot the new index only *after* removal, not the old one.
-                if let Some(s) = &s {
+                if s.is_some() {
                     metrics::clear_prefix(&id)?;
-                    book.advance(s);
                 }
-                book.relinquish(&path);
-                book.commit(&id)?;
                 let key = personal_files::delete_memory(&path, &fingerprint)?;
                 if let Some(s) = s {
                     let fresh = context::Initialization::primary(&s.path, &st.config.instructions);
-                    let mut epoch =
-                        continuity::checkpoint(&[], fresh, &[], Boundary::Reset, &book.policy, 0)?;
+                    let mut epoch = continuity::checkpoint(
+                        &[],
+                        fresh,
+                        &[],
+                        Boundary::Reset,
+                        &profile.policy,
+                        0,
+                    )?;
                     epoch.data["floor"] = json!(s.head);
                     if let Err(err) = st.store.append(&id, epoch) {
                         personal_files::undo_memory(&key)?;
@@ -117,68 +88,17 @@ impl Engine {
                     ..Default::default()
                 });
             }
-            Control::Configure {
-                settings,
-                version,
-                consent,
-            } => {
+            Control::Configure { settings, version } => {
                 settings.validate()?;
                 let mut st = self.lock();
-                let mut book = Book::load(&id)?;
+                let mut profile = Profile::load(&id)?;
                 ensure!(
-                    continuity::main(&id) && book.version == version,
+                    continuity::main(&id) && profile.version == version,
                     "Settings changed; reload"
                 );
-                let changed = settings.enabled != book.policy.enabled
-                    || settings.route != book.policy.route
-                    || settings.effort != book.policy.effort;
-                // Only an extraction change requires memory consent. Context
-                // settings remain editable even if its provider is offline.
-                if settings.enabled
-                    && (changed || settings.interval_minutes != book.policy.interval_minutes)
-                {
-                    ensure!(consent, "Explicit consent required");
-                    recollection::resolve(self.memory_models(&st), &settings)?;
-                }
-                if changed && let Ok(session) = st.store.get(&id) {
-                    ensure!(
-                        session.personal
-                            && (!settings.enabled
-                                || (!st.runs.contains_key(&id) && session.queued == 0)),
-                        "Wait for this turn to finish"
-                    );
-                    book.advance(&session);
-                }
-                book.policy = settings;
-                book.commit(&id)?;
+                profile.policy = settings;
+                profile.commit(&id)?;
                 st.config_epoch += 1;
-            }
-            Control::Forget { version } => {
-                let mut st = self.lock();
-                let session = st.store.get(&id)?;
-                ensure!(
-                    session.personal
-                        && continuity::main(&id)
-                        && !st.runs.contains_key(&id)
-                        && session.queued == 0,
-                    "Wait for this turn to finish"
-                );
-                let mut book = Book::load(&id)?;
-                ensure!(book.version == version, "Reload first");
-                book.forget_managed();
-                book.policy.enabled = false;
-                let fresh =
-                    context::Initialization::primary(&session.path, &st.config.instructions);
-                let epoch =
-                    continuity::checkpoint(&[], fresh, &[], Boundary::Reset, &book.policy, 0)?;
-                let mut epoch = epoch;
-                epoch.data["floor"] = json!(session.head);
-                metrics::clear_prefix(&id)?;
-                st.store.append(&id, epoch)?;
-                st.config_epoch += 1;
-                st.rev += 1;
-                book.advance(&session);
-                book.commit(&id)?;
             }
             Control::Organize => result = self.rotate(&id, Boundary::Manual).await?,
             Control::Reset => {
@@ -200,14 +120,9 @@ impl Engine {
             } else {
                 None
             };
-            let book = Book::load(&id)?;
-            let routes = self
-                .memory_models(&st)
-                .iter()
-                .filter_map(recollection::compatible)
-                .collect::<Vec<_>>();
+            let profile = Profile::load(&id)?;
             (
-                json!({"memory_documents":true,"book":book,"routes":routes,"cell":projection.is_some(),"reports":metrics::recent_prefix(&id),"context":null}),
+                json!({"memory_documents":true,"book":profile,"cell":projection.is_some(),"reports":metrics::recent_prefix(&id),"context":null}),
                 projection,
             )
         };
@@ -233,6 +148,18 @@ impl Engine {
             text: payload.to_string(),
             ..Default::default()
         })
+    }
+    pub(super) fn launch_idle_context(&self) {
+        let engine = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = engine.shutdown.cancelled() => break,
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(15)) => {}
+                }
+                engine.idle_context().await;
+            }
+        });
     }
     pub(super) async fn idle_context(&self) {
         if let Some(id) = continuity::main_id()
@@ -322,11 +249,6 @@ impl Engine {
                     && !self.shutdown.is_cancelled(),
                 "Conversation changed; try again"
             );
-            if mode == Boundary::Reset {
-                let mut book = Book::load(id)?;
-                book.advance(&st.store.get(id)?);
-                book.commit(id)?;
-            }
             st.store.append(id, epoch)?;
             metrics::checkpoint(id);
             st.projections.remove(id);

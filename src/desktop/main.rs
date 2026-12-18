@@ -10,7 +10,6 @@ mod blobatar;
 mod drafts;
 mod home;
 mod identity;
-mod temporary;
 use home::Startup;
 use view::personal_panel;
 mod remote;
@@ -49,8 +48,6 @@ enum Menu {
     Closed,
     New,
     Projects,
-    Workbench,
-    AllProjects,
     Drawer,
     Find,
     Tree,
@@ -72,7 +69,6 @@ enum Do {
     CancelLogin(usize),
     Connect(settings::Connection),
     Directory(usize, Request),
-    Temporary(temporary::Action),
     Project(view::ProjectAction),
     Upgrade(updates::Action),
     Remote(usize, remote::Action),
@@ -87,14 +83,9 @@ enum Do {
     InspectHit(String, i64),
     Tree(tree::Action),
     Home,
-    Engineering,
+    PinPersonal,
     NewPersonal,
-    TogglePersonal,
-    FoldTasks,
-    TaskActivity,
     ChatTiming,
-    PersonalChats,
-    SearchChats,
     Personal(personal_panel::Action),
     Overview,
     Open(Menu),
@@ -197,17 +188,16 @@ impl SendTiming {
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Prefs {
-    // Visibility and right-panel size belong to the active workspace; left_width is shared.
-    showing_cosmos: bool,
-    other_layout: PanelLayout,
+    personal_pinned: bool,
+    auto_expand_work: bool,
+    fold_intermediate: bool,
     disable_update_checks: bool,
     remote_updates: HashMap<String, cosmos_agent::transport::UpdatePolicy>,
     last_update_check: Option<i64>,
     pending_version: Option<String>,
-    start_overview: bool,
     startup: Startup,
     personal_session: String,
-    engineering_page: Option<(String, String)>,
+    #[serde(default = "activity_tab")]
     personal_tab: usize,
     // Immutable receipt id -> terminal timestamp. No private task content.
     acknowledged_tasks: HashMap<String, i64>,
@@ -226,42 +216,12 @@ struct Prefs {
     theme: theme::Preferences,
     host: String,
     session: String,
-    recent_project: Option<(String, String)>,
     seen: HashMap<String, i64>,
 }
-#[derive(Default, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-struct PanelLayout {
-    hide_sidebar: bool,
-    #[serde(rename = "left_width", skip_serializing)]
-    legacy_left_width: Option<f32>,
-    right_open: bool,
-    right_width: Option<f32>,
+fn activity_tab() -> usize {
+    1
 }
 impl Prefs {
-    fn activate(&mut self, personal: bool) -> bool {
-        // Startup activates engineering first. Prefer the last visible width before
-        // that switch, falling back to the other workspace for one-sided resizes.
-        self.left_width = self
-            .left_width
-            .or(self.other_layout.legacy_left_width.take());
-        if self.showing_cosmos == personal {
-            return false;
-        }
-        self.showing_cosmos = personal;
-        let other = &mut self.other_layout;
-        std::mem::swap(&mut self.hide_sidebar, &mut other.hide_sidebar);
-        std::mem::swap(&mut self.right_open, &mut other.right_open);
-        std::mem::swap(&mut self.right_width, &mut other.right_width);
-        true
-    }
-    fn engineering_sidebar_hidden(&self) -> bool {
-        if self.showing_cosmos {
-            self.other_layout.hide_sidebar
-        } else {
-            self.hide_sidebar
-        }
-    }
     fn follow_mode(&self) -> FollowMode {
         if self.manual_scroll {
             FollowMode::Normal
@@ -284,12 +244,9 @@ struct Desk {
     guide_open: bool,
     project_guide: bool,
     identity: identity::Identity,
-    temporary: Option<temporary::Chat>,
     pa_panel: personal_panel::Panel,
     usage_view: usage_view::UsageView,
-    memory_notice: view::Notice,
     dock: view::task_dock::Dock,
-    bench: view::workbench::Bench,
     media: media::Media,
     documents: targets::Documents,
     copied: Option<Task<()>>,
@@ -331,10 +288,9 @@ struct Desk {
     drafts: HashMap<(usize, String), String>,
     project_pages: view::ProjectPages,
     collapsed: HashSet<(usize, String)>,
-    other_collapsed: HashSet<(usize, String)>,
     completed_at: Option<(String, std::time::Instant)>,
     // Row overrides relative to the tool expansion preference.
-    toggled: HashSet<usize>,
+    toggled: HashMap<usize, bool>,
     timeline: timeline::Timeline,
     sweep: view::Sweep,
     list: ListState,
@@ -503,9 +459,6 @@ impl Desk {
         })
         .detach();
         let host = prefs.initial_host(&hosts);
-        let mut prefs = prefs;
-        prefs.remember_legacy_page();
-        prefs.activate(false);
         let list = ListState::new(0, ListAlignment::Top, px(720.));
         list.set_follow_mode(prefs.follow_mode());
         list.set_scroll_handler(cx.listener(|desk, _, _, _| desk.rail_jump = None));
@@ -526,12 +479,9 @@ impl Desk {
             guide_open: false,
             project_guide: false,
             identity: Default::default(),
-            temporary: None,
             pa_panel: personal_panel::Panel::new(win, cx),
             usage_view: usage_view::UsageView::new(win, cx),
-            memory_notice: Default::default(),
             dock: Default::default(),
-            bench: Default::default(),
             media: Default::default(),
             documents: Default::default(),
             copied: None,
@@ -546,7 +496,7 @@ impl Desk {
             links,
             host,
             id: String::new(),
-            resume: prefs.launch() != Startup::Overview,
+            resume: true,
             replies: home::Replies::load(),
             save_reply: None,
             prefs,
@@ -581,9 +531,8 @@ impl Desk {
             drafts: HashMap::new(),
             project_pages: Default::default(),
             collapsed: HashSet::new(),
-            other_collapsed: HashSet::new(),
             completed_at: None,
-            toggled: HashSet::new(),
+            toggled: HashMap::new(),
             timeline: Default::default(),
             sweep: Default::default(),
             markdown_rows: markdown_view::MarkdownRows::new(&list),
@@ -844,22 +793,24 @@ impl Desk {
                         if first < common {
                             self.list.remeasure_items(first..common);
                         }
-                        self.toggled.retain(|i| {
-                            matches!(
-                                self.timeline.rows.get(*i).map(|row| &row.part),
-                                Some(
-                                    timeline::Part::Tool { .. }
-                                        | timeline::Part::Work(_)
-                                        | timeline::Part::Thought(_)
+                        self.toggled.retain(|i, _| {
+                            self.timeline.intermediate(*i, &d)
+                                || matches!(
+                                    self.timeline.rows.get(*i).map(|row| &row.part),
+                                    Some(
+                                        timeline::Part::Tool { .. }
+                                            | timeline::Part::Work(_)
+                                            | timeline::Part::Pending
+                                    )
                                 )
-                            ) || self
-                                .timeline
-                                .rows
-                                .get(*i)
-                                .and_then(|r| r.entry(&d))
-                                .is_some_and(|e| {
-                                    e.kind == "notice" && e.data["memory_changes"].is_array()
-                                })
+                                || self
+                                    .timeline
+                                    .rows
+                                    .get(*i)
+                                    .and_then(|r| r.entry(&d))
+                                    .is_some_and(|e| {
+                                        e.kind == "notice" && e.data["memory_changes"].is_array()
+                                    })
                         });
                     }
                     if let Some(seq) = self.jump.take()
@@ -868,11 +819,19 @@ impl Desk {
                         if matches!(
                             self.timeline.rows[i].part,
                             timeline::Part::Tool { .. } | timeline::Part::Work(_)
-                        ) {
-                            if self.timeline.default_open(i, &d, self.prefs.expand_tools) {
-                                self.toggled.remove(&i);
-                            } else {
-                                self.toggled.insert(i);
+                        ) || self.timeline.intermediate(i, &d)
+                        {
+                            self.toggled.insert(i, true);
+                            if let timeline::Part::Work(group) = &self.timeline.rows[i].part {
+                                for row in group {
+                                    if let timeline::Part::Tool { slot, .. } = row.part
+                                        && (row.matches(&d, seq)
+                                            || self.timeline.row_tool(row, &d, false).call_node
+                                                == Some(seq))
+                                    {
+                                        self.timeline.tool_choices.insert((row.source, slot), true);
+                                    }
+                                }
                             }
                             self.list.remeasure_items(i..i + 1);
                         }
@@ -894,17 +853,12 @@ impl Desk {
                         .iter()
                         .find(|s| s.id == d.id)
                         .is_some_and(|s| Some(s.last) != self.tree.cursor);
-                let receipt_changed = n == 0
-                    && (connected || prev.data.revision != d.revision || prev.data.id != d.id);
                 prev.data = d;
                 if active {
                     self.sync_branch(win, cx);
                     self.sync_question(win, cx);
                 }
                 self.reconcile(n, win, cx);
-                if receipt_changed {
-                    self.sync_memory_notice(cx);
-                }
                 if n == 0 {
                     self.sync_dock(cx);
                 }
@@ -938,6 +892,7 @@ impl Desk {
                         cx.open_with_system(std::path::Path::new(&reply.text));
                     }
                     Request::DeleteSession { id, .. } => {
+                        let was_personal = n == 0 && self.prefs.personal_session == id;
                         self.machines[n].data.sessions.retain(|s| s.id != id);
                         self.prefs.seen.remove(&id);
                         self.prefs.seen_heads.remove(&id);
@@ -948,15 +903,7 @@ impl Desk {
                             }
                         }
                         if self.host == n && self.id == id {
-                            self.act(
-                                if self.prefs.showing_cosmos {
-                                    Do::Home
-                                } else {
-                                    Do::Overview
-                                },
-                                win,
-                                cx,
-                            );
+                            self.act(if was_personal { Do::Home } else { Do::Overview }, win, cx);
                         } else {
                             self.save_prefs();
                         }
@@ -1131,14 +1078,6 @@ impl Desk {
         cx.notify();
     }
     fn act(&mut self, action: Do, win: &mut Window, cx: &mut Context<Self>) {
-        if self.temporary.is_some() {
-            match action {
-                Do::Temporary(a) => self.temporary_action(a, win, cx),
-                Do::File(a) => self.temporary_action(temporary::Action::File(a), win, cx),
-                _ => {}
-            }
-            return;
-        }
         if matches!(action, Do::Open(_) | Do::Select(..)) && theme::current_preview(cx).is_some() {
             theme::preview(None, cx);
         }
@@ -1152,7 +1091,6 @@ impl Desk {
             self.settings.picker = None;
         }
         match action {
-            Do::Temporary(_) => return,
             Do::InspectHit(id, seq) => {
                 self.act(Do::Select(self.host, id), win, cx);
                 self.act(Do::Tree(tree::Action::Locate(seq)), win, cx);
@@ -1358,13 +1296,10 @@ impl Desk {
                 }
                 self.host = n;
                 self.id = id;
+                self.reveal_sidebar_group();
                 self.menu = Menu::Closed;
                 self.toggled.clear();
-                let personal = self.personal();
-                if self.prefs.activate(personal) {
-                    self.sidebar_resize = None;
-                    std::mem::swap(&mut self.collapsed, &mut self.other_collapsed);
-                }
+                self.sidebar_resize = None;
                 self.restore_reply();
                 let placeholder = self.placeholder();
                 let draft = if let Some(d) = self.blank() {
@@ -1375,7 +1310,6 @@ impl Desk {
                         .unwrap_or_default()
                 };
                 self.editor.update(cx, |i, cx| {
-                    i.set_auto_grow(if personal { 1 } else { 2 }, 10, cx);
                     i.set_placeholder(placeholder, win, cx);
                     i.set_value(draft, win, cx);
                     i.focus(win, cx);
@@ -1395,13 +1329,6 @@ impl Desk {
                 }));
                 if self.personal() {
                     self.prefs.personal_session = self.id.clone();
-                    self.sync_dock(cx);
-                } else if let Some(s) = self.current().filter(|s| !s.personal) {
-                    self.prefs.recent_project = Some((self.hosts[n].name.clone(), s.path.clone()));
-                }
-                if !personal {
-                    self.prefs.engineering_page =
-                        Some((self.hosts[n].name.clone(), self.id.clone()));
                 }
                 self.prefs.host = self.hosts[n].name.clone();
                 self.prefs.session = self.id.clone();
@@ -1460,79 +1387,22 @@ impl Desk {
                 }
             }
             Do::NewHere => {
-                let project = self
-                    .current()
-                    .filter(|s| !s.personal)
-                    .map(|s| (self.host, s.path.clone()))
-                    .or_else(|| {
-                        let (host, path) = self.prefs.recent_project.as_ref()?;
-                        Some((
-                            self.hosts.iter().position(|h| &h.name == host)?,
-                            path.clone(),
-                        ))
-                    });
-                // Profiles predating recent_project may still have a selected
-                // session (start on overview) or an existing local draft.
-                let project = project.or_else(|| {
-                    let sessions = &self.data().sessions;
-                    sessions
-                        .iter()
-                        .find(|s| !s.personal && s.id == self.prefs.session)
-                        .or_else(|| self.blank_projects(self.host).last())
-                        .or_else(|| {
-                            sessions
-                                .iter()
-                                .filter(|s| !s.personal)
-                                .max_by_key(|s| s.updated)
-                        })
-                        .map(|s| (self.host, s.path.clone()))
-                });
-                if let Some((n, path)) = project {
-                    self.open_blank(n, path, win, cx)
+                if let Some(s) = self.current().filter(|s| !s.personal) {
+                    self.open_blank(self.host, s.path.clone(), win, cx);
                 } else {
-                    self.act(Do::Open(Menu::New), win, cx);
+                    self.new_personal(win, cx);
                 }
             }
             Do::HostNew(n) => {
                 self.act(Do::Select(n, String::new()), win, cx);
                 self.act(Do::Open(Menu::New), win, cx);
             }
-            Do::Home => self.open_home(false, win, cx),
-            Do::Engineering => {
-                let (n, id) = self.engineering_page();
-                self.act(Do::Select(n, id), win, cx);
-            }
-            Do::NewPersonal => self.open_home(true, win, cx),
-            Do::TaskActivity => {
-                if self.personal() {
-                    self.prefs.right_open = true;
-                    self.focus.focus(win, cx);
-                    self.personal_action(personal_panel::Action::Tab(1), win, cx);
-                }
-            }
-            Do::FoldTasks => {
-                if self.personal() {
-                    self.dock.toggle();
-                }
-            }
-            Do::TogglePersonal => {
-                if !self.personal() {
-                    return;
-                }
-                self.prefs.right_open = !self.prefs.right_open;
-                if self.prefs.right_open {
-                    if self.prefs.personal_tab == 1 {
-                        self.personal_action(personal_panel::Action::Activity(false), win, cx);
-                    }
-                    if win.viewport_size().width < px(740.) {
-                        self.dock.fold();
-                        self.focus.focus(win, cx);
-                    }
-                } else {
-                    self.editor.update(cx, |e, cx| e.focus(win, cx));
-                }
+            Do::Home => self.open_main(win, cx),
+            Do::PinPersonal => {
+                self.prefs.personal_pinned = !self.prefs.personal_pinned;
                 self.save_prefs();
             }
+            Do::NewPersonal => self.new_personal(win, cx),
             Do::Personal(action) => {
                 let rename = matches!(action, personal_panel::Action::Save);
                 self.personal_action(action, win, cx);
@@ -1548,19 +1418,6 @@ impl Desk {
                 } else {
                     SendTiming::AfterRun
                 };
-                self.save_prefs();
-            }
-            Do::SearchChats => {
-                self.act(Do::PersonalChats, win, cx);
-                self.focus_chat_search(win, cx);
-            }
-            Do::PersonalChats => {
-                if win.viewport_size().width < px(740.) {
-                    self.dock.fold();
-                    self.focus.focus(win, cx);
-                }
-                self.prefs.right_open = true;
-                self.open_chats(cx);
                 self.save_prefs();
             }
             Do::Overview => self.act(Do::Select(self.host, String::new()), win, cx),
@@ -1585,10 +1442,6 @@ impl Desk {
                 }
                 if self.menu == Menu::Tree && menu != Menu::Tree {
                     self.tree = Default::default();
-                }
-                if matches!(menu, Menu::Workbench | Menu::AllProjects) {
-                    self.bench = Default::default();
-                    self.focus.focus(win, cx);
                 }
                 self.menu = menu.clone();
                 if let Menu::Settings(page) = menu
@@ -1853,9 +1706,6 @@ impl Desk {
             Do::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             Do::Remote(n, a) => self.remote_action(n, a),
             Do::Upgrade(a) => self.upgrade(a, win, cx),
-            Do::ToggleBar if self.personal() || self.awaiting_home() => {
-                self.act(Do::Open(Menu::Workbench), win, cx)
-            }
             Do::ToggleBar if self.menu == Menu::Drawer => self.act(Do::Open(Menu::Closed), win, cx),
             Do::ToggleBar
                 if view::drawer_needed(win.viewport_size().width, self.tools_visible()) =>
@@ -1872,10 +1722,9 @@ impl Desk {
             }
             Do::ToggleTool(i) => {
                 if i < self.list.item_count() {
-                    if !self.toggled.remove(&i) {
-                        self.toggled.insert(i);
-                    }
-                    if self.expanded(i) {
+                    let open = !self.expanded(i);
+                    self.toggled.insert(i, open);
+                    if open {
                         self.list.pause_following_tail();
                     }
                     self.list.remeasure_items(i..i + 1);
@@ -1941,12 +1790,15 @@ fn main() {
     if updates::run_helper() {
         return;
     }
-    let _ = cosmos_agent::init();
-    let prefs = std::fs::read(home().join("desktop.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Prefs>(&b).ok())
-        .unwrap_or_default();
-    let (hosts, error) = match Config::load() {
+    let initialized = cosmos_agent::init();
+    let prefs = match identity::desktop_prefs(&home()) {
+        Ok(prefs) => prefs,
+        Err(e) => {
+            eprintln!("Cannot load or back up desktop preferences: {e:#}");
+            return;
+        }
+    };
+    let (hosts, mut error) = match Config::load() {
         Ok(cfg) => (cfg.hosts, String::new()),
         Err(e) => (
             vec![Host {
@@ -1956,6 +1808,14 @@ fn main() {
             format!("{e:#}"),
         ),
     };
+    // Migrate before the first draft opens the explorer, including on resume
+    // (a resumed conversation need not ever send a new Start request).
+    if let Err(e) = initialized.and_then(|_| cosmos_agent::personal_files::ensure()) {
+        if !error.is_empty() {
+            error.push_str(" · ");
+        }
+        error.push_str(&format!("{e:#}"));
+    }
     gpui_platform::application()
         .with_assets(gpui_kit_assets::AllAssets)
         .run(move |cx| {
@@ -1997,43 +1857,13 @@ fn main() {
 mod layout_tests {
     use super::Prefs;
     #[test]
-    fn shared_navigation_migrates_once_and_survives_resizes_on_either_page() {
-        for (json, expected) in [
-            (r#"{"other_layout":{"left_width":320}}"#, 320.),
-            (
-                r#"{"showing_cosmos":true,"left_width":306,"other_layout":{"left_width":411}}"#,
-                306.,
-            ),
-        ] {
-            let mut prefs: Prefs = serde_json::from_str(json).unwrap();
-            prefs.activate(false);
-            assert_eq!(prefs.left_width, Some(expected));
-            for (personal, width) in [(true, 412.), (false, 229.)] {
-                prefs.activate(personal);
-                prefs.left_width = Some(width);
-                let saved = serde_json::to_value(&prefs).unwrap();
-                assert!(saved["other_layout"].get("left_width").is_none());
-                prefs = serde_json::from_value(saved).unwrap();
-                prefs.activate(!personal);
-                assert_eq!(prefs.left_width, Some(width));
-            }
-        }
-    }
-
-    #[test]
-    fn legacy_engineering_panels_survive_cosmos_and_restart() {
-        let mut p:Prefs=serde_json::from_str(r#"{"right_open":true,"right_git":true,"left_width":241,"right_width":398,"hide_sidebar":true}"#).unwrap();
-        assert!(p.activate(true));
-        assert!(!p.right_open && !p.hide_sidebar && p.right_width.is_none());
-        p.right_width = Some(318.);
-        p.personal_tab = 2;
-        let mut p: Prefs = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
-        assert!(!p.activate(true));
-        assert!(p.activate(false));
-        assert!(p.right_open && p.right_git && p.hide_sidebar);
-        assert_eq!((p.left_width, p.right_width), (Some(241.), Some(398.)));
-        p.activate(true);
-        assert_eq!(p.right_width, Some(318.));
-        assert_eq!(p.personal_tab, 2);
+    fn unified_layout_has_no_second_panel_or_mode() {
+        let p:Prefs=serde_json::from_str(r#"{"showing_cosmos":true,"left_width":266,"other_layout":{"left_width":411},"right_width":296,"right_open":true}"#).unwrap();
+        assert_eq!(p.left_width, Some(266.));
+        assert!(p.right_open);
+        assert_eq!(p.personal_tab, 1);
+        assert!(!p.personal_pinned && !p.fold_intermediate && !p.auto_expand_work);
+        let json = serde_json::to_value(&p).unwrap();
+        assert!(json.get("other_layout").is_none() && json.get("showing_cosmos").is_none());
     }
 }

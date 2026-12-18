@@ -299,7 +299,6 @@ impl Providers {
 
                 models.push(Model {
                     legacy_sample: false,
-                    single_attempt: false,
                     vision: c.vision,
                     name,
                     id: c.id.clone(),

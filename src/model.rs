@@ -304,8 +304,6 @@ pub(crate) enum Origin<'a> {
         personal: bool,
         compact: bool,
     },
-    Memory,
-    Temporary,
     Title(bool),
     Test,
 }
@@ -336,14 +334,11 @@ pub(crate) async fn complete(
             },
             primary.map(|id| metrics::Probe::new(id, compact, m, &b)),
         ),
-        Origin::Memory => ("memory", "memory", None),
-        Origin::Temporary => ("cosmos", "temporary", None),
         Origin::Title(personal) => (workspace(personal), "title", None),
         Origin::Test => ("cosmos", "test", None),
     };
     let mut rejected = None;
-    // Budgeted, tool-free auxiliary calls must never make a paid retry.
-    let last = if m.single_attempt { 0 } else { 3 };
+    let last = 3;
     for attempt in 0..=last {
         let mut req = p.http.post(&m.url);
         let key = match m.api.as_str() {
@@ -406,7 +401,7 @@ pub(crate) async fn complete(
                 {
                     text = text.replace(k, "***")
                 }
-                if m.api == "chatgpt" && !m.single_attempt {
+                if m.api == "chatgpt" {
                     if text.contains("subscription_sharing_usage_limit_exceeded") {
                         p.pause_plan(&m.account);
                     }

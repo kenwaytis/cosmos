@@ -330,7 +330,7 @@ impl Journal {
                         self.personal_digests.clear();
                     }
                     let group = chat::group(&e);
-                    let message = if !s.personal {
+                    let message = if !s.personal || reset {
                         0
                     } else if group.is_some()
                         || e.kind == "user"
@@ -971,6 +971,19 @@ impl Store {
             "Session changed. Review it before deleting"
         );
         if log.session.personal {
+            // Enforce the permanent binding even for old or non-desktop
+            // clients, including the interval before publication is observed.
+            let identity = self.defaults_file.with_file_name("personal-identity.json");
+            if identity.try_exists()? {
+                let binding: Value = serde_json::from_reader(File::open(identity)?)?;
+                ensure!(
+                    binding["schema"] == 1
+                        && binding["main_id"]
+                            .as_str()
+                            .is_some_and(|v| !v.is_empty() && v != id),
+                    "The global conversation is permanent"
+                );
+            }
             metrics::clear_prefix(id)?;
             let path = continuity::file(id);
             if path.try_exists()? {
@@ -1412,19 +1425,46 @@ impl Store {
         plan.handoff = true;
         Ok((plan, omitted))
     }
-    pub fn memory_plan(&self, id: &str, cursor: i64) -> Result<ReadPlan> {
+    pub(crate) fn personal_sessions(&self) -> impl Iterator<Item = &Session> {
+        self.logs
+            .values()
+            .map(|log| &log.session)
+            .filter(|s| s.personal)
+    }
+    /// Appending messages is harmless; a branch switch or a privacy reset
+    /// during an off-lock read invalidates the corresponding search snapshot.
+    pub(crate) fn check_personal_read(&self, id: &str, branch: i64, head: i64) -> Result<()> {
         let l = self.log(id)?;
+        ensure!(
+            l.session.personal
+                && l.session.branch == branch
+                && l.nodes
+                    .get(head as usize..)
+                    .is_some_and(|new| !new.iter().any(|n| n.reset)),
+            "Conversation changed; retry search"
+        );
+        Ok(())
+    }
+    /// Walk only committed personal message owners on this branch. The message
+    /// chain stops at a privacy reset; tool output, queues and context deltas
+    /// never enter the plan. Chat receipts are validated again when decoded.
+    pub(crate) fn personal_messages(&self, id: &str, before: i64) -> Result<ReadPlan> {
+        let l = self.log(id)?;
+        ensure!(l.session.personal, "Personal conversation required");
+        let mut ids = vec![];
         let mut head = l.session.head;
-        let mut nodes = std::collections::VecDeque::new();
-        while head > cursor {
-            let n = l.node(head);
-            if matches!(n.kind.as_str(), "user" | "assistant" | "tool") {
-                nodes.push_front(head);
-                nodes.truncate(128);
+        while head > 0 {
+            let message = l.node(head).message;
+            if message == 0 {
+                break;
             }
-            head = n.parent;
+            if before == 0 || message < before {
+                ids.push(message);
+            }
+            head = l.node(message).parent;
         }
-        Ok(l.plan(nodes.into()))
+        ids.reverse();
+        Ok(l.plan(ids))
     }
     pub fn history(&self, id: &str, after: i64) -> Result<ReadPlan> {
         let l = self.log(id)?;

@@ -40,6 +40,22 @@ fn deleting_a_session_requires_a_current_idle_log_and_survives_restart() -> Resu
     Ok(())
 }
 #[test]
+fn global_session_is_protected_before_any_cleanup() -> Result<()> {
+    let (dir, mut store, id) = session()?;
+    store.logs.get_mut(&id).unwrap().session.personal = true;
+    let path = dir.path().join("personal-identity.json");
+    for phase in ["reserved", "published", "needs_review"] {
+        fs::write(
+            &path,
+            json!({"schema":1,"main_id":id,"phase":phase}).to_string(),
+        )?;
+        let err = store.delete_session(&id, store.get(&id)?.last).unwrap_err();
+        assert!(err.to_string().contains("permanent"));
+        assert!(store.log(&id)?.path.exists());
+    }
+    Ok(())
+}
+#[test]
 fn only_the_original_fallback_title_may_be_replaced() -> Result<()> {
     let (_dir, mut store, custom) = session()?;
     let id = store.create(
@@ -513,9 +529,32 @@ fn contact_preview_follows_visible_branch_not_internal_activity() -> Result<()> 
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0].text, "reply");
     assert!(messages[0].incoming);
+    assert!(store.personal_messages(&project, 0).is_err());
+    let find = |store: &Store, query, before| -> Result<String> {
+        let plan = store.personal_messages(id, before)?;
+        Ok(history::lookup(vec![(id.into(), plan)], query)?.to_string())
+    };
+    assert!(find(&store, "reply", 0)?.contains("reply"));
+    assert!(!find(&store, "reply", 2)?.contains("reply"));
+    assert!(!find(&store, "private", 0)?.contains("private"));
+    assert!(!find(&store, "internal", 0)?.contains("internal"));
     store.jump(id, 1)?;
     assert_eq!(store.contact()[0].text, "question");
     assert!(!store.contact()[0].incoming);
+    assert!(store.check_personal_read(id, 0, 4).is_err());
+    let branch = store.get(id)?.branch;
+    assert!(!find(&store, "reply", 0)?.contains("reply"));
+    store.push(
+        id,
+        "summary",
+        "internal",
+        json!({"epoch":1,"reason":"reset"}),
+    )?;
+    assert!(store.contact().is_empty());
+    store.push(id, "user", "new topic", Value::Null)?;
+    assert!(store.check_personal_read(id, branch, 1).is_err());
+    assert!(!find(&store, "question", 0)?.contains("question"));
+    assert!(find(&store, "new", 0)?.contains("new topic"));
     Ok(())
 }
 

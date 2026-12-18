@@ -1,6 +1,5 @@
 use super::*;
 
-pub(super) const INTERVALS: [u32; 5] = [10, 30, 60, 180, 360];
 pub(super) fn context_values(field: Field, s: &Policy) -> Vec<u32> {
     let (mut values, n) = if field == Field::Idle {
         (vec![1, 5, 10, 15, 30], s.idle_minutes)
@@ -16,8 +15,6 @@ pub(super) fn option_text(field: Field, n: u32) -> String {
     let (key, value) = match field {
         Field::Recent if n == 0 => return tr("Auto (recommended)").into(),
         Field::Recent => ("Last {n} turns", n),
-        Field::Frequency if n == 60 => return tr("1 hour").into(),
-        Field::Frequency if n == 180 || n == 360 => ("{n} hours", n / 60),
         Field::Idle if n == 1 => return tr("1 minute").into(),
         _ => ("{n} minutes", n),
     };
@@ -151,7 +148,6 @@ pub(super) fn picker(field: Field, value: String, cx: &Context<Desk>) -> Div {
     let p = cx.ink();
     let bounds = Rc::new(Cell::new(Bounds::default()));
     let anchor = bounds.clone();
-    let wide = matches!(field, Field::Model | Field::Effort | Field::Frequency);
     let control = row()
         .id(("work-select", field as usize))
         .cursor_pointer()
@@ -176,8 +172,7 @@ pub(super) fn picker(field: Field, value: String, cx: &Context<Desk>) -> Div {
     div()
         .min_w_0()
         .flex_shrink_0()
-        .when(wide, |s| s.w_full())
-        .when(!wide, |s| s.max_w(relative(0.55)))
+        .max_w(relative(0.55))
         .on_children_prepainted(move |b, _, _| {
             if let Some(b) = b.first() {
                 bounds.set(*b);

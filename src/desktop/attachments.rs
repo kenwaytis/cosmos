@@ -117,12 +117,10 @@ impl Desk {
     pub(super) fn paste_image(
         &mut self,
         _: &gpui_component::input::Paste,
-        win: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.temporary.is_none()
-            && (!self.accepts_files() || self.menu != Menu::Closed || self.media.zoom.is_some())
-        {
+        if !self.accepts_files() || self.menu != Menu::Closed || self.media.zoom.is_some() {
             return;
         }
         if let Some(input) = clipboard_input(cx.read_from_clipboard(), || {
@@ -135,13 +133,6 @@ impl Desk {
                 None
             }
         }) {
-            if self.temporary.is_some() {
-                if let Input::Paths(paths) = input {
-                    cx.stop_propagation();
-                    self.temporary_files(paths, win, cx);
-                }
-                return;
-            }
             if matches!(input, Input::Bytes(_)) && !self.accepts_images() {
                 return;
             }

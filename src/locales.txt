@@ -581,7 +581,7 @@ Commit|提交|提交|コミット
 Commit message|提交信息|提交訊息|コミットメッセージ
 Changes|更改|變更|変更
 Staged changes|已暂存的更改|已暫存的變更|ステージ済みの変更
-History|提交历史|提交歷史|コミット履歴
+Commit history|提交历史|提交歷史|コミット履歴
 Stage changes and enter a commit message first|请先暂存更改并填写提交信息|請先暫存變更並填寫提交訊息|変更をステージしてコミットメッセージを入力してください
 Drop to attach images|松开以添加图片附件|放開以加入圖片附件|ドロップして画像を添付
 Adding images…|正在添加图片…|正在加入圖片…|画像を追加中…
@@ -665,8 +665,6 @@ Only show available updates here.|仅在这里显示可用更新。|僅在這裡
 # Cosmos · personal conversations
 Cosmos|Cosmos|Cosmos|Cosmos
 Main conversation|主对话|主要對話|メインチャット
-Choose another main conversation first|请先指定另一个主对话|請先指定另一個主要對話|先に他のチャットをメインに設定してください
-Main conversation unavailable · choose another conversation|主对话不可用，请重新指定|主要對話無法使用，請重新指定|メインチャットを選び直してください
 Could not load personal-identity.json|无法读取 personal-identity.json|無法讀取 personal-identity.json|personal-identity.json を読み込めません
 Draft saved on another branch|草稿保存在另一条分支上|草稿已儲存於其他分支|別のブランチに下書きが保存されました
 Draft changed in another window|另一窗口修改了草稿，请重新加载|另一個視窗修改了草稿，請重新載入|別のウィンドウで下書きが変更されました
@@ -684,7 +682,6 @@ New chat|新建对话|新增對話|新しいチャット
 No matching chats|没有匹配的对话|沒有符合的對話|該当するチャットはありません
 No messages yet|暂无消息|暫無訊息|まだメッセージはありません
 No project activity yet|还没有项目活动|尚無專案活動|プロジェクトの活動はまだありません
-Set as main chat|设为主对话|設為主要對話|メインに設定
 Today|今天|今天|今日
 View execution|查看执行过程|檢視執行過程|実行内容を表示
 Yesterday|昨天|昨天|昨日
@@ -710,7 +707,6 @@ Natural|自然|自然|自然
 Preview avatar states|预览形象状态|預覽形象狀態|表情をプレビュー
 Reduce motion|减少动态效果|減少動態效果|動きを減らす
 Reply preference|回复偏好|回覆偏好|返信のスタイル
-Back to Cosmos|返回 Cosmos|返回 Cosmos|Cosmos に戻る
 Open Cosmos folder|打开 Cosmos 文件夹|開啟 Cosmos 資料夾|Cosmos フォルダーを開く
 Hi, I'm {name}.|嗨，我是 {name}。|嗨，我是 {name}。|こんにちは、{name} です。
 Message {name}…|发消息给 {name}…|傳訊息給 {name}…|{name} にメッセージ…
@@ -765,15 +761,12 @@ Reported model|回报模型|回報模型|報告モデル
 Reasoning parameter|推理参数|推理參數|推論パラメータ
 Source chat|来源对话|來源對話|依頼元の会話
 Unread conversations|未读对话|未讀對話|未読の会話
-Show engineering sidebar|显示工程侧栏|顯示工程側邊欄|開発サイドバーを表示
-Open workbench|打开工作台|開啟工作台|ワークベンチを開く
 Engineering|工程空间|工程空間|開発スペース
 All projects|全部项目|全部專案|すべてのプロジェクト
 Recent sessions|最近工程会话|最近工程對話|最近の開発セッション
 No projects yet|暂无项目|尚無專案|プロジェクトはまだありません
 Global settings|全局设置|全域設定|全体設定
 Pending review|待审批|待審批|確認待ち
-Switch spaces|切换个人与工程空间|切換個人與工程空間|スペースを切り替える
 Back|返回|返回|戻る
 Search results|搜索结果|搜尋結果|検索結果
 Next settings category|下一个设置分类|下一個設定分類|次の設定カテゴリ
@@ -840,22 +833,16 @@ Model ID overridden in config.toml|config.toml 已覆盖模型 ID|config.toml �
 Host default|主机默认模型|主機預設模型|ホストの既定モデル
 Set as Host default|设为主机默认|設為主機預設|ホストの既定に設定
 Refresh completed · check provider status|已完成刷新，请检查供应商状态。|已完成重新整理，請檢查供應商狀態。|更新完了。プロバイダーの状態を確認してください。
-Active memory|主动记忆|主動記憶|自動記憶
 Input budget threshold|输入预算阈值|輸入預算閾值|入力予算のしきい値
 Recent turns|近期原文轮数|近期原文輪數|直近のターン数
-Minimum interval (minutes)|最短间隔（分钟）|最短間隔（分鐘）|最短間隔（分）
 Organize context now|立即整理上下文|立即整理上下文|今すぐ整理
 Request diagnostics|请求诊断|請求診斷|リクエスト診断
 Cell only. External agents manage their own prompts, caches and retention.|仅支持 Cell。外部执行器自行管理提示、缓存和保留策略。|僅支援 Cell。外部執行器自行管理提示、快取和保留策略。|Cell 専用です。外部エージェントはプロンプト、キャッシュ、保持を独自に管理します。
-No compatible model|暂无兼容模型|暫無相容模型|対応モデルなし
 Forget|忘记|忘記|忘れる
 On|开|開|オン
 Deleting restarts main work context. Messages and backups remain.|删除会重新开始主工作上下文。历史消息和备份仍会保留。|刪除會重新開始主工作上下文。歷史訊息和備份仍會保留。|削除すると作業コンテキストがリセットされます。履歴とバックアップは残ります。
-End and discard|结束并丢弃|結束並捨棄|終了して破棄
-Memory only until you end or quit. No history, memory files, tools or indexing. The selected provider may retain and charge for requests.|仅在本窗口内存中保留，结束或退出后丢弃。不访问历史、记忆文件、工具或索引。所选供应商可能留存请求并收费。|僅在此視窗記憶體中保留，結束或退出後捨棄。不存取歷史、記憶檔案、工具或索引。所選供應商可能保留請求並收費。|終了までウィンドウのメモリにのみ保持します。履歴・記憶ファイル・ツール・索引は使いません。プロバイダーによる保存や課金の可能性があります。
-Temporary response unavailable|临时对话未能取得回复|臨時對話未能取得回覆|一時チャットの応答を取得できません
 Timeline|历史|歷史|履歴
-Search main history|搜索主对话历史|搜尋主對話歷史|メイン履歴を検索
+Search global chat|搜索全局会话|搜尋全域對話|グローバルチャットを検索
 Other chats|其他对话|其他對話|ほかのチャット
 Temporary chat|临时对话|臨時對話|一時チャット
 Topics|话题|話題|トピック
@@ -865,7 +852,6 @@ Newer messages|较新消息|較新訊息|新しいメッセージ
 Older messages|较早消息|較早訊息|古いメッセージ
 Search by keyword, date:YYYY-MM, project:name, task:ID or #ID|关键词、date:年-月、project:项目名、task:任务或 #消息编号|關鍵字、date:年-月、project:專案名、task:任務或 #訊息編號|キーワード、date:年-月、project:名前、task:ID または #メッセージ番号
 Usage|使用情况|使用情況|使用状況
-Memory model|记忆模型|記憶模型|メモリモデル
 New folder|新建文件夹|新增資料夾|新規フォルダー
 Documents|文档|文件|ドキュメント
 Idle time|空闲时间|閒置時間|アイドル時間
@@ -874,17 +860,6 @@ Reset context|重置上下文|重設上下文|コンテキストをリセット
 Provider|供应商|供應商|プロバイダー
 Usage trend|用量趋势|用量趨勢|使用量の推移
 Tokens|Tokens|Tokens|トークン
-Organizing memory…|正在整理记忆…|正在整理記憶…|メモリを整理中…
-Updated {count} memories|已更新 {count} 条记忆|已更新 {count} 則記憶|メモリを {count} 件更新しました
-View changes|查看本次变更 ›|查看本次變更 ›|今回の変更を表示 ›
-Memory update incomplete|记忆整理未完成|記憶整理未完成|メモリの整理は未完了です
-View reason|查看原因|查看原因|理由を表示
-Memory model unavailable|记忆模型不可用，请检查模型设置。|記憶模型無法使用，請檢查模型設定。|メモリモデルを利用できません。設定を確認してください。
-Memory request failed|记忆模型请求失败|記憶模型請求失敗|メモリモデルへのリクエストに失敗しました
-Invalid memory response|记忆模型的响应格式无效|記憶模型的回應格式無效|メモリモデルの応答形式が無効です
-Cannot save memory|无法保存记忆，请检查文档和可用空间。|無法儲存記憶，請檢查文件與可用空間。|メモリを保存できません。文書と空き容量を確認してください。
-Memory conversation too long|本轮对话超出记忆模型的安全容量|本輪對話超出記憶模型的安全容量|会話がメモリモデルの安全な容量を超えています
-Cannot read conversation|无法读取对话|無法讀取對話|会話を読み込めません
 invalid memory folder|文件夹名称无效|資料夾名稱無效|フォルダー名が無効です
 cannot remove memory folder|无法移除记忆文件夹|無法移除記憶資料夾|メモリフォルダーを削除できません
 missing or linked memory path|记忆路径不存在或含链接|記憶路徑不存在或含連結|メモリのパスが存在しないか、リンクを含んでいます
@@ -1011,8 +986,6 @@ Last {n} turns|最近 {n} 轮|最近 {n} 輪|直近の {n} ターン
 Custom…|自定义…|自訂…|カスタム…
 1 minute|1 分钟|1 分鐘|1 分
 {n} minutes|{n} 分钟|{n} 分鐘|{n} 分
-1 hour|1 小时|1 小時|1 時間
-{n} hours|{n} 小时|{n} 小時|{n} 時間
 Idle time (minutes)|空闲时间（分钟）|閒置時間（分鐘）|待機時間（分）
 Keep recent turns (count)|保留近期对话（轮）|保留近期對話（輪）|保持する直近のターン数
 Enter a positive whole number.|请输入正整数。|請輸入正整數。|正の整数を入力してください。
@@ -1037,19 +1010,6 @@ Running tasks will continue.|正在执行的任务将继续运行。|正在執�
 Cleared short-term context will not be reintroduced automatically.|刚重置的短期对话不会被自动引入。|剛重設的短期對話不會被自動引入。|リセットした短期の会話は自動で再読み込みされません。
 Confirm reset|确认重置|確認重設|リセットを確定
 Context reset. System instructions and long-term memory were kept.|已重置上下文，保留系统指令和长期记忆。|已重設上下文，保留系統指令和長期記憶。|コンテキストをリセットし、システム指示と長期記憶を残しました。
-Memory preferences|记忆偏好|記憶偏好|記憶の設定
-Save only lasting preferences, environment, lessons and clearly scoped project facts. Most turns need no memory.|仅保存长期偏好、环境、经验和归属明确的项目事实。多数轮次无需记忆。|僅保存長期偏好、環境、經驗及歸屬明確的專案事實。多數輪次無須記憶。|長期的な好み・環境・教訓と、対象が明確なプロジェクトの事実だけを保存します。通常は保存しません。
-When off, you can still say “Please remember this.”|关闭时，你仍可以直接说“请记住这件事”。|關閉時，你仍可以直接說「請記住這件事」。|オフでも「これを覚えて」と直接頼めます。
-Active memory settings|主动记忆设置|主動記憶設定|自動記憶の設定
-Enable active memory?|开启主动记忆？|開啟主動記憶？|自動記憶を有効にしますか？
-Choose a separate model for memory. This does not change the chat model.|独立选择整理记忆的模型，不影响当前聊天模型。|獨立選擇整理記憶的模型，不影響目前聊天模型。|記憶整理用のモデルを別に選びます。チャットモデルは変わりません。
-Send to {destination}|发送至 {destination}|傳送至 {destination}|送信先：{destination}
-Thinking intensity|思考强度|思考強度|思考の強度
-Organization frequency|整理频率|整理頻率|整理の頻度
-Only runs for new conversations. The selected interval is the minimum time between calls.|仅在有新对话时整理，所选时间为两次调用的最短间隔。|僅在有新對話時整理，所選時間為兩次呼叫的最短間隔。|新しい会話がある場合のみ整理します。選択した時間は呼び出しの最短間隔です。
-New main-chat excerpts and relevant automatically managed memories go to the selected model and may incur charges (one extraction plus one review if there are candidates). Temporary chats and handwritten documents are excluded. Turning this off keeps documents.|主对话新摘录和相关自动管理的记忆会发往所选模型，可能产生费用（每批一次提取，有候选再复核一次）。不含临时对话和手写文档。关闭后保留文档。|主對話新摘錄和相關自動管理的記憶會傳送至所選模型，可能產生費用（每批一次提取，有候選再複核一次）。不含臨時對話和手寫文件。關閉後保留文件。|メイン会話の新しい抜粋と関連する自動管理の記憶を選択したモデルに送り、料金が発生する場合があります（抽出1回、候補があれば確認1回）。一時チャットや手書き文書は対象外です。オフにしても文書は残ります。
-Enable|确认开启|確認開啟|有効にする
-Updated 1 memory|已更新 1 条记忆|已更新 1 則記憶|メモリを 1 件更新しました
 Context usage will appear after the first message.|发送第一条消息后，这里会显示上下文用量。|傳送第一則訊息後，這裡會顯示上下文用量。|最初のメッセージを送るとコンテキスト使用量が表示されます。
 Main conversation required|需要主对话|需要主要對話|メインチャットが必要です
 Settings changed; reload|设置已更改，请刷新。|設定已變更，請重新整理。|設定が変更されました。再読み込みしてください。
@@ -1071,7 +1031,6 @@ Not attached|未附加|未附加|未添付
 Source|来源|來源|参照元
 Remote reference · select the original again|远端引用 · 请重新选择原件|遠端引用 · 請重新選取原件|リモート参照 · 元ファイルを再選択してください
 Remote Host attachment relay unavailable|远程 Host 不支持附件转发|遠端 Host 不支援附件轉送|リモート Host で添付の中継は利用できません
-Temporary attachment tools unavailable|临时会话不支持附件工具|暫時對話不支援附件工具|一時チャットで添付ツールは利用できません
 Attachment delegation unavailable on this Host|此 Host 不支持附件委派|此 Host 不支援附件委派|この Host では添付の委任は利用できません
 Attachment source offline or unsupported|附件源离线或不受支持|附件來源離線或不受支援|添付元がオフラインまたは非対応です
 Attachment changed or replaced; select it again|附件已变更或被替换，请重新选择|附件已變更或遭取代，請重新選取|添付が変更または置換されました。再選択してください
@@ -1080,11 +1039,6 @@ Binary attachment or unsupported encoding|二进制附件或不支持的编码|�
 Too many attachments or excessive metadata|附件数量或元数据超限|附件數量或中繼資料超限|添付数またはメタデータの上限超過
 Attachment not authorized for this destination|未授权此目标读取附件|未授權此目標讀取附件|この宛先には添付の読み取り権限がありません
 Remote Host reads excerpts through this device. Keep it online.|远程 Host 通过此设备按需读取片段，请保持在线。|遠端 Host 透過此裝置按需讀取片段，請保持在線。|リモート Host はこの端末経由で必要な部分を読み取ります。オンラインを維持してください。
-Memory only until you end or quit. No history or indexing. Tools can only read selected attachments. The provider may retain and charge for requests.|仅在内存中保留至结束或退出。不保存历史或索引，工具仅读取所选附件。提供商可能留存请求并收费。|僅在記憶體中保留至結束或退出。不儲存歷史或索引，工具僅讀取所選附件。供應商可能保留請求並收費。|終了までメモリ内のみ。履歴保存・索引作成なし。ツールは選択した添付のみ読み取れます。提供元がリクエストを保存・課金する場合があります。
-Attachments stay available until removed or this chat ends|本次临时会话可读取附件，直至移除或结束会话|本次暫時對話可讀取附件，直至移除或結束對話|添付は削除またはチャット終了まで参照できます
-Please include a message|请输入消息|請輸入訊息|メッセージを入力してください
-Temporary attachment request failed. Choose a model that supports tool calls or remove the attachments.|临时附件请求失败。请选择支持工具调用的模型或移除附件。|暫時附件請求失敗。請選擇支援工具呼叫的模型或移除附件。|一時添付の要求に失敗しました。ツール対応モデルを選ぶか、添付を削除してください。
-Temporary attachment budget exceeded; request a smaller range|临时附件读取超限，请缩小范围|暫時附件讀取超限，請縮小範圍|一時添付の上限を超えました。範囲を狭めてください
 Delegated reference|委派引用|委派引用|委任された参照
 Remote reference|远端引用|遠端引用|リモート参照
 Remote attachments require a newer Host|远程附件需要更新 Host|遠端附件需要更新 Host|リモート添付には Host の更新が必要です
@@ -1093,7 +1047,6 @@ Attachment source offline, expired or disconnected; select it again|附件源离
 SSH Host changed or restarted; reconnect and select files again|SSH Host 已更改或重启，请重连并重新选择文件|SSH Host 已變更或重新啟動，請重連並重新選取檔案|SSH Host が変更または再起動されました。再接続してファイルを選び直してください
 Delegation access|委派授权|委派授權|委任の許可
 Specific project sessions|限定项目会话|限定專案工作階段|特定のプロジェクトセッション
-Review suggested|建议人工核查|建議人工核查|手動での確認を推奨
 Project directory access|项目目录权限|專案目錄權限|プロジェクトディレクトリの権限
 Full access|完全权限|完全權限|フルアクセス
 On demand|按需授权|按需授權|必要時に許可
@@ -1123,7 +1076,6 @@ Check failed|检查失败|檢查失敗|確認に失敗しました
 Desktop|桌面端|桌面端|デスクトップ
 Getting started|新手指引|新手指引|はじめに
 Skip|跳过|略過|スキップ
-Tell me what you want to do. We can chat without picking a project. When code needs to change, I’ll coordinate a Coding Agent and bring the results back here.|先告诉我你想做什么。我们可以直接聊，不用先选项目。需要动代码时，我会协调 Coding Agent，把结果带回这里。|先告訴我你想做什麼。我們可以直接聊，不用先選專案。需要改程式碼時，我會協調 Coding Agent，把結果帶回這裡。|まず、やりたいことを教えてください。プロジェクトを選ばずに話せます。コードの変更が必要なら、私が Coding Agent と連携し、結果をここに持ち帰ります。
 What should we start with?|想先试试什么？|想先試試什麼？|何から始めましょうか？
 Pick an example to edit, then send it when you’re ready.|点选示例填入输入框，改好后再发送。|點選範例填入輸入框，修改後再傳送。|例を選ぶと入力欄に入ります。編集してから送信してください。
 Plan a quick dinner|安排一顿快手晚餐|安排一頓簡單的晚餐|手早く作れる夕食を考える
@@ -1142,3 +1094,29 @@ You can grant directory access when asked. No need to enable full access.|需要
 Cell is disabled. Choose an external agent to chat.|Cell 已停用。请配置外部 Agent 后再聊天。|Cell 已停用。請設定外部 Agent 後再聊天。|Cell が無効です。チャット用に外部エージェントを設定してください。
 Project directories · SSH|项目目录 · SSH 主机|專案目錄 · SSH 主機|プロジェクトディレクトリ · SSH ホスト
 Other providers|其他供应商|其他供應商|その他のプロバイダー
+Started|已启动|已啟動|開始済み
+Worked for {time}|工作了 {time}|工作了 {time}|{time} 作業しました
+Progress update|阶段消息|階段訊息|進捗メッセージ
+Global conversation unavailable|全局会话不可用|全域對話無法使用|グローバルチャットを利用できません
+The global conversation is permanent|全局会话永久保留|全域對話永久保留|グローバルチャットは削除できません
+Could not load drafts.json|无法读取 drafts.json|無法讀取 drafts.json|drafts.json を読み込めません
+
+Files|文件|檔案|ファイル
+Select a local project to use Files and Git.|请选择本机项目以使用文件和 Git。|請選擇本機專案以使用檔案和 Git。|ファイルと Git を使うにはローカルのプロジェクトを選んでください。
+Agent settings|Agent 设置|Agent 設定|エージェント設定
+All activity|全部活动|全部活動|すべてのアクティビティ
+Show less|收起|收合|閉じる
+Persona|人格|人格|人格
+Identity and persona|人格与身份|人格與身分|人格とアイデンティティ
+Work rules|工作规范|工作規範|作業ルール
+About me|关于我|關於我|私について
+History|历史|歷史|履歴
+Source conversation|来源会话|來源對話|元のチャット
+Global chat|全局会话|全域對話|グローバルチャット
+My Cosmos Agent|我的 Cosmos Agent|我的 Cosmos Agent|マイ Cosmos Agent
+Chat anytime|随时聊聊|隨時聊聊|いつでも相談
+Pin personal project|固定个人项目|固定個人專案|個人プロジェクトを固定
+Unpin personal project|取消固定个人项目|取消固定個人專案|個人プロジェクトの固定を解除
+Automatically expand work in progress|自动展开正在进行的工作|自動展開進行中的工作|実行中の作業を自動展開
+Fold intermediate replies into work|折叠工作过程中的回复|摺疊工作過程中的回覆|作業途中の返信を折りたたむ
+We can start right away. I can work with files, run commands as your local account and delegate project work. Topics have separate conversations but share memory. This is not a sandbox.|你可以直接告诉我想做什么。我能处理文件、以你的本机账号执行命令，也能委派项目任务。各话题独立对话、共享记忆。当前环境不是沙箱。|你可以直接告訴我想做什麼。我能處理檔案、以你的本機帳號執行命令，也能委派專案工作。各話題獨立對話、共享記憶。目前環境不是沙箱。|すぐに始められます。ファイルの操作、ローカルアカウントでのコマンド実行、プロジェクト作業の委任が可能です。話題ごとの会話は別々ですが、記憶は共有されます。サンドボックスではありません。

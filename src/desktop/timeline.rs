@@ -10,7 +10,7 @@ use std::{collections::HashMap, ops::Range};
 struct Card {
     index: usize,
     result: bool,
-    delivery: bool,
+    notified: bool,
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -22,7 +22,7 @@ pub enum Part {
         result: Option<usize>,
         preview: String,
     },
-    // One disclosure per run of non-interactive work within a PA reply.
+    // One disclosure per run of non-interactive work within a reply.
     Work(Vec<Row>),
     Chat {
         result: usize,
@@ -179,10 +179,12 @@ pub struct Timeline {
     messages: Vec<(usize, i64)>,
     // Unlike timestamp separators, counts include live text and undated bubbles.
     message_rows: Vec<usize>,
-    chat: bool,
+    personal: bool,
     committed: usize,
     tail: Option<usize>,
     cards: HashMap<i64, Vec<Card>>,
+    // The journal ordinal and slot survive draft hand-off and reused call IDs.
+    pub tool_choices: HashMap<(usize, usize), bool>,
 }
 impl Timeline {
     pub fn tasks<'a>(
@@ -203,13 +205,13 @@ impl Timeline {
 
     fn update_cards(&mut self, s: &Snapshot, first: usize) -> usize {
         let mut cards = HashMap::<i64, Vec<Card>>::new();
-        if self.chat && !s.tasks.is_empty() {
+        if self.personal && !s.tasks.is_empty() {
             for (index, task) in s.tasks.iter().enumerate() {
                 if task.source == s.id && task.source_node > 0 {
                     cards.entry(task.source_node).or_default().push(Card {
                         index,
-                        result: !task.result.is_empty(),
-                        delivery: task.delivery.is_some(),
+                        result: task.finished() && !task.follow_up_blocked,
+                        notified: task.notified,
                     });
                 }
             }
@@ -221,8 +223,14 @@ impl Timeline {
         self.rows[..first]
             .iter()
             .position(|row| {
-                let node = s.entries[row.source].id;
-                old.get(&node) != self.cards.get(&node)
+                let changed = |member: &Row| {
+                    let node = s.entries[member.source].id;
+                    old.get(&node) != self.cards.get(&node)
+                };
+                match &row.part {
+                    Part::Work(group) => group.iter().any(changed),
+                    _ => changed(row),
+                }
             })
             .unwrap_or(first)
     }
@@ -282,10 +290,11 @@ impl Timeline {
         let tail = self.rows.split_off(first);
         for row in tail {
             let source = row.source;
-            if let Part::Tool {
-                result: Some(result),
-                ..
-            } = row.part
+            if self.personal
+                && let Part::Tool {
+                    result: Some(result),
+                    ..
+                } = row.part
                 && let Some(messages) = cosmos_agent::chat_messages(&s.entries[result])
             {
                 self.rows
@@ -374,8 +383,8 @@ impl Timeline {
     /// Returns the first row whose measured height may have changed.
     pub fn update_for_host(&mut self, s: &Snapshot, local: bool) -> usize {
         let chat = local && s.sessions.iter().any(|v| v.id == s.id && v.personal);
-        if self.chat != chat {
-            self.chat = chat;
+        if self.personal != chat {
+            self.personal = chat;
             self.messages.clear();
             self.message_rows.clear();
             self.committed = 0;
@@ -412,11 +421,10 @@ impl Timeline {
         let mut dirty = first;
         // The retained prefix may end halfway through a multi-response
         // group. Remove only the mutable suffix, including the old draft.
-        if chat
-            && let Some(Row {
-                part: Part::Work(group),
-                ..
-            }) = self.rows.last_mut()
+        if let Some(Row {
+            part: Part::Work(group),
+            ..
+        }) = self.rows.last_mut()
         {
             let keep = group.partition_point(|r| r.source < start);
             if keep != group.len() {
@@ -496,9 +504,6 @@ impl Timeline {
                 continue;
             }
             let before = self.rows.len();
-            if !chat && e.kind == "user" {
-                self.users.push(before);
-            }
             if matches!(e.kind.as_str(), "assistant" | "summary" | "partial") {
                 for block in parts(e) {
                     let part = match block {
@@ -559,14 +564,11 @@ impl Timeline {
                 part: Part::Pending,
             });
         }
-        let mut first = first;
-        if chat {
-            first = dirty.min(self.project_chat(s, first));
-            self.index_messages(s, first);
-            // The old tail loses its bottom inset on append.
-            if self.rows.len() != old_len {
-                first = first.min(dirty.saturating_sub(1));
-            }
+        let mut first = dirty.min(self.project_chat(s, first));
+        self.index_messages(s, first);
+        // The old tail loses its bottom inset on append.
+        if self.rows.len() != old_len {
+            first = first.min(dirty.saturating_sub(1));
         }
         let first = self.update_cards(s, first);
         if !s.live.tools.is_empty()
@@ -580,10 +582,54 @@ impl Timeline {
         first
     }
 
-    pub fn default_open(&self, i: usize, s: &Snapshot, expand_tools: bool) -> bool {
+    /// A stage message stays at its own list index, even when collapsed. Never
+    /// hide the final answer or fold a question into the preceding work.
+    pub fn intermediate(&self, i: usize, s: &Snapshot) -> bool {
+        let reply = |r: &Row| {
+            matches!(r.part, Part::Chat { .. })
+                || matches!(r.part, Part::Body(_))
+                    && r.entry(s).is_some_and(|e| e.kind == "assistant")
+        };
+        self.rows.get(i).is_some_and(reply) && self.rows.get(i + 1).is_some_and(|next| {
+            reply(next) || matches!(next.part, Part::Tool { .. }) ||
+            matches!(&next.part, Part::Work(group) if !matches!(group[0].part, Part::Body(_)))
+        })
+    }
+
+    pub fn work_active(&self, i: usize, s: &Snapshot, running: bool) -> bool {
+        let Some(Row {
+            part: Part::Work(group),
+            ..
+        }) = self.rows.get(i)
+        else {
+            return false;
+        };
+        running
+            && s.live.question.is_none()
+            && group.iter().any(|r| match r.part {
+                Part::Tool { .. } => matches!(
+                    self.row_tool(r, s, true).phase,
+                    Phase::Active | Phase::Waiting
+                ),
+                Part::Thought(_) => r.source == s.entries.len() && i + 1 == self.rows.len(),
+                _ => false,
+            })
+    }
+
+    pub fn default_open(&self, i: usize, s: &Snapshot, auto_expand: bool) -> bool {
         let Some(row) = self.rows.get(i) else {
             return false;
         };
+        if matches!(row.part, Part::Work(_)) {
+            return auto_expand
+                && self.work_active(
+                    i,
+                    s,
+                    s.sessions
+                        .iter()
+                        .any(|v| v.id == s.id && v.state == "running"),
+                );
+        }
         let Part::Tool { slot, .. } = row.part else {
             return false;
         };
@@ -593,7 +639,7 @@ impl Timeline {
             return s.live.question.is_some()
                 && e.data["calls"][slot]["nodeId"].as_i64() == s.live.question;
         }
-        expand_tools
+        false
     }
 
     pub fn question_row(&self, s: &Snapshot, node: i64) -> Option<usize> {
@@ -750,9 +796,10 @@ mod tests {
             timeline.tasks(&s, &s.entries[2]).next().unwrap().state,
             "waiting"
         );
+        s.tasks[2].state = "idle".into();
         s.tasks[2].result = "done".into();
         assert_eq!(timeline.update(&s), 2);
-        s.tasks[2].delivery = Some(Default::default());
+        s.tasks[2].notified = true;
         assert_eq!(timeline.update(&s), 2);
         s.tasks.extend([task("home", 10), task("home", 10)]);
         assert_eq!(timeline.update(&s), 0);
@@ -789,6 +836,25 @@ mod tests {
 
     #[test]
     fn incremental_matches_replay_with_sparse_seq_and_reused_calls() {
+        fn call<'a>(
+            t: &'a Timeline,
+            s: &'a Snapshot,
+            ix: usize,
+            slot: usize,
+            running: bool,
+        ) -> Tool<'a> {
+            let Part::Work(group) = &t.rows[ix].part else {
+                panic!()
+            };
+            t.row_tool(
+                group
+                    .iter()
+                    .find(|r| matches!(r.part, Part::Tool { slot: j, .. } if j == slot))
+                    .unwrap(),
+                s,
+                running,
+            )
+        }
         let mut t = Timeline::default();
         let mut s = Snapshot::default();
         let mut reply = Entry {
@@ -811,8 +877,8 @@ mod tests {
         t.update(&s);
         assert_eq!(draft_rows, t.rows);
         assert_eq!(t.update(&s), 0);
-        assert_eq!(t.tool(1, &s, true).output, Some("first"));
-        assert_eq!(t.tool(3, &s, true).output, Some("second"));
+        assert_eq!(call(&t, &s, 1, 0, true).output, Some("first"));
+        assert_eq!(call(&t, &s, 1, 1, true).output, Some("second"));
         let result = |id: &str, seq| Entry {
             id: seq,
             kind: "tool".into(),
@@ -822,11 +888,12 @@ mod tests {
         s.entries.push(result("b", 83));
         s.live.tools.remove("b");
         t.update(&s);
-        assert_eq!(t.rows.len(), 5);
-        assert!(t.rows[3].matches(&s, 83));
-        assert_eq!(t.tool(1, &s, true).phase, Phase::Active);
-        assert_eq!(t.tool(3, &s, true).phase, Phase::Done);
-        assert!(matches!(t.rows[1].part, Part::Tool { result: None, .. }));
+        assert_eq!(t.rows.len(), 3);
+        assert!(t.rows[1].matches(&s, 83));
+        assert_eq!(call(&t, &s, 1, 0, true).phase, Phase::Active);
+        assert_eq!(call(&t, &s, 1, 1, true).phase, Phase::Done);
+        assert!(t.intermediate(0, &s));
+        assert!(!t.intermediate(2, &s));
         s.entries.push(result("a", 95));
         s.live.tools.clear();
         t.update(&s);
@@ -835,14 +902,40 @@ mod tests {
         s.entries.push(reply);
         s.entries.push(result("a", 155));
         t.update(&s);
-        assert_eq!(t.rows.len(), 10);
-        assert!(t.rows[6].matches(&s, 155));
-        assert_eq!(t.tool(8, &s, true).phase, Phase::Waiting);
-        assert_eq!(t.tool(8, &s, false).phase, Phase::Unknown);
+        assert_eq!(t.rows.len(), 6);
+        assert!(t.rows[4].matches(&s, 155));
+        assert_eq!(call(&t, &s, 4, 1, true).phase, Phase::Waiting);
+        assert_eq!(call(&t, &s, 4, 1, false).phase, Phase::Unknown);
         assert!(!t.rows[1].matches(&s, 155));
         let mut replay = Timeline::default();
         replay.update(&s);
         assert_eq!(t.rows, replay.rows);
+    }
+
+    #[test]
+    fn remote_work_tracks_stream_and_settles_without_hiding_the_answer() {
+        let mut s = personal();
+        s.sessions[0].state = "running".into();
+        let mut t = Timeline::default();
+        s.live.draft = Some(Entry {
+            kind: "assistant".into(),
+            text: "stage".into(),
+            data: json!({"reasoning":"x", "blocks":[Block::Text(0..5),Block::Thought(0..1)]}),
+            ..Default::default()
+        });
+        t.update_for_host(&s, false);
+        assert!(t.intermediate(1, &s));
+        assert!(t.default_open(2, &s, true));
+        assert!(!t.default_open(2, &s, false));
+        s.entries.push(s.live.draft.take().unwrap());
+        s.entries.push(Entry {
+            kind: "assistant".into(),
+            text: "answer".into(),
+            ..Default::default()
+        });
+        t.update_for_host(&s, false);
+        assert!(!t.default_open(2, &s, true));
+        assert!(!t.intermediate(3, &s));
     }
 
     #[test]
@@ -917,6 +1010,7 @@ mod tests {
             text: "ok".into(),
             ..Default::default()
         });
+        assert_eq!(t.update(&s), 20000); // old tail loses its bottom inset
         for _ in 0..10 {
             assert_eq!(t.update(&s), 20001);
         }
@@ -1029,8 +1123,8 @@ mod tests {
         replay.update(&s);
         assert_eq!(replay.messages, t.messages);
         t.update_for_host(&s, false);
-        assert!(t.messages.is_empty());
-        assert_eq!(t.messages_from(0), 0);
+        assert_eq!(t.messages, replay.messages);
+        assert_eq!(t.message_rows, replay.message_rows);
     }
 
     #[test]
@@ -1112,11 +1206,11 @@ mod tests {
         assert_eq!(replay.unread, Some(1));
         let mut ssh = Timeline::default();
         ssh.update_for_host(&s, false);
-        assert!(matches!(ssh.rows[1].part, Part::Tool { .. }));
+        assert!(matches!(ssh.rows[1].part, Part::Work(_)));
         assert!(
             ssh.rows
                 .iter()
-                .all(|r| !matches!(r.part, Part::Chat { .. } | Part::Work(_)))
+                .all(|r| !matches!(r.part, Part::Chat { .. }))
         );
     }
 

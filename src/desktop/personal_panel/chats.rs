@@ -31,11 +31,11 @@ pub(super) struct History {
     pages: Vec<i64>,
     failed: bool,
     generation: u64,
-    others: bool,
+    topics: bool,
 }
 #[derive(Clone)]
 pub(crate) enum Operation {
-    Others,
+    Topics,
     Retry,
     Newer,
     Older,
@@ -67,7 +67,6 @@ impl History {
     pub(super) fn reset(&mut self) {
         self.invalidate();
         self.pages.clear();
-        self.others = false;
     }
 }
 
@@ -116,7 +115,7 @@ impl Desk {
         let s = self.current()?;
         if !self.personal()
             || self.prefs.personal_tab != 0
-            || self.pa_panel.history.others
+            || !self.pa_panel.history.topics
             || !self.hosts[0].ssh.is_empty()
             || self.id != self.identity.main_id
             || self.id != self.data().id
@@ -194,17 +193,16 @@ impl Desk {
         if generation != h.generation {
             return;
         }
-        if matches!(op, Op::Others) {
-            h.others = !h.others;
+        if matches!(op, Op::Topics) {
+            h.topics = !h.topics;
             h.invalidate();
-            self.pa_panel.actions = None;
             return;
         }
         if current.is_none() || h.scope != current {
             return;
         }
         match op {
-            Op::Others => unreachable!(),
+            Op::Topics => unreachable!(),
             Op::Newer => {
                 h.pages.pop();
             }
@@ -408,7 +406,8 @@ impl Desk {
     pub(super) fn chat_threads(&self, width: Pixels, cx: &mut Context<Self>) -> Div {
         let panel = &self.pa_panel;
         let h = &panel.history;
-        let main = self.id == self.identity.main_id && !self.identity.needs_review();
+        let main =
+            self.personal() && self.id == self.identity.main_id && !self.identity.needs_review();
         if h.scope != self.history_scope(cx) {
             let desk = cx.weak_entity();
             cx.defer(move |cx| {
@@ -416,287 +415,140 @@ impl Desk {
             });
         }
         let p = cx.ink();
-        let mut body = col().mt_3().child(
-            row()
-                .justify_between()
-                .child(self.button(
-                    "pa-temp",
-                    I::SquarePen,
-                    "Temporary chat",
-                    PA(Action::Temporary),
-                    cx,
-                ))
-                .when(main, |d| {
-                    d.child(self.button("pa-live", I::ArrowDown, "", Do::Bottom, cx))
-                }),
-        );
+        let mut body = col().mt_3();
         if main {
             body = body.child(
                 self.button(
-                    "pa-others",
-                    if h.others {
-                        I::ChevronDown
+                    "pa-topics",
+                    if h.topics { I::ChevronLeft } else { I::Search },
+                    if h.topics {
+                        "Personal chats"
                     } else {
-                        I::ChevronRight
+                        "Search global chat"
                     },
-                    "Other chats",
-                    h.action(Op::Others),
+                    h.action(Op::Topics),
                     cx,
                 )
                 .justify_start(),
             );
-            if !h.others {
+            if h.topics {
                 return body.child(self.topic_index(cx));
             }
         }
-        body = body.child(
-            self.button("pa-new", I::SquarePen, "New chat", PA(Action::New), cx)
-                .justify_start(),
-        );
-        if self.identity.needs_review() {
-            body = body.child(hint("Choose another main conversation first", p));
-        }
+        // Navigation, unsent drafts and editing live in the left column. The
+        // inspector shows only committed local history, even from an SSH chat.
+        let data = &self.machines[0].data;
         let today = Local::now().date_naive();
-        let mut sessions = self.machines[0]
-            .data
+        let previews: HashMap<_, _> = data
+            .contact
+            .iter()
+            .map(|m| (m.session.as_str(), m.text.as_str()))
+            .collect();
+        let mut sessions = data
             .sessions
             .iter()
-            .filter(|s| s.personal)
-            .chain(self.personal_drafts())
+            .filter(|s| s.personal && s.head > 0)
             .collect::<Vec<_>>();
-        sessions.sort_by_key(|s| {
-            (
-                s.id != self.identity.main_id,
-                s.updated != 0,
-                std::cmp::Reverse(s.updated),
-            )
-        });
-        // No cross-session search, cached hits or speculative preview reads.
+        sessions.sort_by_key(|s| std::cmp::Reverse(s.updated));
+        if sessions.is_empty() {
+            return body.child(hint("No messages yet", p));
+        }
         let mut previous = "";
-        let mut ids = HashSet::new();
-        for s in sessions {
-            if !ids.insert(&s.id) {
-                continue;
-            }
-            let draft = self.blanks.find(&s.id);
-            let main = s.id == self.identity.main_id;
-            let title = if main {
-                tr("Main conversation").to_owned()
-            } else if s.title == "New session" {
-                tr("New chat").to_owned()
-            } else {
-                session_title(&s.title)
-            };
-            let status = self.status(0, s);
-            let preview = draft
-                .map(|d| d.text.as_str())
-                .or_else(|| self.drafts.get(&(0, s.id.clone())).map(String::as_str))
-                .filter(|v| !v.trim().is_empty())
-                .map(timeline::single_line)
-                .unwrap_or_else(|| {
-                    if draft.is_some() {
-                        tr("No messages yet").to_owned()
-                    } else {
-                        tr(status.title()).to_owned()
-                    }
-                });
-            let (heading, time) = group(s.updated, today);
-            if !main && previous != heading {
+        for session in sessions {
+            let (heading, time) = group(session.updated, today);
+            if previous != heading {
                 body = body.child(header(heading, p));
                 previous = heading;
             }
-            let selected = self.id == s.id;
-            let actions = !main && self.machines[0].online;
-            let opened = actions && panel.actions.as_ref() == Some(&s.id);
-            let menu_id = s.id.clone();
-            let item = click(
-                format!("pa-thread-{}", s.id),
-                PA(Action::OpenChat(s.id.clone())),
-                cx,
-            )
-            .relative()
-            .group("pa-thread")
-            .rounded(px(12.))
-            .px(px(11.))
-            .py(px(13.))
-            .gap(px(11.))
-            .when(actions, |d| {
-                d.on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |desk, _, win, cx| {
-                        cx.stop_propagation();
-                        desk.act(PA(Action::Menu(menu_id.clone())), win, cx);
-                    }),
+            let selected = self.host == 0 && self.id == session.id;
+            let preview = previews
+                .get(session.id.as_str())
+                .map(|s| timeline::single_line(s))
+                .unwrap_or_default();
+            let title = self.personal_session_title(session);
+            let state = self.status(0, session);
+            body = body.child(
+                click(
+                    format!("pa-thread-{}", session.id),
+                    PA(Action::OpenChat(session.id.clone())),
+                    cx,
                 )
-            })
-            .when(selected, |d| {
-                d.bg(p.interaction.selected)
-                    .text_color(p.interaction.selected_foreground)
-            })
-            .when(!selected, |d| d.hover(|d| d.bg(p.interaction.hover)))
-            .child(
-                row()
-                    .size(px(36.))
-                    .justify_center()
-                    .rounded(px(11.))
-                    .flex_shrink_0()
-                    .bg(if selected {
-                        p.surface.canvas
-                    } else {
-                        p.surface.subtle
-                    })
-                    .text_color(if selected {
-                        p.accent.text
-                    } else {
-                        p.foreground.secondary
-                    })
-                    .child(glyph(
-                        if main {
-                            I::MessageCircleMore
-                        } else {
-                            I::MessageSquare
-                        },
-                        18.,
-                    )),
-            )
-            .child(
-                col()
-                    .min_w_0()
-                    .flex_1()
-                    .gap(px(4.))
-                    .child(
-                        row()
-                            .gap(px(7.))
-                            .text_size(px(14.))
-                            .line_height(px(20.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(div().min_w_0().truncate().child(title))
-                            .when(main, |d| d.child(glyph(I::Pin, 13.)))
-                            .when(!selected && status.tinted(), |d| {
-                                d.child(dot(status.color(p)))
-                            }),
-                    )
-                    .child(
-                        label(preview, p.foreground.secondary)
-                            .truncate()
-                            .line_height(px(17.)),
-                    ),
-            )
-            .when(width > px(265.), |d| {
-                d.child(
-                    label(time, p.foreground.muted)
-                        .text_size(px(11.))
-                        .flex_shrink_0()
-                        .line_height(px(16.))
-                        .mb(px(20.))
-                        .when(actions, |d| d.group_hover("pa-thread", |d| d.invisible())),
-                )
-            })
-            .when(actions, |d| {
-                d.child(
-                    self.button(
-                        format!("pa-options-{}", s.id),
-                        I::Ellipsis,
-                        "",
-                        PA(Action::Menu(s.id.clone())),
-                        cx,
-                    )
-                    .absolute()
-                    .right(px(6.))
-                    .bg(p.surface.canvas)
-                    .invisible()
-                    .group_hover("pa-thread", |d| d.visible()),
-                )
-            });
-            body = body.child(item);
-            if opened {
-                body = body.child(
+                .rounded_lg()
+                .px_2()
+                .py_2()
+                .gap_2()
+                .when(selected, |d| {
+                    d.bg(p.interaction.selected)
+                        .text_color(p.interaction.selected_foreground)
+                })
+                .when(!selected, |d| d.hover(|d| d.bg(p.interaction.hover)))
+                .when(state.tinted(), |d| d.child(dot(state.color(p))))
+                .child(
                     col()
-                        .p_1()
-                        .bg(p.surface.elevated)
-                        .rounded_lg()
-                        .shadow_sm()
-                        .id("pa-actions")
-                        .on_mouse_down_out(cx.listener(|s, _, _, cx| {
-                            s.pa_panel.actions = None;
-                            cx.notify();
-                        }))
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
                         .child(
-                            self.button(
-                                "pa-pin",
-                                I::Pin,
-                                "Set as main chat",
-                                PA(Action::Main(s.id.clone())),
-                                cx,
-                            )
-                            .justify_start(),
+                            row()
+                                .gap_1()
+                                .child(
+                                    grow()
+                                        .truncate()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(title),
+                                )
+                                .when(width > px(215.), |d| {
+                                    d.child(label(time, p.foreground.muted).text_size(px(11.)))
+                                }),
                         )
-                        .child(
-                            self.button(
-                                "pa-rename",
-                                I::Pencil,
-                                "Rename",
-                                PA(Action::Manage(Menu::Rename(0, s.id.clone()))),
-                                cx,
-                            )
-                            .justify_start(),
-                        )
-                        .child(
-                            self.button(
-                                "pa-delete",
-                                I::Trash,
-                                "Delete",
-                                PA(Action::Manage(Menu::Delete(0, s.id.clone(), s.last))),
-                                cx,
-                            )
-                            .justify_start()
-                            .text_color(p.status.error),
-                        ),
-                )
-            }
+                        .when(!preview.is_empty(), |d| {
+                            d.child(label(preview, p.foreground.secondary).truncate())
+                        }),
+                ),
+            );
         }
         body
     }
     pub(super) fn personal_activity(&self, cx: &Context<Self>) -> Div {
         let p = cx.ink();
         let data = &self.machines[0].data;
-        let limit = self.pa_panel.activity_limit;
-        let history = limit > 0;
-        let (tasks, more) = if history {
-            self.dock.history(data, limit)
-        } else {
-            (self.dock.current.as_slice(), false)
-        };
+        let expanded = self.pa_panel.activity_limit > 0;
+        let (tasks, more) = self
+            .dock
+            .activity(data, self.pa_panel.activity_limit.max(3));
         let mut body = col().child(
-            row().py_2().gap_2().children(
-                [(false, "Current"), (true, "Activity history")]
-                    .into_iter()
-                    .map(|(past, title)| {
-                        click(title, PA(Action::Activity(past)), cx)
-                            .px_3()
-                            .py_1()
-                            .rounded_full()
-                            .text_size(px(13.))
-                            .when(history == past, |d| {
-                                d.bg(p.accent.subtle).text_color(p.accent.text)
-                            })
-                            .when(history != past, |d| d.hover(|d| d.bg(p.interaction.hover)))
-                            .child(tr(title))
-                    }),
-            ),
+            row()
+                .h(px(48.))
+                .pt_2()
+                .px_1()
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(tr("All activity")),
+                )
+                .child(grow())
+                .when(expanded || more, |d| {
+                    d.child(
+                        click("activity-all", PA(Action::Activity(!expanded)), cx)
+                            .text_color(p.foreground.secondary)
+                            .hover(|d| d.text_color(p.accent.text))
+                            .text_size(px(12.))
+                            .gap_1()
+                            .child(tr(if expanded { "Show less" } else { "View all" }))
+                            .child(glyph(
+                                if expanded {
+                                    I::ChevronDown
+                                } else {
+                                    I::ChevronRight
+                                },
+                                12.,
+                            )),
+                    )
+                }),
         );
         if tasks.is_empty() {
-            return if history {
-                body.child(hint("No project activity yet", p))
-            } else {
-                body.child(hint("No current activity", p)).child(
-                    click("view-activity-history", PA(Action::Activity(true)), cx)
-                        .px_2()
-                        .py_1()
-                        .text_color(p.accent.text)
-                        .child(tr("View activity history")),
-                )
-            };
+            return body.child(hint("No project activity yet", p));
         }
         let today = Local::now().date_naive();
         for slot in tasks {
@@ -720,10 +572,10 @@ impl Desk {
                 ),
                 "running" => ("running", I::LoaderCircle, p.status.running),
                 "queued" => ("Queued", I::Clock, p.status.info),
-                "idle" => ("Execution ended", I::Clock, p.foreground.secondary),
                 _ if task.follow_up_blocked => {
                     ("Follow-up blocked", I::TriangleAlert, p.status.warning)
                 }
+                "idle" => ("Execution ended", I::CircleCheck, p.status.success),
                 "failed" => ("Failed", I::CircleX, p.status.error),
                 "interrupted" => ("interrupted", I::TriangleAlert, p.status.warning),
                 "stopped" => ("stopped", I::Square, p.status.warning),
@@ -731,133 +583,111 @@ impl Desk {
                 "offline" => ("Offline", I::Unplug, p.foreground.muted),
                 _ => ("Result unknown", I::CircleQuestionMark, p.foreground.muted),
             };
-            let row_id = format!("activity-{key}");
-            let card = if let Some(n) = target {
-                click(row_id, Do::Select(n, task.session.clone()), cx)
-                    .rounded_lg()
-                    .hover(|d| d.bg(p.interaction.hover))
-            } else {
-                row().id(row_id)
+            let detail = match task.state.as_str() {
+                "running" if task.started > 0 => {
+                    let secs = (Local::now().timestamp_millis() - task.started).max(0) / 1000;
+                    if secs >= 60 {
+                        format!("{}m {:02}s", secs / 60, secs % 60)
+                    } else {
+                        format!("{secs}s")
+                    }
+                }
+                "idle" if !task.follow_up_blocked => time,
+                _ => tr(state).to_owned(),
             };
-            let card = card
-                .items_start()
-                .gap(px(14.))
+            let project = if task.path.is_empty() {
+                task.host.clone()
+            } else {
+                leaf(&task.path)
+            };
+            let expand = PA(Action::Receipts(key.clone()));
+            let action =
+                target.map_or_else(|| expand.clone(), |n| Do::Select(n, task.session.clone()));
+            let card = click(format!("activity-{key}"), action, cx)
+                .w_full()
+                .h(px(60.))
+                .rounded_lg()
+                .gap(px(9.))
                 .px(px(6.))
-                .py(px(14.))
-                .text_size(px(13.))
-                .line_height(px(20.))
-                .child(div().text_color(color).pt(px(2.)).child(glyph(icon, 17.)))
+                .hover(|d| d.bg(p.interaction.hover))
+                .child(div().text_color(color).mb(px(18.)).child(glyph(icon, 15.)))
                 .child(
                     col()
                         .min_w_0()
                         .flex_1()
-                        .gap(px(6.))
+                        .gap(px(2.))
                         .child(
                             div()
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .truncate()
+                                .text_size(px(14.))
+                                .line_height(px(20.))
                                 .child(session_title(&data.tasks[slot.receipts[0]].title)),
                         )
                         .child(
-                            label(
-                                format!(
-                                    "{} · {} / {} · {}",
-                                    tr(state),
-                                    task.host,
-                                    leaf(&task.path),
-                                    time
-                                ),
-                                p.foreground.secondary,
-                            )
-                            .text_size(px(13.)),
-                        )
-                        .when(task.follow_up_blocked, |d| {
-                            d.child(
-                                div()
-                                    .text_color(p.status.warning)
-                                    .child(tr("Automatic follow-up depth reached")),
-                            )
+                            label(format!("{project} · {detail}"), p.foreground.muted)
+                                .truncate()
+                                .text_size(px(12.))
+                                .line_height(px(18.)),
+                        ),
+                )
+                .child(
+                    click(format!("delivery-{key}"), expand, cx)
+                        .size(px(24.))
+                        .rounded_md()
+                        .justify_center()
+                        .text_color(p.foreground.muted)
+                        .hover(|d| d.bg(p.interaction.hover))
+                        .tooltip(|w, cx| {
+                            gpui_component::tooltip::Tooltip::new(tr("Delivery details"))
+                                .build(w, cx)
                         })
-                        .when(!task.follow_up_blocked && !task.result.is_empty(), |d| {
-                            d.child(label(
-                                timeline::single_line(&clip(&task.result, 400)),
-                                p.foreground.muted,
-                            ))
-                        })
-                        .when(!history, |d| {
-                            d.children(
-                                slot.receipts
-                                    .iter()
-                                    .map(|&i| &data.tasks[i])
-                                    .filter(|t| task_dock::attention(t))
-                                    .map(|t| {
-                                        click(
-                                            format!("ack-{}", t.id),
-                                            PA(Action::Acknowledge(t.id.clone(), t.ended_at)),
-                                            cx,
-                                        )
-                                        .text_color(p.status.warning)
-                                        .gap_1()
-                                        .child(glyph(I::TriangleAlert, 13.))
-                                        .when(t.id != task.id, |d| {
-                                            d.child(
-                                                div()
-                                                    .min_w_0()
-                                                    .truncate()
-                                                    .child(session_title(&t.title)),
-                                            )
-                                        })
-                                        .child(div().flex_shrink_0().child(tr("Acknowledge")))
-                                    }),
-                            )
-                        })
-                        .child(
+                        .child(glyph(
+                            if show {
+                                I::ChevronDown
+                            } else {
+                                I::ChevronRight
+                            },
+                            12.,
+                        )),
+                );
+            body = body.child(card);
+            if show {
+                body = body.child(
+                    click(
+                        format!("origin-{key}"),
+                        PA(Action::OpenChat(task.source.clone())),
+                        cx,
+                    )
+                    .gap_1()
+                    .px_2()
+                    .py_1()
+                    .text_color(p.accent.text)
+                    .text_size(px(13.))
+                    .child(glyph(I::ArrowUpRight, 14.))
+                    .child(tr("Source conversation")),
+                );
+                for &i in &slot.receipts {
+                    let receipt = &data.tasks[i];
+                    body = body.child(self.task_card(receipt, cx));
+                    if task_dock::attention(receipt)
+                        && self.prefs.acknowledged_tasks.get(&receipt.id) != Some(&receipt.ended_at)
+                    {
+                        body = body.child(
                             click(
-                                format!("delivery-{key}"),
-                                PA(Action::Receipts(key.clone())),
+                                format!("ack-{}", receipt.id),
+                                PA(Action::Acknowledge(receipt.id.clone(), receipt.ended_at)),
                                 cx,
                             )
-                            .gap_1()
-                            .text_color(p.foreground.secondary)
-                            .child(glyph(
-                                if show {
-                                    I::ChevronDown
-                                } else {
-                                    I::ChevronRight
-                                },
-                                13.,
-                            ))
-                            .child(tr("Delivery details")),
-                        )
-                        .when(show, |d| {
-                            d.children(
-                                slot.receipts
-                                    .iter()
-                                    .map(|&i| self.task_card(&data.tasks[i], cx)),
-                            )
-                        })
-                        .when_some(target, |d, n| {
-                            d.child(
-                                click(
-                                    format!("pa-task-{}", task.id),
-                                    Do::Select(n, task.session.clone()),
-                                    cx,
-                                )
-                                .mt(px(3.))
-                                .gap_1()
-                                .text_color(p.accent.text)
-                                .hover(|d| d.text_color(p.text.link_hover))
-                                .child(tr("View execution"))
-                                .child(glyph(I::ArrowUpRight, 14.)),
-                            )
-                        }),
-                );
-            body = if history {
-                body.child(card)
-            } else {
-                body.child(self.transient_receipt(task, true, card, cx))
-            };
+                            .px_2()
+                            .py_1()
+                            .text_color(p.status.warning)
+                            .child(tr("Acknowledge")),
+                        );
+                    }
+                }
+            }
         }
-        body.when(more, |d| {
+        body.when(expanded && more, |d| {
             d.child(
                 click("more-activity", PA(Action::MoreActivity), cx)
                     .p_2()

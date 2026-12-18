@@ -18,7 +18,6 @@ pub mod i18n;
 pub mod peer;
 pub mod personal_files;
 mod providers;
-pub mod recollection;
 mod web;
 mod workspaces;
 pub use providers::{AccountInfo, Capability, Catalog, ChannelInfo, ModelPreferences};
@@ -129,8 +128,6 @@ pub struct Host {
 pub struct Model {
     #[serde(skip)]
     pub(crate) legacy_sample: bool,
-    #[serde(skip)]
-    pub(crate) single_attempt: bool,
     #[serde(default)]
     pub vision: bool,
     #[serde(skip)]
@@ -539,9 +536,6 @@ pub struct Task {
     pub depth: u8,
     pub signature: String,
     pub endpoint: String,
-    /// Destination Host stamp from a resolved workspace receipt, never an intent.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub workspace_stamp: String,
 }
 impl Task {
     pub fn finished(&self) -> bool {
@@ -633,11 +627,6 @@ pub enum Request {
     Attached {
         request: Box<Request>,
         attachments: Vec<attachments::Attachment>,
-    },
-    Temporary {
-        route: String,
-        nonce: String,
-        messages: Vec<String>,
     },
     Timeline {
         id: String,

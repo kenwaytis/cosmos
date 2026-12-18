@@ -8,9 +8,9 @@
 
 > I’m new to the Atlas project. Ask a coding agent to inspect it read-only. How do I start it locally? Show me the files that explain each step. Don’t install anything, start services or edit files.
 
-**One chat, two places to work.** Stay in Cosmos for the answer, or open Engineering to inspect the commands and files behind it. The Host runs alongside the checkout, locally or over SSH. Close the desktop window and follow the same session from the CLI. No cloud coordinator or repository sync required.
+**One sidebar for personal topics and project sessions.** Follow a delegation from the conversation to inspect commands and files, then return to the topic that started it. The Host runs alongside the checkout, locally or over SSH. Close the desktop window and follow the same session from the CLI. No cloud coordinator or repository sync required.
 
-![Personal chat with a delegated task open in the Linux desktop (v0.8.3, Chinese UI)](docs/pa-083/tasks.png)
+![0.10 desktop design preview: personal topics, delegated work and the Activity tab (Chinese UI)](docs/sidebar-studies/selected.png)
 
 ## Download
 
@@ -30,14 +30,12 @@ Packages are unsigned. Compare `sha256sum` (Linux), `shasum -a 256` (macOS) or `
 
 > **Use a trusted project and a non-privileged account.** “Read-only” is an instruction, not a sandbox. Agents and extensions can read and write files and run commands without confirmation. Use OS-level restrictions if you need enforced isolation.
 
-1. **Open Cosmos.** Run Windows Setup or extract a desktop archive. Keep both executables together and launch `cosmos-desktop` (`cosmos-desktop.exe` on Windows). New profiles open in personal chat.
-2. **Connect a chat model.** The local welcome needs no model call. Choose **DeepSeek API Key**, **OpenAI · ChatGPT plan** or **Other providers**. These open **Settings → Model center → Providers**. Enter credentials there, never in chat. Check **Settings → Cosmos → Default model**. API usage is billed separately from subscriptions. [Account options](#models-and-accounts)
+1. **Open Cosmos.** Run Windows Setup or extract a desktop archive. Keep both executables together and launch `cosmos-desktop` (`cosmos-desktop.exe` on Windows). New profiles open the **global conversation** in the personal project. Subsequent launches resume the last session by default.
+2. **Connect a chat model.** Set up a local Host provider in **Settings → Model center → Providers**. Enter credentials there, never in chat. Check the model before sending. API usage is billed separately from subscriptions. [Account options](#models-and-accounts)
 3. **Send the request above.** Replace Atlas with your project name. If it’s unknown or ambiguous, give the Host and absolute path. Review any directory search or registration request in chat. You don’t need to grant full directory access.
-4. **Check the answer.** Look for prerequisites, a startup command and evidence such as a README section or package script. If they disagree, ask *“Which command does CI actually use? Cite the workflow file, without running it.”* Open the workbench with `Ctrl/⌘ + B` in personal chat to inspect the project session.
+4. **Check the answer.** Look for prerequisites, a startup command and evidence such as a README section or package script. If they disagree, ask *“Which command does CI actually use? Cite the workflow file, without running it.”* Open the delegation event to inspect the project session, or track tasks under **Cosmos → Activity** on the right.
 
-Examples fill the composer without sending. **Project setup** links to agent settings and **Project directories · SSH**; **Memory** opens preferences. Skip anytime and reopen from **+ → Getting started** in the main chat.
-
-Prefer to drive directly? Open a trusted folder in Engineering and start a project session with `Ctrl/⌘ + N`. Switch spaces with `Ctrl/⌘ + Shift + E`. Opening a session does not approve pending actions.
+**Start another topic or work directly?** Use **+** on the personal project for the same agent with a separate draft and context. The global conversation stays first in that project and cannot be replaced, archived or deleted. Use **+** on a repository to work directly in that project.
 
 ## Models and accounts
 
@@ -78,7 +76,7 @@ Cosmos fits trusted local and SSH development. It does not isolate untrusted cod
 - **Trust every configured Host.** Personal chat can read public project histories and tool results and delegate across all configured SSH Hosts, including existing entries. Directory approvals are separate from shell and Git permissions. Ordinary project sessions do not gain reverse access to personal chat through delegation.
 - **Local storage does not mean offline.** Prompts, files and tool results can be stored in plain text on the Host and sent to providers. Switching providers may share earlier context. Start a fresh session to avoid carrying it over. Desktop loads public images directly, exposing your IP and the URL to the image server.
 - **Check costs.** Automatic titles can send the first message separately. Delegated follow-ups can incur charges even with Desktop closed. Cell’s web search and fetch send queries or URLs to DeepSeek and are billed separately, even with another model.
-- **Memory is shared, not a shared transcript.** Personal chats share files in `COSMOS_HOME/personal/`. Optional [active memory](docs/recollection.md) is off by default; enabling it sends excerpts and relevant entries to the chosen model for review.
+- **A new topic is not a private mode.** Personal sessions share [memory and personality files](docs/recollection.md) and a `workspace/` directory under `COSMOS_HOME/personal/`. The agent can consult recent topics and maintain notes during a conversation. There is no background model extracting memories. Shell commands run as your local user.
 
 ## SSH
 

@@ -111,7 +111,6 @@ impl State {
         let mut t = old.clone();
         if let Some(r) = receipt {
             if !r.path.is_empty() {
-                t.workspace_stamp = r.workspace_stamp;
                 t.path = r.path;
             }
             if !r.agent.is_empty() {

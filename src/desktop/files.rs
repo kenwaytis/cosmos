@@ -265,7 +265,6 @@ impl Desk {
                         || d.sending()
                         || d.editor.read(cx).value() != text
                         || d.attaching()
-                        || d.temporary.is_some()
                         || d.menu != Menu::Closed
                     {
                         return;
@@ -295,13 +294,16 @@ impl Desk {
         .detach();
     }
 }
-fn summary(a: &Attachment) -> String {
-    let kind = if a.kind.is_empty() { "—" } else { &a.kind };
-    let size = match a.size {
+fn attachment_size(a: &Attachment) -> String {
+    match a.size {
         0..1024 => format!("{} B", a.size),
         1024..1048576 => format!("{:.1} KiB", a.size as f64 / 1024.),
         _ => format!("{:.1} MiB", a.size as f64 / 1048576.),
-    };
+    }
+}
+fn summary(a: &Attachment) -> String {
+    let kind = if a.kind.is_empty() { "—" } else { &a.kind };
+    let size = attachment_size(a);
     format!("{kind} · {size} · {}", tr("Original reference"))
 }
 impl Desk {
@@ -322,7 +324,12 @@ impl Desk {
     }
     pub(super) fn history_files(&self, mut item: Div, e: &Entry, cx: &Context<Self>) -> Div {
         let p = cx.ink();
-        for value in e.data["attachments"].as_array().into_iter().flatten() {
+        for (index, value) in e.data["attachments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
             let Ok(a) = serde_json::from_value::<Attachment>(value.clone()) else {
                 item = item.child(label(tr("Unsupported file or path"), p.status.warning));
                 continue;
@@ -332,6 +339,33 @@ impl Desk {
             } else {
                 a.targets.join(", ")
             };
+            if e.kind == "user" {
+                let tip = format!(
+                    "{}\n{}\n{} · {}",
+                    timeline::single_line(&a.name),
+                    summary(&a),
+                    self.source_status(&a),
+                    scope
+                );
+                item = item.child(
+                    row()
+                        .id(format!("history-file-{}-{index}", e.id))
+                        .min_w_0()
+                        .gap_2()
+                        .text_color(p.accent.text)
+                        .child(view::glyph(I::FileText, 14.))
+                        .child(
+                            label(timeline::single_line(&a.name), p.accent.text)
+                                .min_w_0()
+                                .truncate(),
+                        )
+                        .child(label(attachment_size(&a), p.foreground.muted).flex_shrink_0())
+                        .tooltip(move |w, cx| {
+                            gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                        }),
+                );
+                continue;
+            }
             item = item.child(
                 col()
                     .min_w_0()
@@ -412,17 +446,12 @@ impl Desk {
         col().child(hosts).when(any, |d| d.child(sessions))
     }
     pub(super) fn file_strip(&self, area: Div, cx: &Context<Self>) -> Div {
-        let (files, errors) = if let Some(t) = &self.temporary {
-            (t.files.as_slice(), t.errors.as_slice())
-        } else {
-            (
-                self.files(),
-                self.attachments
-                    .failures
-                    .get(&(self.host, self.id.clone()))
-                    .map_or(&[][..], Vec::as_slice),
-            )
-        };
+        let files = self.files();
+        let errors = self
+            .attachments
+            .failures
+            .get(&(self.host, self.id.clone()))
+            .map_or(&[][..], Vec::as_slice);
         if files.is_empty() && errors.is_empty() {
             return area;
         }
@@ -452,22 +481,20 @@ impl Desk {
         }
         for (i, a) in files.iter().enumerate() {
             let mut targets = row().id(("grant", i)).gap_1().overflow_x_scroll();
-            if self.temporary.is_none() {
-                let scope = if a.targets.is_empty() {
-                    tr("This session only").into()
-                } else {
-                    a.targets.join(", ")
-                };
-                targets = targets.child(label(scope, p.foreground.secondary).flex_shrink_0());
-                if self.personal() {
-                    targets = targets.child(self.button(
-                        ("authorize", i),
-                        I::SlidersHorizontal,
-                        "Delegation access",
-                        Do::File(Action::Options(a.id.clone())),
-                        cx,
-                    ));
-                }
+            let scope = if a.targets.is_empty() {
+                tr("This session only").into()
+            } else {
+                a.targets.join(", ")
+            };
+            targets = targets.child(label(scope, p.foreground.secondary).flex_shrink_0());
+            if self.personal() {
+                targets = targets.child(self.button(
+                    ("authorize", i),
+                    I::SlidersHorizontal,
+                    "Delegation access",
+                    Do::File(Action::Options(a.id.clone())),
+                    cx,
+                ));
             }
             list = list.child(
                 col()
@@ -492,17 +519,15 @@ impl Desk {
                                 cx,
                             )),
                     )
-                    .when(self.temporary.is_none(), |d| d.child(targets))
+                    .child(targets)
                     .when(
-                        self.temporary.is_none()
-                            && self.personal()
-                            && self.attachments.options.as_ref() == Some(&a.id),
+                        self.personal() && self.attachments.options.as_ref() == Some(&a.id),
                         |d| d.child(self.target_choices(i, a, cx)),
                     ),
             );
         }
         area.when(
-            self.temporary.is_none() && !files.is_empty() && !self.hosts[self.host].ssh.is_empty(),
+            !files.is_empty() && !self.hosts[self.host].ssh.is_empty(),
             |d| {
                 let offline = if self.machines[self.host].online {
                     String::new()
@@ -520,12 +545,6 @@ impl Desk {
                 ))
             },
         )
-        .when(self.temporary.is_some() && !files.is_empty(), |d| {
-            d.child(label(
-                tr("Attachments stay available until removed or this chat ends"),
-                p.foreground.secondary,
-            ))
-        })
         .child(list)
     }
 }

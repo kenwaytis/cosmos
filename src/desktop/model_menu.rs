@@ -266,18 +266,7 @@ impl Desk {
         };
         let p = cx.ink();
         let c = details(self.data(), s);
-        let anchor = if self.personal() && (!self.prefs.right_open || self.prefs.personal_tab != 3)
-        {
-            Bounds::new(
-                point(
-                    win.viewport_size().width / 2. + px(140.),
-                    win.viewport_size().height - px(80.),
-                ),
-                size(px(0.), px(0.)),
-            )
-        } else {
-            self.model_menu.anchor.get()
-        };
+        let anchor = self.model_menu.anchor.get();
         let (popup, room) = placement(anchor, win, 200.);
         let mut card = col()
             .id("model-card")

@@ -42,9 +42,11 @@ Test a panel or prompt from a terminal with `cosmos action SESSION_ID project_he
 
 GUI slots are intentionally declarative. They cannot inject arbitrary GPUI elements, execute a remote shared library in the desktop process, or observe all internal events. External clients that need custom views can consume the [host protocol](architecture.md#wire-contract-v4). This is not a Pi TypeScript or DSH Cordis compatibility layer.
 
-## Personal documents (0.8.0)
+## Personal documents
 
-`COSMOS_HOME/personal/` is created on first use or via **Session actions → Open personal workspace**. Existing files are never overwritten by initialization. `AGENTS.md` defines editable policies for remembering, correcting, merging, forgetting and extracting reusable skills. `MEMORY.md` is a short working index (up to 8 KiB loaded automatically). `memory/`, `projects/`, `notes/` and `.agents/skills/<name>/SKILL.md` are read as needed. Put project-specific knowledge in the corresponding project or its personal notes, not in shared global instructions. Do not store credentials.
+`COSMOS_HOME/personal/` holds shared personal sources. `SOUL.md` describes personality, `USER.md` records user preferences, and `MEMORY.md` indexes durable knowledge. Keep details in `memory/`, `projects/` or `notes/`, and skills in `.agents/skills/<name>/SKILL.md`. The personal agent may maintain notes during a turn, but should change `AGENTS.md` only with explicit user authorization. Keep credentials out of all these files.
+
+`workspace/` under the same root is for local tasks. Do not assume a separate filesystem per topic or treat a working directory as a permissions boundary. Personality edits do not grant tool permissions. Registered project work normally goes to a project session on the corresponding Host.
 
 Cell retains the literal initialization and appends changed sources on the active branch. Native sessions receive the personal sources on fresh handoff or when the digest changes, not a directory scan of every workspace. A native CLI can independently compact its own history. Ordinary projects do not automatically receive personal sources. The extension name `discover` is shadowed in personal sessions only.
 

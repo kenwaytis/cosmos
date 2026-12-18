@@ -296,9 +296,6 @@ fn document_path(
 }
 impl Desk {
     pub(crate) fn refresh_memory(&mut self, cx: &mut Context<Self>) {
-        if self.menu == Menu::Settings(Page::Memory) {
-            self.load_work(cosmos_agent::continuity::Control::Inspect, cx);
-        }
         self.reload_documents(cx);
     }
     fn reload_documents(&mut self, cx: &mut Context<Self>) {

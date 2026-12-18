@@ -111,10 +111,16 @@ impl Turn {
         let path = self.session.path.clone();
         let instructions = engine.lock().config.instructions.clone();
         let input = input.to_owned();
-        Ok(tokio::task::spawn_blocking(move || {
+        let mut prompt = tokio::task::spawn_blocking(move || {
             crate::context::personal_prompt(&path, &instructions, &input)
         })
-        .await?)
+        .await?;
+        if continuity::main(&self.session.id) {
+            let messages = engine.lock().store.contact();
+            prompt.push_str(&history::recent(messages, &self.session.id));
+            prompt.push_str("\n\n");
+        }
+        Ok(prompt)
     }
 
     pub(super) async fn external(
@@ -170,7 +176,7 @@ impl Turn {
             format!("{history}{current}")
         };
         let mut cmd = self.driver.command()?;
-        cmd.current_dir(&self.session.path);
+        cmd.current_dir(tools::cwd(&self.session));
         let exe = std::env::current_exe()?;
         let envs = ["COSMOS_PEER_TOKEN", "COSMOS_HOME"];
         cmd.env(envs[0], &self.token).env(envs[1], home()).env(
@@ -685,7 +691,7 @@ impl Stream<'_> {
     }
     async fn codex(&mut self, rpc: &mut Pipe, prompt: &str, resume: Option<&str>) -> Result<()> {
         rpc.codex_init().await?;
-        let mut params = json!({"cwd":self.turn.session.path});
+        let mut params = json!({"cwd":tools::cwd(&self.turn.session)});
         let method = if let Some(native) = resume {
             params["threadId"] = native.into();
             "thread/resume"

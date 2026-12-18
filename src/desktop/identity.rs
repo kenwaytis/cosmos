@@ -27,8 +27,9 @@ pub(super) struct Identity {
     pub generation: u64,
     pub preset: usize,
     pub motion: bool,
-    #[serde(default)]
-    pub style: String,
+    // Kept for Host-side SOUL migration. Never write a synthetic legacy style.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    style: String,
 }
 impl Default for Identity {
     fn default() -> Self {
@@ -42,7 +43,7 @@ impl Default for Identity {
             generation: 0,
             preset: 0,
             motion: true,
-            style: "natural".into(),
+            style: String::new(),
         }
     }
 }
@@ -60,6 +61,47 @@ pub(super) fn lock(dir: &Path) -> Result<File> {
     Ok(lock)
 }
 const FILE: &str = "personal-identity.json";
+const BACKUP: &str = "desktop-backup-0.10";
+
+// Run before any window, draft reconciliation or preference write. Publish all
+// four originals as one snapshot, so a crash cannot mark a partial copy done.
+pub(super) fn desktop_prefs(dir: &Path) -> Result<Prefs> {
+    let _guard = lock(dir)?;
+    let backup = dir.join(BACKUP);
+    if !backup.try_exists()? {
+        let staging = tempfile::tempdir_in(dir)?;
+        for name in ["desktop.json", FILE, "drafts.json", "personal-replies.json"] {
+            let path = dir.join(name);
+            if path.try_exists()? {
+                ensure!(path.symlink_metadata()?.is_file(), "invalid {name}");
+                let mut out = File::create(staging.path().join(name))?;
+                std::io::copy(&mut File::open(path)?, &mut out)?;
+                out.sync_all()?;
+            }
+        }
+        std::fs::rename(staging.path(), &backup)?;
+    }
+    ensure!(backup.symlink_metadata()?.is_dir(), "invalid {BACKUP}");
+    let path = dir.join("desktop.json");
+    if !path.try_exists()? {
+        return Ok(Prefs {
+            right_open: true,
+            personal_tab: super::activity_tab(),
+            ..Default::default()
+        });
+    }
+    let mut json: serde_json::Value = serde_json::from_reader(File::open(path)?)?;
+    if json.get("showing_cosmos").is_some() || json.get("other_layout").is_some() {
+        // Old inspector indices describe a different set of pages. Retain the
+        // current window's measurements, including a legacy alternate width.
+        json.as_object_mut().unwrap().remove("personal_tab");
+        if json["left_width"].is_null() {
+            json["left_width"] = json["other_layout"]["left_width"].clone();
+        }
+    }
+    Ok(serde_json::from_value(json)?)
+}
+
 impl Identity {
     pub fn needs_review(&self) -> bool {
         self.phase == Phase::NeedsReview
@@ -196,8 +238,7 @@ impl Desk {
         ) {
             Ok(i) => {
                 if i.needs_review() {
-                    self.error =
-                        tr("Main conversation unavailable · choose another conversation").into();
+                    self.error = tr("Global conversation unavailable").into();
                 }
                 self.identity = i;
             }
@@ -209,11 +250,9 @@ impl Desk {
             let dir = home();
             let _guard = lock(&dir)?;
             let mut i = Identity::load(&dir)?.ok_or_else(|| anyhow::anyhow!("missing identity"))?;
-            let previous = i.main_id.clone();
+            let binding = i.main_id.clone();
             edit(&mut i);
-            if previous != i.main_id {
-                cosmos_agent::continuity::revoke_binding()?;
-            }
+            ensure!(binding == i.main_id, "The global conversation is permanent");
             i.save(&dir)?;
             Ok(i)
         })();
@@ -228,24 +267,6 @@ impl Desk {
             }
         }
     }
-    pub fn make_main(&mut self, id: &str) -> bool {
-        let m = &self.machines[0];
-        if !m.online || m.data.personal_path.is_empty() {
-            return false;
-        }
-        let phase = match m.data.sessions.iter().find(|s| s.id == id) {
-            Some(s) if s.personal => Phase::Published,
-            None if self.personal_drafts().any(|s| s.id == id) => Phase::Reserved,
-            _ => return false,
-        };
-        self.edit_identity(|i| {
-            if i.main_id != id {
-                i.greeting_version = 0;
-            }
-            i.main_id = id.to_owned();
-            i.phase = phase;
-        })
-    }
     pub fn allow_delete(&mut self, id: &str) -> bool {
         if !self.machines[0]
             .data
@@ -258,7 +279,7 @@ impl Desk {
         match Identity::load(&home()) {
             Ok(Some(i)) if i.main_id != id => true,
             _ => {
-                self.error = tr("Choose another main conversation first").into();
+                self.error = tr("The global conversation is permanent").into();
                 false
             }
         }
@@ -289,6 +310,41 @@ impl Desk {
 mod tests {
     use super::{FILE, Host, Identity, Path, Phase, Result, Session, Snapshot, drafts, valid_key};
     use drafts::Drafts;
+    #[test]
+    fn first_launch_starts_in_the_unified_view_with_activity() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let p = super::desktop_prefs(tmp.path())?;
+        assert!(p.right_open && !p.hide_sidebar && !p.personal_pinned);
+        assert_eq!(p.personal_tab, super::activity_tab());
+        assert_eq!(p.startup, super::Startup::Resume);
+        Ok(())
+    }
+    #[test]
+    fn upgrade_preserves_binding_style_and_original_desktop_on_retry() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        let mut i = sync(dir, &["a", "b"], "b")?;
+        i.style = "brief".into();
+        i.save(dir)?;
+        let old = br#"{"showing_cosmos":true,"startup":"new","language":"ja","other_layout":{"left_width":260},"personal_tab":0}"#;
+        std::fs::write(dir.join("desktop.json"), old)?;
+        let mut p = super::desktop_prefs(dir)?;
+        assert_eq!(p.startup, super::Startup::Global);
+        assert_eq!(p.personal_tab, super::activity_tab());
+        assert_eq!(p.left_width, Some(260.));
+        assert_eq!(p.language, "ja");
+        p.personal_tab = 2;
+        std::fs::write(dir.join("desktop.json"), serde_json::to_vec(&p)?)?;
+        assert_eq!(super::desktop_prefs(dir)?.personal_tab, 2);
+        assert_eq!(
+            std::fs::read(dir.join(super::BACKUP).join("desktop.json"))?,
+            old
+        );
+        let saved = sync(dir, &["a", "b"], "a")?;
+        assert_eq!(saved.main_id, "b");
+        assert_eq!(saved.style, "brief");
+        Ok(())
+    }
     fn snapshot(ids: &[&str]) -> Snapshot {
         Snapshot {
             personal_path: "/personal".into(),

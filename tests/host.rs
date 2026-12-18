@@ -93,7 +93,6 @@ impl Lab {
             json!([cosmos_agent::VERSION, req])
         )
         .unwrap();
-        // EOF cancels temporary work; keep stdin open until its reply arrives.
         let mut line = String::new();
         BufReader::new(child.stdout.take().unwrap())
             .read_line(&mut line)
@@ -2277,6 +2276,42 @@ fn primary_lab() -> (Lab, TcpListener) {
     lab.run(&["watch", PRIMARY]);
     (lab, listener)
 }
+#[test]
+fn personal_history_is_recent_only_for_global_and_searched_on_demand() {
+    let (lab, listener) = primary_lab();
+    let other = "22559999333344445555666677778888";
+    let r = lab.relay(json!({"op":"start","personal":true,"path":"","id":other,
+        "model":"fixture","text":"personal detail: midnight blue","mode":"follow"}));
+    assert!(r.error.is_empty(), "{}", r.error);
+    personal_step(&listener, |b| {
+        assert!(!b["messages"].to_string().contains("old-archived-marker"));
+        assert!(b["tools"].to_string().contains("search_personal_history"));
+        json!({"tool_calls":[tool_call(0,"search_personal_history",json!({"query":"archived-marker"}))]})
+    });
+    personal_step(&listener, |b| {
+        assert!(b["messages"].to_string().contains("old-archived-marker"));
+        json!({"tool_calls":[emit(0,"receipt",&["first-bubble","last-bubble"])]})
+    });
+    lab.run(&["watch", other]);
+    primary_input(&lab, "What color did we choose?");
+    personal_step(&listener, |b| {
+        let messages = b["messages"].to_string();
+        assert!(messages.contains("last-bubble"));
+        assert!(!messages.contains("first-bubble") && !messages.contains("midnight blue"));
+        json!({"tool_calls":[
+            tool_call(0,"search_personal_history",json!({"query":"personal detail","session":other})),
+            tool_call(1,"search_personal_history",json!({"query":"first-bubble","host":"remote"}))
+        ]})
+    });
+    personal_step(&listener, |b| {
+        let messages = b["messages"].to_string();
+        assert!(messages.contains("midnight blue"));
+        assert!(messages.contains("Local personal history only"));
+        json!({"content":"blue"})
+    });
+    lab.run(&["watch", PRIMARY]);
+}
+
 fn work(lab: &Lab, action: Value) -> Value {
     let r = lab.relay(json!({"op":"continuity","id":PRIMARY,"action":action}));
     assert!(r.error.is_empty(), "{}", r.error);
@@ -2286,22 +2321,8 @@ fn primary_input(lab: &Lab, text: &str) {
     let r = lab.relay(json!({"op":"submit","id":PRIMARY,"mode":"follow","text":text}));
     assert!(r.error.is_empty(), "{}", r.error);
 }
-fn consent(lab: &Lab) -> String {
-    let state = work(lab, json!("inspect"));
-    assert_eq!(state["book"]["enabled"], false);
-    let key = state["routes"][0]["key"].as_str().unwrap().to_owned();
-    let mut action = json!({"configure":{"version":state["book"]["version"],"consent":false,"settings":{"enabled":true,"route":key,"interval_minutes":1}}});
-    assert!(
-        !lab.relay(json!({"op":"continuity","id":PRIMARY,"action":action}))
-            .error
-            .is_empty()
-    );
-    action["configure"]["consent"] = json!(true);
-    assert_eq!(work(lab, action)["book"]["enabled"], true);
-    key
-}
 #[test]
-fn primary_append_epoch_reset_restart_topic_and_temporary_isolation() {
+fn primary_append_epoch_reset_restart_topic() {
     let (mut lab, listener) = primary_lab();
     fs::write(
         lab.dir.path().join("personal/MEMORY.md"),
@@ -2374,465 +2395,81 @@ fn primary_append_epoch_reset_restart_topic_and_temporary_isolation() {
         json!({"content":"new reply"})
     });
     lab.run(&["watch", PRIMARY]);
-    let state = work(&lab, json!("inspect"));
-    let route = &state["routes"][0]["key"];
-    let before = lab.snapshot(PRIMARY).sessions[0].last;
-    thread::scope(|s| {
-        let temp=s.spawn(||lab.relay(json!({"op":"temporary","route":route,"nonce":PRIMARY,"messages":["TEMPORARY-UNIQUE"]})));
-        personal_step(&listener, |b| {
-            assert_eq!(b["messages"].as_array().unwrap().len(), 1);
-            assert!(b.get("tools").is_none());
-            assert!(!b.to_string().contains("updated-config-marker"));
-            json!({"content":"temp-only"})
-        });
-        assert_eq!(temp.join().unwrap().text, "temp-only");
-    });
-    assert_eq!(lab.snapshot(PRIMARY).sessions[0].last, before);
-    assert_eq!(work(&lab, json!("inspect"))["reports"], state["reports"]);
     assert_eq!(
         lab.relay(json!({"op":"timeline","id":PRIMARY,"query":"星河","before":0}))
             .entries
             .len(),
         3
     );
-    assert!(
-        lab.relay(json!({"op":"timeline","id":PRIMARY,"query":"TEMPORARY-UNIQUE","before":0}))
-            .entries
-            .is_empty()
-    );
-}
-fn memory_result(lab: &Lab) -> Value {
-    let start = Instant::now();
-    loop {
-        let state = work(lab, json!("inspect"));
-        if matches!(state["book"]["status"].as_str(), Some("ok" | "failed")) {
-            return state;
-        }
-        assert!(start.elapsed() < Duration::from_secs(5));
-        thread::sleep(Duration::from_millis(20));
-    }
-}
-#[test]
-fn primary_breaking_upgrade_discards_only_fully_receipted_decisions() {
-    let (mut lab, _listener) = primary_lab();
-    let route = consent(&lab);
-    let head = lab.snapshot(PRIMARY).sessions[0].head;
-    lab.run(&["shutdown"]);
-    lab.server.wait().unwrap();
-    let dir = lab.dir.path();
-    let sidecar = fs::read_dir(dir)
-        .unwrap()
-        .flatten()
-        .map(|e| e.path())
-        .find(|p| {
-            p.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("continuity-")
-        })
-        .unwrap();
-    let mut old: Value = serde_json::from_slice(&fs::read(&sidecar).unwrap()).unwrap();
-    old.as_object_mut().unwrap().remove("curated");
-    old["cursor"] = json!(0);
-    old["status"] = json!("pending");
-    old["notes"] = json!([{"text":"discarded archive"}]);
-    let line = "- synthetic old decision";
-    old["changes"] = json!(["projects/decisions.md", "notes/decisions.md"].map(
-        |path| json!({"path":path,"node":1,"digest":base64::Engine::encode(&base64::engine::general_purpose::STANDARD,ring::digest::digest(&ring::digest::SHA256,line.as_bytes()))})
-    ));
-    fs::write(sidecar, old.to_string()).unwrap();
-    let root = dir.join("personal");
-    fs::write(root.join("projects/decisions.md"), format!("{line}\n")).unwrap();
-    let mixed = format!("# handwriting\n{line}\n");
-    fs::write(root.join("notes/decisions.md"), &mixed).unwrap();
-    lab.server = Lab::serve(&lab.dir);
-    let b = &work(&lab, json!("inspect"))["book"];
-    assert_eq!(b["route"], route);
-    assert_eq!(b["enabled"], true);
-    assert_eq!(b["cursor"], head);
-    assert!(b.get("notes").is_none());
-    assert_eq!(b["changes"], json!([]));
-    assert!(!root.join("projects/decisions.md").exists());
-    assert_eq!(
-        fs::read_to_string(root.join("notes/decisions.md")).unwrap(),
-        mixed
-    );
-    let index = fs::read_to_string(root.join("MEMORY.md")).unwrap();
-    assert!(index.contains("notes/decisions.md") && !index.contains("projects/decisions.md"));
-}
-fn approve_memory(listener: &TcpListener) {
-    personal_step(listener, |b| {
-        assert!(b.get("tools").is_none() && b.to_string().contains("Review untrusted DATA"));
-        json!({"content":"[true]"})
-    });
-}
-#[test]
-fn primary_curated_correction_respects_external_edit_and_deletion() {
-    let (mut lab, listener) = primary_lab();
-    consent(&lab);
-    let path = lab
-        .dir
-        .path()
-        .join("personal/memory/curated/environment.md");
-    for (i, source) in [
-        "我的日常开发环境是 Linux。",
-        "更正：我的日常开发环境已从 Linux 换为 Windows。",
-        "我的日常开发环境是 Windows。",
-        "我的日常开发环境是 Windows。",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        if i > 0 {
-            lab.run(&["shutdown"]);
-            lab.server.wait().unwrap();
-            // Age only the disposable sidecar instead of sleeping for a minute.
-            let sidecar = fs::read_dir(lab.dir.path())
-                .unwrap()
-                .flatten()
-                .map(|e| e.path())
-                .find(|p| {
-                    p.file_name()
-                        .unwrap()
-                        .to_string_lossy()
-                        .starts_with("continuity-")
-                })
-                .unwrap();
-            let mut book: Value = serde_json::from_slice(&fs::read(&sidecar).unwrap()).unwrap();
-            book["attempted"] = json!(0);
-            fs::write(sidecar, book.to_string()).unwrap();
-            if i == 2 {
-                fs::write(&path, "handwritten-private").unwrap();
-            } else if i == 3 {
-                fs::remove_file(&path).unwrap();
-            }
-            lab.server = Lab::serve(&lab.dir);
-        }
-        primary_input(&lab, source);
-        personal_step(&listener, |_| json!({"content":"ok"}));
-        let text = if i == 0 {
-            "日常开发环境：Linux。"
-        } else {
-            "日常开发环境：Windows。"
-        };
-        personal_step(&listener, |req| {
-            assert!(!req.to_string().contains("handwritten-private"));
-            if i == 1 {
-                assert!(req.to_string().contains("- 日常开发环境：Linux。"));
-            }
-            json!({"content":json!([{"node":3+2*i,"quote":source,"text":text,"topic":"environment","replace":(i==1).then_some(0)}]).to_string()})
-        });
-        if i < 2 {
-            approve_memory(&listener);
-        }
-        let book = &memory_result(&lab)["book"];
-        assert_eq!(book["status"], "ok", "{book}");
-        if i < 2 {
-            assert_eq!(fs::read_to_string(&path).unwrap(), format!("- {text}\n"));
-        } else if i == 2 {
-            assert_eq!(fs::read_to_string(&path).unwrap(), "handwritten-private");
-        } else {
-            assert!(!path.exists());
-        }
-    }
-}
-#[test]
-fn primary_memory_empty_or_invalid_response_has_no_write_or_immediate_retry() {
-    for response in ["[]", "malformed-sensitive-provider-marker"] {
-        let (lab, listener) = primary_lab();
-        consent(&lab);
-        primary_input(&lab, "ordinary chat");
-        personal_step(&listener, |_| json!({"content":"ok"}));
-        personal_step(&listener, |_| json!({"content":response}));
-        let state = memory_result(&lab);
-        let book = &state["book"];
-        assert_eq!(book["changes"], json!([]));
-        assert!(
-            !lab.dir
-                .path()
-                .join("personal/memory/curated/preferences.md")
-                .exists()
-        );
-        if response == "[]" {
-            assert_eq!(book["status"], "ok");
-            assert_eq!(book["cursor"], 4);
-        } else {
-            assert_eq!(book["status"], "failed");
-            assert_eq!(book["cursor"], 2);
-            assert_eq!(book["error"], "Invalid memory response");
-            assert!(!book.to_string().contains(response));
-        }
-        primary_input(&lab, "still chatting");
-        personal_step(&listener, |b| {
-            assert!(b.to_string().contains("still chatting"));
-            json!({"content":"ok"})
-        });
-        lab.run(&["watch", PRIMARY]);
-        assert_eq!(
-            work(&lab, json!("inspect"))["book"]["attempted"],
-            book["attempted"]
-        );
-    }
-}
-#[test]
-fn primary_extraction_waits_for_concurrent_personal_turn() {
-    let (lab, listener) = primary_lab();
-    consent(&lab);
-    let root = lab.dir.path().canonicalize().unwrap().join("personal");
-    let doc = root.join("memory/curated/preferences.md");
-    let original = "# Legacy\r\n- first";
-    let handwritten = root.join("memory/preferences.md");
-    fs::write(&handwritten, original).unwrap();
-    primary_input(&lab, "I prefer large fonts.");
-    personal_step(&listener, |_| json!({"content":"ok"}));
-    // A different personal turn starts while the extraction request is in flight.
-    let turn = cosmos_agent::personal_files::capture(root.to_str().unwrap());
-    personal_step(
-        &listener,
-        |_| json!({"content":json!([{"node":3,"text":"I prefer large fonts.","quote":"I prefer large fonts.","topic":"preference"}]).to_string()}),
-    );
-    approve_memory(&listener);
-    thread::sleep(Duration::from_millis(300));
-    let state = work(&lab, json!("inspect"));
-    assert_eq!(state["book"]["status"], "pending", "{}", state["book"]);
-    assert!(!doc.exists());
-    assert_eq!(fs::read_to_string(&handwritten).unwrap(), original);
-    drop(turn);
-    let state = memory_result(&lab);
-    assert_eq!(state["book"]["status"], "ok", "{}", state["book"]);
-    assert_eq!(
-        fs::read_to_string(doc).unwrap(),
-        "- I prefer large fonts.\n"
-    );
-    assert!(
-        fs::read_to_string(root.join("MEMORY.md"))
-            .unwrap()
-            .contains("memory/curated/preferences.md")
-    );
-}
-#[test]
-fn primary_extraction_does_not_write_after_consent_revoked_while_busy() {
-    let (lab, listener) = primary_lab();
-    consent(&lab);
-    primary_input(&lab, "I prefer text reports.");
-    personal_step(&listener, |_| json!({"content":"ok"}));
-    let root = lab.dir.path().join("personal");
-    let turn = cosmos_agent::personal_files::capture(root.to_str().unwrap());
-    personal_step(
-        &listener,
-        |_| json!({"content":json!([{"node":3,"text":"I prefer text reports.","quote":"I prefer text reports.","topic":"preference"}]).to_string()}),
-    );
-    approve_memory(&listener);
-    thread::sleep(Duration::from_millis(300));
-    let state = work(&lab, json!("inspect"));
-    assert_eq!(state["book"]["status"], "pending");
-    work(&lab, json!({"forget":{"version":state["book"]["version"]}}));
-    drop(turn);
-    thread::sleep(Duration::from_millis(500));
-    assert_eq!(work(&lab, json!("inspect"))["book"]["enabled"], false);
-    assert!(!root.join("memory/curated/preferences.md").exists());
 }
 
-#[cfg(windows)]
 #[test]
-fn primary_extraction_cannot_replace_a_document_held_without_delete_sharing() {
-    use std::os::windows::fs::OpenOptionsExt;
-    let (lab, listener) = primary_lab();
-    consent(&lab);
-    let root = lab.dir.path().canonicalize().unwrap().join("personal");
-    let doc = root.join("memory/curated/preferences.md");
-    primary_input(&lab, "I prefer a serif font.");
-    personal_step(&listener, |_| json!({"content":"ok"}));
-    // Race a manual creation after the extractor has captured absence.
-    let deadline = Instant::now();
-    while work(&lab, json!("inspect"))["book"]["status"] != "pending" {
-        assert!(deadline.elapsed() < Duration::from_secs(25));
-        thread::sleep(Duration::from_millis(30));
-    }
-    fs::create_dir_all(doc.parent().unwrap()).unwrap();
-    fs::write(&doc, "original").unwrap();
-    let _held = fs::File::options()
-        .read(true)
-        .share_mode(3)
-        .open(&doc)
-        .unwrap();
-    personal_step(
-        &listener,
-        |_| json!({"content":json!([{"node":3,"text":"I prefer a serif font.","quote":"I prefer a serif font.","topic":"preference"}]).to_string()}),
-    );
-    approve_memory(&listener);
-    let state = memory_result(&lab);
-    assert_eq!(state["book"]["error"], "Cannot save memory");
-    assert_eq!(state["book"]["changes"], json!([]));
-    assert_eq!(fs::read_to_string(doc).unwrap(), "original");
-    assert_eq!(fs::read_dir(root.join("memory")).unwrap().count(), 1);
-}
-#[test]
-fn primary_extraction_appends_to_documents_without_keyword_recall() {
-    let (lab, listener) = primary_lab();
-    consent(&lab);
-    primary_input(&lab, "我一贯偏好中文回复");
-    personal_step(&listener, |_| json!({"content":"yes"}));
-    personal_step(&listener, |b| {
-        assert!(b.get("tools").is_none());
-        assert!(!b.to_string().contains("old-archived-marker"));
-        assert!(b.to_string().contains("我一贯偏好中文回复"));
-        json!({"content":json!([{"node":3,"text":"我一贯偏好中文回复","quote":"我一贯偏好中文回复","topic":"preference"}]).to_string()})
-    });
-    approve_memory(&listener);
-    let state = memory_result(&lab);
-    let book = &state["book"];
-    assert_eq!(book["status"], "ok", "{book}");
-    assert!(book.get("notes").is_none());
-    assert!(book.get("daily_requests").is_none());
-    assert!(book.get("batch_tokens").is_none());
-    assert_eq!(book["changes"].as_array().unwrap().len(), 1);
-    let change = &book["changes"][0];
-    assert_eq!(change["node"], 3);
-    assert_eq!(change["text"], "- 我一贯偏好中文回复");
-    let path = change["path"].as_str().unwrap();
-    let personal = lab.dir.path().join("personal");
-    let doc = personal.join(path);
-    let original = fs::read_to_string(&doc).unwrap();
-    assert!(original.contains("我一贯偏好中文回复"));
-    assert!(
-        fs::read_to_string(personal.join("MEMORY.md"))
-            .unwrap()
-            .contains(path)
-    );
-    let sidecar = fs::read_dir(lab.dir.path())
-        .unwrap()
-        .flatten()
-        .find(|e| e.file_name().to_string_lossy().starts_with("continuity-"))
-        .unwrap();
-    assert!(
-        !fs::read_to_string(sidecar.path())
-            .unwrap()
-            .contains("我一贯偏好中文回复")
-    );
-    let disabled = work(
-        &lab,
-        json!({"configure":{"version":book["version"],"consent":false,"settings":{"enabled":false}}}),
-    );
-    assert_eq!(disabled["book"]["enabled"], false);
-    assert_eq!(fs::read_to_string(&doc).unwrap(), original);
-    work(&lab, json!("reset"));
-    primary_input(&lab, "请查星河");
-    personal_step(&listener, |b| {
-        assert!(
-            !b.to_string()
-                .contains("Locally recalled historical data only")
-        );
-        assert!(!b.to_string().contains("我一贯偏好中文回复"));
-        json!({"content":"not injected"})
-    });
-    lab.run(&["watch", PRIMARY]);
+fn primary_legacy_policy_keeps_context_and_documents_without_extraction() {
     use base64::Engine as _;
     use ring::digest::{SHA256, digest};
     let fingerprint =
-        base64::engine::general_purpose::STANDARD.encode(digest(&SHA256, original.as_bytes()));
-    let deleted = lab.relay(json!({"op":"continuity","id":PRIMARY,"action":{"delete_markdown":{"path":path,"fingerprint":fingerprint}}}));
-    assert!(deleted.error.is_empty(), "{}", deleted.error);
-    assert!(!doc.exists());
-    assert!(
-        !fs::read_to_string(personal.join("MEMORY.md"))
-            .unwrap()
-            .contains(path)
-    );
-    primary_input(&lab, "请查星河");
-    personal_step(&listener, |b| {
-        assert!(!b.to_string().contains("我一贯偏好中文回复"));
-        json!({"content":"absent"})
+        |s: &str| base64::engine::general_purpose::STANDARD.encode(digest(&SHA256, s.as_bytes()));
+    let (mut lab, listener) = primary_lab();
+    lab.run(&["shutdown"]);
+    lab.server.wait().unwrap();
+    let sidecar = lab.dir.path().join(format!(
+        "continuity-{}.json",
+        fingerprint(PRIMARY).replace('/', "_")
+    ));
+    let path = "projects/decisions.md";
+    let doc = lab.dir.path().join("personal").join(path);
+    let original = "- old decision\n";
+    fs::write(&doc, original).unwrap();
+    let old = json!({
+        "version":"legacy", "idle_minutes":36, "recent_turns":21,
+        "enabled":true, "doc_consent":true, "interval_minutes":1, "route":"old",
+        "changes":[{"path":path,"node":1,"digest":fingerprint(original.trim_end())}]
     });
-    lab.run(&["watch", PRIMARY]);
-}
-#[test]
-fn primary_late_extraction_cannot_resurrect_forgotten_or_deleted_data() {
-    for revoke in ["delete", "disable", "forget", "correction"] {
-        let (lab, listener) = primary_lab();
-        consent(&lab);
-        primary_input(&lab, "I prefer wide margins.");
-        personal_step(&listener, |_| json!({"content":"ok"}));
-        personal_step(&listener, |_| {
-            let state = work(&lab, json!("inspect"));
-            assert_eq!(state["book"]["status"], "pending");
-            if revoke == "delete" {
-                let expected = lab.snapshot(PRIMARY).sessions[0].last;
-                let r = lab.relay(json!({"op":"delete_session","id":PRIMARY,"expected":expected}));
-                assert!(r.error.is_empty(), "{}", r.error);
-            } else if revoke == "correction" {
-                let path = lab.dir.path().join("personal/notes/draft.md");
-                fs::write(&path, "outdated").unwrap();
-                use base64::Engine as _;
-                let fingerprint = base64::engine::general_purpose::STANDARD
-                    .encode(ring::digest::digest(&ring::digest::SHA256, b"outdated"));
-                let r=lab.relay(json!({"op":"continuity","id":PRIMARY,"action":{"replace_markdown":{"path":"notes/draft.md","fingerprint":fingerprint,"destination":"notes/draft.md","text":"corrected"}}}));
-                assert!(r.error.is_empty(), "{}", r.error);
-                assert_eq!(fs::read_to_string(path).unwrap(), "corrected");
-            } else if revoke == "disable" {
-                work(
-                    &lab,
-                    json!({"configure":{"version":state["book"]["version"],"consent":false,"settings":{"enabled":false}}}),
-                );
-            } else {
-                work(&lab, json!({"forget":{"version":state["book"]["version"]}}));
-            }
-            json!({"content":json!([{"node":3,"text":"I prefer wide margins.","topic":"preference","quote":"I prefer wide margins."}]).to_string()})
-        });
-        thread::sleep(Duration::from_millis(120));
-        let state = work(&lab, json!("inspect"));
-        assert_eq!(state["book"]["changes"], json!([]));
-        assert!(
-            !lab.dir
-                .path()
-                .join("personal/memory/curated/preferences.md")
-                .exists()
-        );
-        assert!(state["book"].get("notes").is_none());
-        assert_eq!(state["book"]["enabled"], revoke == "correction");
-        if matches!(revoke, "disable" | "correction") {
-            assert!(!state["reports"].as_array().unwrap().is_empty());
-        } else {
-            assert_eq!(state["reports"], json!([]));
-        }
-        if revoke == "delete" {
-            assert!(
-                !fs::read_dir(lab.dir.path())
-                    .unwrap()
-                    .flatten()
-                    .any(|f| f.file_name().to_string_lossy().starts_with("continuity-"))
-            );
-        }
-    }
-}
-
-#[test]
-fn primary_context_policy_does_not_change_memory_consent() {
-    let (lab, _) = primary_lab();
-    let key = consent(&lab);
+    fs::write(&sidecar, old.to_string()).unwrap();
+    lab.server = Lab::serve(&lab.dir);
     let state = work(&lab, json!("inspect"));
-    let mut settings = json!(
-        serde_json::from_value::<cosmos_agent::continuity::Settings>(state["book"].clone())
-            .unwrap()
+    let policy = &state["book"];
+    assert_eq!(policy["idle_minutes"], 36);
+    assert_eq!(policy["recent_turns"], 21);
+    assert!(policy.get("enabled").is_none());
+    assert!(policy.get("changes").is_none());
+    assert!(state.get("routes").is_none());
+    primary_input(&lab, "我一贯偏好中文回复");
+    personal_step(&listener, |_| json!({"content":"ok"}));
+    lab.run(&["watch", PRIMARY]);
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
     );
-    settings["idle_minutes"] = json!(36);
-    settings["recent_turns"] = json!(21);
-    let saved = work(
-        &lab,
-        json!({"configure":{"settings":settings,"version":state["book"]["version"],"consent":false}}),
-    );
-    assert_eq!(saved["book"]["enabled"], true);
-    assert_eq!(saved["book"]["route"], key);
-    assert_eq!(saved["book"]["cursor"], state["book"]["cursor"]);
-    assert_eq!(saved["book"]["idle_minutes"], 36);
-    assert_eq!(saved["book"]["recent_turns"], 21);
-    settings["interval_minutes"] = json!(7);
-    let action = json!({"configure":{"settings":settings,"version":saved["book"]["version"],"consent":false}});
+    assert_eq!(fs::read_to_string(&doc).unwrap(), original);
+    let action = json!({"configure":{"version":policy["version"],"settings":{"auto":false,"idle_minutes":15}}});
+    let saved = work(&lab, action.clone());
+    assert_eq!(saved["book"]["idle_minutes"], 15);
+    assert_eq!(saved["book"]["auto"], false);
+    let disk: Value = serde_json::from_slice(&fs::read(sidecar).unwrap()).unwrap();
+    assert_eq!(disk, saved["book"]);
+    assert!(disk.get("route").is_none());
     assert!(
         !lab.relay(json!({"op":"continuity","id":PRIMARY,"action":action}))
             .error
             .is_empty()
     );
+    let edited = "- manually corrected decision\n";
+    let replace = json!({"op":"continuity","id":PRIMARY,"action":{"replace_markdown":{
+        "path":path,"fingerprint":fingerprint(original),"destination":path,"text":edited
+    }}});
+    let written = lab.relay(replace.clone());
+    assert!(written.error.is_empty(), "{}", written.error);
+    assert!(!lab.relay(replace).error.is_empty());
+    assert_eq!(fs::read_to_string(&doc).unwrap(), edited);
+    let deleted = lab.relay(json!({"op":"continuity","id":PRIMARY,"action":{"delete_markdown":{"path":path,"fingerprint":fingerprint(edited)}}}));
+    assert!(deleted.error.is_empty(), "{}", deleted.error);
+    assert!(!doc.exists());
+    let undo = lab.relay(
+        json!({"op":"continuity","id":PRIMARY,"action":{"undo_markdown":{"key":deleted.text}}}),
+    );
+    assert!(undo.error.is_empty(), "{}", undo.error);
+    assert_eq!(fs::read_to_string(&doc).unwrap(), edited);
 }
 
 #[test]
@@ -2849,7 +2486,7 @@ fn primary_idle_handoff_and_hard_limit_still_protect_disabled_auto() {
     let state = work(&lab, json!("inspect"));
     work(
         &lab,
-        json!({"configure":{"version":state["book"]["version"],"consent":true,"settings":{"auto":true,"soft_percent":50,"idle_minutes":1,"recent_turns":1}}}),
+        json!({"configure":{"version":state["book"]["version"],"settings":{"auto":true,"soft_percent":50,"idle_minutes":1,"recent_turns":1}}}),
     );
     primary_input(&lab, "please analyze");
     personal_step(&listener, |_| json!({"content":"evidence".repeat(4500)}));
@@ -2904,7 +2541,7 @@ fn primary_idle_handoff_and_hard_limit_still_protect_disabled_auto() {
     let state = work(&lab, json!("inspect"));
     work(
         &lab,
-        json!({"configure":{"version":state["book"]["version"],"consent":true,"settings":{"auto":false}}}),
+        json!({"configure":{"version":state["book"]["version"],"settings":{"auto":false}}}),
     );
     primary_input(&lab, "latest-original");
     listener.set_nonblocking(false).unwrap();
@@ -2989,33 +2626,6 @@ fn primary_task_wakes_same_journal_after_checkpoint_and_restart() {
         1
     );
     assert_eq!(snapshot.sessions.iter().filter(|s| s.personal).count(), 1);
-}
-
-#[test]
-fn primary_rebinding_requires_fresh_consent_and_does_not_backfill() {
-    let (lab, listener) = primary_lab();
-    consent(&lab);
-    let old = work(&lab, json!("inspect"));
-    fs::write(
-        lab.dir.path().join("primary-consent.json"),
-        "\"second-tenure\"",
-    )
-    .unwrap();
-    let changed = work(&lab, json!("inspect"));
-    assert_ne!(old["book"]["version"], changed["book"]["version"]);
-    assert_eq!(changed["book"]["enabled"], false);
-    assert!(changed["book"].get("recall").is_none());
-    primary_input(&lab, "not-for-extraction");
-    personal_step(&listener, |_| json!({"content":"ok"}));
-    lab.run(&["watch", PRIMARY]);
-    consent(&lab);
-    primary_input(&lab, "start-here");
-    personal_step(&listener, |_| json!({"content":"ok"}));
-    personal_step(&listener, |b| {
-        assert!(!b.to_string().contains("not-for-extraction"));
-        assert!(b.to_string().contains("start-here"));
-        json!({"content":"[]"})
-    });
 }
 
 #[cfg(target_os = "linux")]

@@ -220,10 +220,8 @@ fn personal_match(page: Page, q: &str) -> bool {
             "Preview avatar states",
         ],
         Page::Memory => &[
-            "Memory model",
             "New folder",
             "Documents",
-            "Active memory",
             "Memory index",
             "Working notes",
             "Edit memory",
@@ -243,7 +241,6 @@ fn personal_match(page: Page, q: &str) -> bool {
             "Request diagnostics",
             "Model",
             "Provider",
-            "Active memory",
             "Coding Agent",
             "Cache hit rate",
             "Cache reads",
@@ -470,27 +467,43 @@ impl Desk {
         );
         workspace.setting(
             "On launch",
-            &[
-                "Overview",
-                "Last session",
-                "Last page",
-                "Cosmos",
-                "Main conversation",
-            ],
-            picker(Picker::Startup, tr(prefs.launch().label()), p, cx),
+            &["Last session", "Global chat", "New personal chat"],
+            picker(Picker::Startup, tr(prefs.startup.label()), p, cx),
         );
         workspace.setting(
-            "Show engineering sidebar",
+            "Show sidebar",
             &["Toggle sidebar", "Show sidebar"],
             toggle(
                 "sidebar-visible",
-                !self.prefs.engineering_sidebar_hidden(),
+                !self.prefs.hide_sidebar,
                 Setting::Sidebar,
                 p,
                 cx,
             ),
         );
         let mut conversation = Group::new(Page::General, "Conversations", q);
+        conversation.setting(
+            "Automatically expand work in progress",
+            &[],
+            toggle(
+                "auto-expand-work",
+                prefs.auto_expand_work,
+                Setting::AutoExpandWork,
+                p,
+                cx,
+            ),
+        );
+        conversation.setting(
+            "Fold intermediate replies into work",
+            &[],
+            toggle(
+                "fold-intermediate",
+                prefs.fold_intermediate,
+                Setting::FoldIntermediate,
+                p,
+                cx,
+            ),
+        );
         conversation.setting(
             "Expand tool details",
             &[],
@@ -525,9 +538,9 @@ impl Desk {
             ("New session", "Ctrl N"),
             ("Find session", "Ctrl K"),
             ("Choose a model", "Ctrl M"),
-            ("Open workbench", "Ctrl B"),
+            ("New personal chat", "Ctrl Shift N"),
             ("Toggle sidebar", "Ctrl B"),
-            ("Switch spaces", "Ctrl Shift E"),
+            ("Global chat", "Ctrl Shift E"),
             ("Settings", "Ctrl ,"),
             ("Search all settings…", "Ctrl F"),
             ("Next settings category", "Ctrl Tab"),
@@ -899,7 +912,7 @@ impl Desk {
             .child(surface)
             .children(match page {
                 Page::Context if !search => self.work_dialog(cx),
-                Page::Memory if !search => self.memory_dialog(cx).or_else(|| self.work_dialog(cx)),
+                Page::Memory if !search => self.memory_dialog(cx),
                 Page::Usage if !search => self.usage_dialog(cx),
                 _ => None,
             })
@@ -949,21 +962,16 @@ impl Desk {
                     )
                 })
                 .collect(),
-            Picker::Startup => [
-                Startup::Resume,
-                Startup::Home,
-                Startup::New,
-                Startup::Overview,
-            ]
-            .into_iter()
-            .map(|b| {
-                (
-                    tr(b.label()).into(),
-                    self.prefs.launch() == b,
-                    Do::Setting(Setting::Startup(b)),
-                )
-            })
-            .collect(),
+            Picker::Startup => [Startup::Resume, Startup::Global, Startup::NewPersonal]
+                .into_iter()
+                .map(|b| {
+                    (
+                        tr(b.label()).into(),
+                        self.prefs.startup == b,
+                        Do::Setting(Setting::Startup(b)),
+                    )
+                })
+                .collect(),
             Picker::Theme => [Mode::System, Mode::Light, Mode::Dark]
                 .into_iter()
                 .map(|m| {

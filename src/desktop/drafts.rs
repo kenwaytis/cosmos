@@ -279,13 +279,46 @@ impl Desk {
             .filter(move |d| d.session.personal && d.host == host)
             .map(|d| &d.session)
     }
-    pub fn open_personal(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+    pub fn new_personal(&mut self, win: &mut Window, cx: &mut Context<Self>) {
         let data = &self.machines[0].data;
+        if !self.machines[0].online || data.personal_path.is_empty() {
+            self.error = tr("Connection lost · reconnecting automatically").into();
+            return;
+        }
+        if self.blanks.read_only {
+            self.error = tr("Could not load drafts.json").into();
+            return;
+        }
+        // Repeated startup or Ctrl+N must not create a trail of empty topics.
+        // Never reuse the global reservation, a named draft, a customized route,
+        // an in-flight publication or an attachment-only draft.
+        let reusable = self
+            .blanks
+            .personal(&self.hosts[0])
+            .find(|d| {
+                d.session.id != self.identity.main_id
+                    && d.text.is_empty()
+                    && d.images.is_empty()
+                    && d.files.is_empty()
+                    && !d.sending
+                    && d.sent.is_none()
+                    && !d.renamed
+                    && d.session.title == "New session"
+                    && d.session.follow_personal == data.route_defaults.is_some()
+                    && !data.sessions.iter().any(|s| s.id == d.session.id)
+                    && (d.session.id != self.id || self.editor.read(cx).value().is_empty())
+            })
+            .map(|d| d.session.id.clone());
+        if let Some(id) = reusable {
+            self.act(Do::Select(0, id), win, cx);
+            return;
+        }
         let mut d = Draft::new(&self.hosts[0], data.personal_path.clone(), data);
         d.inherit(data);
         let id = d.session.id.clone();
         self.blanks.items.push(d);
         if !self.persist_blanks() {
+            self.blanks.items.pop();
             return;
         }
         self.act(Do::Select(0, id), win, cx);
@@ -375,7 +408,7 @@ impl Desk {
             anyhow::ensure!(
                 i.main_id != id,
                 "{}",
-                tr("Choose another main conversation first")
+                tr("The global conversation is permanent")
             );
             let mut disk = Drafts::load(&dir)?;
             anyhow::ensure!(
@@ -458,7 +491,7 @@ impl Desk {
                 || self.data().sessions.iter().any(|s| s.id == self.id)
                 || (self.identity.main_id == self.id && self.identity.needs_review()))
         {
-            self.error = tr("Main conversation unavailable · choose another conversation").into();
+            self.error = tr("Global conversation unavailable").into();
             return;
         }
         let d = self.blanks.get_mut(&self.id).unwrap();

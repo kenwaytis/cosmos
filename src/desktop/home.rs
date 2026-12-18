@@ -1,44 +1,30 @@
-//! Home points to the last personal conversation the user visited, not the
-//! most recently updated session. Only the local Host owns this namespace.
+//! Startup and per-branch replies for a single desktop.
 use super::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Startup {
-    Resume,
     #[default]
-    Home,
-    New,
-    Overview,
+    #[serde(alias = "home", alias = "overview")]
+    Resume,
+    // In 0.9 `new` meant open the designated main conversation.
+    #[serde(alias = "new")]
+    Global,
+    NewPersonal,
 }
 impl Startup {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Resume => "Last page",
-            Self::Home => "Cosmos",
-            Self::New => "Main conversation",
-            Self::Overview => "Overview",
+            Self::Resume => "Last session",
+            Self::Global => "Global chat",
+            Self::NewPersonal => "New personal chat",
         }
     }
 }
 impl Prefs {
-    // Before the two destinations had separate bookmarks, host/session belonged
-    // to whichever page was last visible. Never reinterpret a chat as a project.
-    pub fn remember_legacy_page(&mut self) {
-        if self.engineering_page.is_none() && !self.showing_cosmos && !self.host.is_empty() {
-            self.engineering_page = Some((self.host.clone(), self.session.clone()));
-        }
-    }
-    pub fn launch(&self) -> Startup {
-        if self.start_overview {
-            Startup::Overview
-        } else {
-            self.startup
-        }
-    }
     pub fn initial_host(&self, hosts: &[Host]) -> usize {
-        if self.launch() == Startup::Resume {
+        if self.startup == Startup::Resume && !self.session.is_empty() {
             hosts.iter().position(|h| h.name == self.host).unwrap_or(0)
         } else {
             0
@@ -201,23 +187,6 @@ impl Replies {
     }
 }
 impl Desk {
-    pub fn engineering_page(&self) -> (usize, String) {
-        let Some((host, id)) = &self.prefs.engineering_page else {
-            return (0, String::new());
-        };
-        let Some(n) = self.hosts.iter().position(|h| h.name == *host) else {
-            return (0, String::new());
-        };
-        // Missing, removed or not-yet-synced targets open the normal overview.
-        // Never create a draft, start a session or pick an unrelated project.
-        let session = self.machines[n]
-            .data
-            .sessions
-            .iter()
-            .chain(self.blank_projects(n))
-            .find(|s| !s.personal && s.id == *id);
-        (n, session.map_or_else(String::new, |s| s.id.clone()))
-    }
     pub fn personal(&self) -> bool {
         self.host == 0 && self.current().is_some_and(|s| s.personal)
     }
@@ -228,112 +197,48 @@ impl Desk {
             tr("Ask for a change, or type ! to run a command…").into()
         }
     }
-    pub fn awaiting_home(&self) -> bool {
-        self.resume
-            && self.host == 0
-            && (matches!(self.prefs.launch(), Startup::Home | Startup::New)
-                || (!self.prefs.session.is_empty()
-                    && self.prefs.session == self.prefs.personal_session))
-    }
     pub fn restore_page(&mut self, win: &mut Window, cx: &mut Context<Self>) {
-        // First sync can arrive while Settings or the workbench is open.
-        if self.menu != Menu::Closed {
+        // Only the bookmarked Host's first snapshot can prove a target gone.
+        // A failed SSH connection must not replace that bookmark with a local one.
+        if self.menu != Menu::Closed || !self.machines[self.host].online {
+            return;
+        }
+        if self.prefs.startup == Startup::Resume
+            && self.hosts[self.host].name == self.prefs.host
+            && !self.prefs.session.is_empty()
+            && (self.resume_blank(self.host)
+                || self
+                    .data()
+                    .sessions
+                    .iter()
+                    .any(|s| s.id == self.prefs.session))
+        {
+            self.act(Do::Select(self.host, self.prefs.session.clone()), win, cx);
+            return;
+        }
+        // An absent remote target can be confirmed before local Sync arrives.
+        self.host = 0;
+        if !self.machines[0].online {
             return;
         }
         self.resume = false;
-        if self.current().is_some() {
-            return;
+        if self.prefs.startup == Startup::NewPersonal {
+            self.new_personal(win, cx);
+        } else {
+            self.open_main(win, cx);
         }
-        let action = match self.prefs.launch() {
-            Startup::Resume if self.hosts[self.host].name == self.prefs.host => {
-                if self.prefs.session.is_empty() {
-                    return;
-                } // explicitly visited Overview
-                if self.resume_blank(self.host)
-                    || self
-                        .data()
-                        .sessions
-                        .iter()
-                        .any(|s| s.id == self.prefs.session)
-                {
-                    Do::Select(self.host, self.prefs.session.clone())
-                } else {
-                    Do::Home
-                }
-            }
-            Startup::Overview => return,
-            Startup::New => return self.open_main(win, cx),
-            _ => Do::Home,
-        };
-        self.act(action, win, cx);
     }
-    fn open_main(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_main(&mut self, win: &mut Window, cx: &mut Context<Self>) {
         let id = &self.identity.main_id;
         if id.is_empty() || self.machines[0].data.personal_path.is_empty() {
             if self.error.is_empty() {
                 self.error = tr("Connection lost · reconnecting automatically").into();
             }
         } else if self.identity.needs_review() {
-            // The inspector is only available in a chat. Let the user enter
-            // it to repair the binding, without silently choosing a new main.
-            let other = self.machines[0]
-                .data
-                .sessions
-                .iter()
-                .filter(|s| s.personal)
-                .chain(self.personal_drafts())
-                .find(|s| s.id != *id)
-                .map(|s| s.id.clone());
-            let message = tr("Main conversation unavailable · choose another conversation");
-            if let Some(other) = other {
-                self.act(Do::Select(0, other), win, cx);
-                self.act(Do::PersonalChats, win, cx);
-                self.error = message.into();
-            } else {
-                let prompt = win.prompt(
-                    PromptLevel::Warning,
-                    message,
-                    None,
-                    &[
-                        PromptButton::Cancel(tr("Cancel").into()),
-                        PromptButton::Other(tr("New chat").into()),
-                    ],
-                    cx,
-                );
-                cx.spawn_in(win, async move |this, cx| {
-                    if prompt.await == Ok(1) {
-                        let _ = cx.update(|win, cx| {
-                            this.update(cx, |d, cx| {
-                                if d.identity.needs_review() && d.machines[0].online {
-                                    d.open_personal(win, cx);
-                                    if d.personal() {
-                                        d.act(Do::PersonalChats, win, cx);
-                                    }
-                                }
-                            })
-                        });
-                    }
-                })
-                .detach();
-            }
+            self.error = tr("Global conversation unavailable").into();
         } else {
-            self.act(Do::Select(0, id.clone()), win, cx);
-        }
-    }
-    pub fn open_home(&mut self, fresh: bool, win: &mut Window, cx: &mut Context<Self>) {
-        let data = &self.machines[0].data;
-        let last = &self.prefs.personal_session;
-        if !fresh && self.personal() {
-            self.act(Do::Open(Menu::Closed), win, cx);
-        } else if fresh && !data.personal_path.is_empty() && !self.blanks.read_only {
-            self.open_personal(win, cx);
-        } else if !fresh
-            && (data.sessions.iter().any(|s| s.personal && s.id == *last)
-                || self.personal_drafts().any(|s| s.id == *last))
-        {
-            self.act(Do::Select(0, last.clone()), win, cx);
-        } else {
-            self.open_main(win, cx);
+            let id = id.clone();
+            self.act(Do::Select(0, id), win, cx);
         }
     }
     pub fn source_chat(&self) -> Option<String> {
@@ -526,16 +431,23 @@ mod tests {
                 ..Default::default()
             },
         ];
-        assert_eq!(p.launch(), Startup::Overview);
-        p.start_overview = false;
-        assert_eq!(p.launch(), Startup::Home);
-        p.remember_legacy_page();
-        assert_eq!(p.engineering_page, Some(("remote".into(), "work".into())));
-        p.startup = Startup::Resume;
+        assert_eq!(p.startup, Startup::Resume);
         assert_eq!(p.initial_host(&hosts), 1);
-        for mode in [Startup::Home, Startup::New] {
+        for (old, expected) in [
+            ("new", Startup::Global),
+            ("overview", Startup::Resume),
+            ("home", Startup::Resume),
+            ("resume", Startup::Resume),
+        ] {
+            let migrated: Prefs =
+                serde_json::from_value(serde_json::json!({"startup": old})).unwrap();
+            assert_eq!(migrated.startup, expected);
+        }
+        for mode in [Startup::Global, Startup::NewPersonal] {
             p.startup = mode;
             assert_eq!(p.initial_host(&hosts), 0);
+            let reloaded: Prefs = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+            assert_eq!(reloaded.startup, mode);
         }
     }
     #[test]

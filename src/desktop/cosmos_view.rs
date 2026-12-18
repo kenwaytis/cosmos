@@ -1,26 +1,41 @@
-//! The personal surface shares the native editor and list, not the project toolbar.
+//! The personal project belongs only to the local machine.
 use super::*;
 use crate::blobatar::{self, State};
 
+// The project tree is keyed by (host, path). NUL cannot name a filesystem path.
+pub(super) fn personal_group_key() -> (usize, String) {
+    (0, "\0personal".into())
+}
+
 impl Desk {
     pub(super) fn cosmos_avatar(&self, size: f32, cx: &Context<Self>) -> AnyElement {
-        let s = self.current();
-        let state = if !self.machines[0].online {
+        let machine = &self.machines[0];
+        let current = self.current().filter(|s| self.host == 0 && s.personal);
+        let mut active = machine
+            .data
+            .sessions
+            .iter()
+            .filter(|s| s.personal && s.state == "running")
+            .peekable();
+        let state = if !machine.online {
             State::Disconnected
-        } else if self.question().is_some() {
-            State::Waiting
-        } else if s.is_some_and(|s| s.state == "running") {
-            if self.data().live.tools.is_empty() {
+        } else if active.peek().is_some() {
+            if active.any(|s| s.activity == cosmos_agent::ask::WAITING) {
+                State::Waiting
+            } else if current
+                .is_some_and(|s| s.state == "running" && machine.data.live.tools.is_empty())
+            {
                 State::Thinking
             } else {
                 State::Working
             }
-        } else if s.is_some_and(|s| matches!(s.state.as_str(), "failed" | "interrupted")) {
+        } else if current.is_some_and(|s| matches!(s.state.as_str(), "failed" | "interrupted")) {
             State::Error
-        } else if self
-            .completed_at
-            .as_ref()
-            .is_some_and(|(id, t)| id == &self.id && t.elapsed().as_millis() < 800)
+        } else if current.is_some()
+            && self
+                .completed_at
+                .as_ref()
+                .is_some_and(|(id, t)| id == &self.id && t.elapsed().as_millis() < 800)
         {
             State::Completed
         } else {
@@ -36,51 +51,72 @@ impl Desk {
         )
         .into_any_element()
     }
-    pub(super) fn cosmos_brand(&self, cx: &Context<Self>) -> Stateful<Div> {
-        let machine = &self.machines[0];
-        let (unread, newest) = contact(&machine.data.contact, &self.prefs.seen);
-        let state = if !machine.online {
-            State::Disconnected
-        } else if machine
+    pub(crate) fn personal_project_name(&self) -> String {
+        if self.identity.name == "Cosmos" {
+            tr("My Cosmos Agent").to_owned()
+        } else {
+            self.identity.name.clone()
+        }
+    }
+
+    pub(super) fn personal_session_title(&self, item: &Session) -> String {
+        if item.id == self.identity.main_id {
+            tr("Global chat").to_owned()
+        } else if item.title.is_empty() || item.title == "New session" {
+            self.blanks
+                .find(&item.id)
+                .map(|d| d.text.trim())
+                .filter(|t| !t.is_empty())
+                .map(|t| clip(&timeline::single_line(t), 70))
+                .unwrap_or_else(|| tr("New chat").to_owned())
+        } else {
+            session_title(&item.title)
+        }
+    }
+
+    pub(super) fn global_session(&self) -> Option<&Session> {
+        self.machines[0]
             .data
             .sessions
             .iter()
-            .any(|s| s.personal && s.state == "running")
-        {
-            State::Working
-        } else {
-            State::Idle
-        };
-        let face = blobatar::avatar(
-            &self.identity.seed,
-            self.identity.preset as u8,
-            36.,
-            state,
-            self.identity.motion,
-            cx,
+            .filter(|s| s.personal)
+            .chain(self.personal_drafts())
+            .find(|s| s.id == self.identity.main_id)
+    }
+
+    pub(super) fn personal_topics(&self) -> impl Iterator<Item = &Session> {
+        topics(
+            &self.identity.main_id,
+            self.personal_drafts(),
+            &self.machines[0].data.sessions,
         )
-        .into_any_element();
+    }
+
+    pub(super) fn personal_group(&self, clock: &Sweep, cx: &Context<Self>) -> Div {
         let p = cx.ink();
-        // Unread is a separate target. A report in a different conversation must
-        // never redirect the main Back button away from the user's draft.
-        click("cosmos-brand", Do::Home, cx)
-            .min_w_0()
+        let pinned = self.prefs.personal_pinned;
+        let group = personal_group_key();
+        let folded = self.collapsed.contains(&group);
+        let machine = &self.machines[0];
+        let (unread, newest) = contact(&machine.data.contact, &self.prefs.seen);
+        let face = self.cosmos_avatar(26., cx);
+        let header = click("personal-project", Do::ToggleGroup(0, group.1.clone()), cx)
+            .h(px(35.))
+            .flex_shrink_0()
+            .pl_2()
             .gap_1()
-            .rounded_lg()
-            .px_1()
-            .h(px(42.))
-            .bg(p.surface.elevated)
-            .border_1()
-            .border_color(p.border.default)
-            .text_color(p.foreground.primary)
+            .rounded_md()
             .hover(|d| d.bg(p.interaction.hover))
             .child(face)
             .child(
                 grow()
-                    .truncate()
+                    .pl_1()
+                    .text_size(px(14.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(tr("Back to Cosmos")),
+                    .truncate()
+                    .child(self.personal_project_name()),
             )
+            .when(folded, |d| d.child(glyph(I::ChevronRight, 12.)))
             .when_some(newest, |d, m| {
                 let tip = format!(
                     "{} · {}",
@@ -91,167 +127,83 @@ impl Desk {
                     click("cosmos-unread", Do::Select(0, m.session.clone()), cx)
                         .rounded_full()
                         .flex_shrink_0()
-                        .min_w(px(22.))
-                        .h(px(22.))
+                        .min_w(px(19.))
+                        .h(px(19.))
                         .px_1()
                         .justify_center()
                         .bg(p.accent.fill)
                         .text_color(p.accent.on_fill)
-                        .text_size(px(12.))
+                        .text_size(px(11.))
                         .child(unread.to_string())
                         .tooltip(move |w, cx| {
                             gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
                         }),
                 )
             })
-    }
-    pub(super) fn workbench_button(&self, width: Pixels, cx: &Context<Self>) -> Div {
-        let avatar = self.cosmos_avatar(32., cx);
-        let waiting = self.waiting_count();
-        let p = cx.ink();
-        let floating = || {
-            row()
-                .h(px(36.))
-                .p(px(2.))
-                .rounded_full()
-                .bg(p.surface.elevated)
-                .border_1()
-                .border_color(p.border.default.alpha(0.55))
-                .shadow_md()
-                .occlude()
-        };
-        let limit = task_dock::switcher_width(width);
-        let tip = format!(
-            "{} · {}",
-            tr("Open workbench"),
-            if cfg!(target_os = "macos") {
-                "⌘ B"
-            } else {
-                "Ctrl+B"
-            }
-        );
-        floating().h(px(46.)).max_w(limit).child(
-            click("workbench", Do::Open(Menu::Workbench), cx)
-                .min_w_0()
-                .h_full()
-                .px_2()
-                .gap_1()
-                .rounded_full()
-                .hover(|d| d.bg(p.interaction.hover))
-                .child(avatar)
-                .when(waiting == 0 || limit >= px(165.), |d| {
-                    d.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.identity.name.clone()),
-                    )
-                })
-                .child(glyph(I::ChevronDown, 14.))
-                .when(waiting > 0, |d| {
-                    let text = if limit >= px(245.) {
-                        format!("{} {waiting}", tr("Pending review"))
-                    } else {
-                        waiting.to_string()
-                    };
-                    d.child(
-                        label(text, p.status.warning)
-                            .flex_shrink_0()
-                            .rounded_full()
-                            .px_2()
-                            .bg(p.status.warning.alpha(0.12)),
-                    )
-                })
-                .when(self.menu == Menu::Closed, |d| {
-                    d.tooltip(move |w, cx| {
-                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
-                    })
-                }),
-        )
-    }
-    pub(super) fn chat_header(
-        &self,
-        s: &Session,
-        face: Option<AnyElement>,
-        width: Pixels,
-        title_width: Pixels,
-        cx: &Context<Self>,
-    ) -> Div {
-        let p = cx.ink();
-        let title = if self.identity.main_id == s.id {
-            tr("Main conversation").to_owned()
-        } else if s.title.is_empty() || s.title == "New session" {
-            tr("New chat").to_owned()
+            .child(
+                self.button("pin-personal", I::Pin, "", Do::PinPersonal, cx)
+                    .px_1()
+                    .when(pinned, |d| d.text_color(p.accent.text)),
+            )
+            .child(
+                self.button("new-personal", I::Plus, "", Do::NewPersonal, cx)
+                    .px_1(),
+            );
+        let mut panel = col()
+            .flex_shrink_0()
+            .border_b_1()
+            .border_color(p.border.default)
+            .pb_3()
+            .child(header);
+        if folded {
+            return panel;
+        }
+        panel = if let Some(global) = self.global_session() {
+            panel.child(self.session_row(0, global, clock, cx))
         } else {
-            session_title(&s.title)
+            panel.child(
+                self.button("global-pending", I::Sparkles, "Global chat", Do::Home, cx)
+                    .justify_start()
+                    .h(px(46.)),
+            )
         };
-        let left = self.workbench_button(width, cx);
-        div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(76.))
-                    .bg(linear_gradient(
-                        180.,
-                        linear_color_stop(p.surface.canvas, 0.),
-                        linear_color_stop(p.surface.canvas.opacity(0.), 1.),
-                    )),
-            )
-            .child(
-                row()
-                    .absolute()
-                    .top(px(14.))
-                    .left(px(18.))
-                    .right(px(18.))
-                    .justify_between()
-                    .child(left),
-            )
-            .when(title_width >= px(68.), |d| {
-                d.child(
-                    row()
-                        .absolute()
-                        .top(px(if face.is_some() { 5. } else { 24. }))
-                        .left_0()
-                        .right_0()
-                        .justify_center()
-                        .child(
-                            click("chats", Do::PersonalChats, cx)
-                                .flex_col()
-                                .items_center()
-                                .rounded_full()
-                                .occlude()
-                                .children(face)
-                                .child(
-                                    row()
-                                        .h(px(24.))
-                                        .max_w(title_width)
-                                        .gap_1()
-                                        .px(px(6.))
-                                        .rounded_full()
-                                        .shadow_sm()
-                                        .bg(p.surface.elevated)
-                                        .child(
-                                            div()
-                                                .truncate()
-                                                .text_size(px(13.))
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .child(title),
-                                        )
-                                        .child(glyph(I::ChevronDown, 12.)),
-                                )
-                                .hover(|d| d.bg(p.interaction.hover)),
-                        ),
+        let mut topics = self.personal_topics();
+        let mut list = col()
+            .id("personal-topics")
+            .when(pinned, |d| d.min_h_0().overflow_y_scroll());
+        for item in topics.by_ref().take(self.project_pages.limit(&group)) {
+            list = list.child(self.session_row(0, item, clock, cx));
+        }
+        if topics.next().is_some() {
+            list = list.child(
+                self.button(
+                    "more-personal",
+                    I::ChevronDown,
+                    "Show more",
+                    Do::ShowMore(0, group.1),
+                    cx,
                 )
-            })
+                .ml_2()
+                .justify_start()
+                .text_size(px(12.))
+                .text_color(p.foreground.muted),
+            );
+        }
+        panel.child(list)
     }
+}
+
+// A draft can still be present while its first published snapshot arrives.
+// Neither that overlap nor the global row should consume a second page slot.
+fn topics<'a>(
+    global: &'a str,
+    drafts: impl Iterator<Item = &'a Session>,
+    sessions: &'a [Session],
+) -> impl Iterator<Item = &'a Session> {
+    let mut ids = HashSet::new();
+    drafts
+        .chain(sessions.iter().filter(|s| s.personal))
+        .filter(move |s| s.id != global && ids.insert(&s.id))
 }
 
 use cosmos_agent::ContactMessage;
@@ -270,7 +222,28 @@ fn contact<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{ContactMessage, HashMap, contact};
+    use super::{ContactMessage, HashMap, Session, contact, topics};
+
+    #[test]
+    fn personal_topics_exclude_global_projects_and_publishing_duplicates() {
+        let chat = |id: &str| Session {
+            id: id.into(),
+            personal: true,
+            ..Default::default()
+        };
+        let drafts = [chat("new"), chat("sending"), chat("global")];
+        let snapshot = [
+            chat("sending"),
+            chat("global"),
+            Session::default(),
+            chat("published"),
+        ];
+        let visible = topics("global", drafts.iter(), &snapshot)
+            .map(|s| s.id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(visible, ["new", "sending", "published"]);
+    }
+
     #[test]
     fn contact_tracks_incoming_messages_across_chats() {
         let mut seen = HashMap::from([("a".into(), 2), ("b".into(), 0)]);

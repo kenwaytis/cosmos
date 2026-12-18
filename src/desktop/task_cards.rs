@@ -49,6 +49,79 @@ pub(in crate::view) fn task_status(state: &str, p: &Ink) -> (&'static str, Hsla)
 }
 
 impl Desk {
+    // Navigation always comes from a local receipt and a known destination;
+    // neither tool output nor a wake preview can supply a Host or session id.
+    pub(super) fn delegation_event(
+        &self,
+        task: &Task,
+        result: Option<(&str, &str)>,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let p = cx.ink();
+        let target = self.task_target(task);
+        let id = format!("delegate-{}-{}", task.id, result.is_some());
+        let event = if let Some(n) = target {
+            click(id, Do::Select(n, task.session.clone()), cx)
+                .hover(move |d| d.bg(p.interaction.hover))
+        } else {
+            row().id(id)
+        };
+        let (icon, color, prefix, description) = if let Some((state, text)) = result {
+            let (status, color) = task_status(state, p);
+            if state == "idle" {
+                (I::CircleCheck, p.status.success, "", single_line(text))
+            } else {
+                (I::CircleAlert, color, tr(status), single_line(text))
+            }
+        } else {
+            let (status, color) = if task.follow_up_blocked {
+                ("Follow-up blocked", p.status.warning)
+            } else if task.session.is_empty()
+                || matches!(task.state.as_str(), "waiting" | "unknown" | "offline")
+            {
+                task_status(&task.state, p)
+            } else {
+                ("Started", p.foreground.secondary)
+            };
+            (
+                I::GitBranch,
+                color,
+                tr(status),
+                format!("{} · {}", leaf(&task.path), single_line(&task.host)),
+            )
+        };
+        let tip = crate::view::task_dock::execution_tip(task);
+        event
+            .min_w_0()
+            .max_w_full()
+            .rounded_md()
+            .gap_2()
+            .h(px(26.))
+            .text_size(px(13.))
+            .text_color(p.foreground.secondary)
+            .child(div().text_color(color).child(glyph(icon, 13.)))
+            .when(!prefix.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex_shrink_0()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color)
+                        .child(prefix.to_owned()),
+                )
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.foreground.primary)
+                    .child(session_title(&task.title)),
+            )
+            .child(div().min_w_0().truncate().child(description))
+            .when(target.is_some(), |d| d.child(glyph(I::ChevronRight, 12.)))
+            .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+    }
+
     pub(in crate::view) fn task_card(&self, task: &Task, cx: &Context<Self>) -> Stateful<Div> {
         let p = cx.ink();
         let target = self.task_target(task);

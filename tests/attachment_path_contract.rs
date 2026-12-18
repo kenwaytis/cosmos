@@ -610,59 +610,6 @@ async fn deleted_replaced_and_redirected_sources_fail_closed() {
     assert!(read(current).await.is_err());
 }
 
-#[test]
-fn temporary_read_leaves_no_transcript() {
-    let lab = Lab::new();
-    let (nonce, prompt, hit, hidden, answer) = (token(), token(), token(), token(), token());
-    let p = lab.originals.join(format!("{}.md", token()));
-    fs::write(&p, format!("{hit}\n{hidden}")).unwrap();
-    let a = select(&p).unwrap();
-    let mut req = json!({"op":"temporary","nonce":nonce,"messages":[],"route":""});
-    let routes: Value = serde_json::from_str(&lab.call(req.clone()).text).unwrap();
-    req["route"] = routes[0]["key"].clone();
-    req["messages"] = json!([prompt]);
-    let forbidden = [
-        nonce.as_str(),
-        &prompt,
-        &a.id,
-        &a.name,
-        &hit,
-        &hidden,
-        &answer,
-    ];
-    thread::scope(|s| {
-        let pending =
-            s.spawn(|| lab.call(json!({"op":"attached","request":req,"attachments":[a]})));
-        lab.step(|b| {
-            assert!(b.to_string().contains(&a.id) && !b.to_string().contains(&a.identity));
-            assert!(!b.to_string().contains(&hit) && !b.to_string().contains(&hidden));
-            let mut tools: Vec<_> = b["tools"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|t| t["function"]["name"].as_str().unwrap())
-                .collect();
-            tools.sort();
-            assert_eq!(tools, ["read_attachment", "search_attachment"]);
-            tool("read_attachment", json!({"id":a.id,"limit":1}))
-        });
-        lab.step(|b| {
-            assert!(result(b).contains(&hit) && !b.to_string().contains(&hidden));
-            lab.scan(None, &forbidden, &[]);
-            json!({"content":answer})
-        });
-        assert_eq!(pending.join().unwrap().text, answer);
-    });
-    lab.scan(None, &forbidden, &[]);
-    assert!(
-        lab.call(json!({"op":"sync","id":"","revision":0,"after":0}))
-            .snapshot
-            .unwrap()
-            .sessions
-            .is_empty()
-    );
-}
-
 #[tokio::test]
 async fn empty_search_page_resumes_at_returned_cursor() {
     let tmp = tempfile::tempdir().unwrap();

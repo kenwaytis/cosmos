@@ -43,34 +43,11 @@ async fn send(out: &mut (impl AsyncWrite + Unpin), msg: &impl Serialize) -> Resu
     out.flush().await?;
     Ok(())
 }
-fn ephemeral(request: &Request) -> bool {
-    matches!(request, Request::Temporary { .. })
-        || matches!(request,Request::Attached{request,..} if matches!(**request,Request::Temporary{..}))
-}
-
-// Dedicated, strictly request/reply temporary connection: there is no next
-// frame until we reply. EOF, read failure or a protocol violation all revoke
-// the in-flight turn. Drop the future, never queue a reply on a dead socket.
-async fn while_connected<B: tokio::io::AsyncBufRead + Unpin, T>(
-    lines: &mut tokio::io::Lines<B>,
-    work: impl Future<Output = T>,
-) -> Option<T> {
-    tokio::select! {biased;
-        _=lines.next_line()=>None,
-        result=work=>Some(result),
-    }
-}
 async fn serve_one(socket: Stream, engine: Engine) -> Result<()> {
     let mut lines = BufReader::new(&socket).lines();
     let mut channel = attachment::Channel::default();
     while let Some(line) = lines.next_line().await? {
         let result = match serde_json::from_str::<(u32, Request)>(&line) {
-            Ok((VERSION, req)) if !channel.active() && ephemeral(&req) => {
-                let Some(result) = while_connected(&mut lines, engine.handle(req)).await else {
-                    break;
-                };
-                result
-            }
             Ok((VERSION, req)) if !channel.active() => engine.handle(req).await,
             _ => channel.receive(&engine, &line).await,
         };
@@ -336,17 +313,7 @@ pub async fn bridge(managed: bool) -> Result<()> {
     while let Some(mut line) = input.next_line().await? {
         line.push('\n');
         (&socket).write_all(line.as_bytes()).await?;
-        let temporary = line.contains("\"temporary\"")
-            && serde_json::from_str::<(u32, Request)>(&line).is_ok_and(|(_, r)| ephemeral(&r));
-        let mut reply = if temporary {
-            let Some(result) = while_connected(&mut input, remote.next_line()).await else {
-                break;
-            };
-            result
-        } else {
-            remote.next_line().await
-        }?
-        .context("host exited")?;
+        let mut reply = remote.next_line().await?.context("host exited")?;
         reply.push('\n');
         output.write_all(reply.as_bytes()).await?;
         output.flush().await?;
