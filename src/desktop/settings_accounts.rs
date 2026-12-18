@@ -62,6 +62,8 @@ impl Desk {
         }) || data.models.iter().any(|m| defaults.matches(&[m]));
         let channels_match = channels.matches(&[
             "Add channel",
+            "Xiaomi MiMo API",
+            "Xiaomi MiMo Token Plan",
             "Add provider",
             "Test connection",
             "Fetch catalog",
@@ -614,10 +616,20 @@ impl Desk {
                     .child(label("Base URL", p.foreground.secondary))
                     .child(Input::new(&self.settings.base).bg(p.surface.input))
                     .child(label(
-                        tr(if id.is_empty() {
-                            "Optional API key"
-                        } else {
+                        tr(if !id.is_empty() {
                             "Leave blank to keep the key for the same URL"
+                        } else if cosmos_agent::MIMO_PRESETS.iter().any(|&(_, url)| {
+                            self.settings
+                                .base
+                                .read(cx)
+                                .value()
+                                .trim()
+                                .trim_end_matches('/')
+                                == url
+                        }) {
+                            "API Key"
+                        } else {
+                            "Optional API key"
                         }),
                         p.foreground.secondary,
                     ))

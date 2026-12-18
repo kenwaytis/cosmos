@@ -451,6 +451,17 @@ impl Desk {
                     Do::Setting(Setting::Sheet(Sheet::Channel(String::new()))),
                     cx,
                 ))
+                .children(cosmos_agent::MIMO_PRESETS.into_iter().enumerate().map(
+                    |(i, (name, url))| {
+                        action(
+                            ("mimo-preset", i),
+                            name,
+                            Do::Setting(Setting::PresetChannel(name, url)),
+                            p,
+                            cx,
+                        )
+                    },
+                ))
                 .child(label(
                     tr("Compatible API or local server"),
                     p.foreground.secondary,

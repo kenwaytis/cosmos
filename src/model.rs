@@ -57,6 +57,7 @@ pub(crate) const UNKNOWN_RESULT: &str = "Result unavailable on this path. Side e
 pub fn history(entries: &[Entry], model: &Model) -> Vec<Value> {
     let mut result = vec![];
     let vision = vision(model);
+    let mimo = model.mimo();
     let start = entries
         .iter()
         .rposition(|e| e.kind == "summary")
@@ -83,7 +84,7 @@ pub fn history(entries: &[Entry], model: &Model) -> Vec<Value> {
                 {
                     msg["_output"] = e.data["output"].clone();
                 }
-                if model.api == "deepseek" && model.effort != "none" {
+                if mimo || (model.api == "deepseek" && model.effort != "none") {
                     msg["reasoning_content"] =
                         if same { s(&e.data["reasoning"]) } else { "" }.into();
                 }
@@ -91,7 +92,7 @@ pub fn history(entries: &[Entry], model: &Model) -> Vec<Value> {
                     .unwrap_or_default();
                 if !calls.is_empty() {
                     msg["tool_calls"]=Value::Array(calls.iter().map(|c|json!({"type":"function","id":c.id,"function":{"name":c.name,"arguments":c.arguments}})).collect());
-                    if same
+                    if !mimo && same
                         && matches!(model.api.as_str(), "" | "openai")
                         && !s(&e.data["reasoning"]).is_empty()
                     {
@@ -203,6 +204,7 @@ fn responses(messages: Vec<Value>) -> Vec<Value> {
     out
 }
 pub(crate) fn body(m: &Model, id: &str, messages: Vec<Value>, defs: Vec<Value>) -> Value {
+    let mimo = m.mimo();
     let claude = m.api == "anthropic";
     let resp = matches!(m.api.as_str(), "responses" | "chatgpt");
     let mut b = if claude {
@@ -245,7 +247,14 @@ pub(crate) fn body(m: &Model, id: &str, messages: Vec<Value>, defs: Vec<Value>) 
     if m.capabilities.supports_max_tokens
         && let Some(limit) = m.capabilities.preferences.max_tokens
     {
-        b["max_tokens"] = limit.into();
+        b[if mimo {
+            "max_completion_tokens"
+        } else {
+            "max_tokens"
+        }] = limit.into();
+    }
+    if mimo && !m.effort.is_empty() && b.get("thinking").is_none() {
+        b["thinking"] = json!({"type": if m.effort == "none" { "disabled" } else { "enabled" }});
     }
     if m.api == "deepseek" && !m.effort.is_empty() {
         if m.effort == "none" {
@@ -703,6 +712,46 @@ mod tests {
             a.response(&json!({"type":"response.output_text.delta","delta":"x"}))?;
             assert!(a.response(&json!({"type":terminal,"response":{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}})).is_err());
             assert!(!a.done);
+        }
+        Ok(())
+    }
+    #[test]
+    fn mimo_replays_reasoning_across_turns_without_crossing_profiles() -> Result<()> {
+        let cfg = Config::parse(TEMPLATE)?;
+        for (_, base) in MIMO_PRESETS {
+            let mut m = cfg.models[0].clone();
+            m.api = "openai".into();
+            m.id = "mimo-v2.6-pro".into();
+            m.url = format!("{base}/chat/completions");
+            m.effort = "high".into();
+            m.capabilities.supports_max_tokens = true;
+            m.capabilities.preferences.max_tokens = Some(1234);
+            let mut reply = Entry {
+                kind: "assistant".into(),
+                text: "result".into(),
+                data: json!({"model":m.name,"provider":m.api,"model_id":m.id,"account":m.account,"reasoning":" prior\n"}),
+                ..Default::default()
+            };
+            let mut call = reply.clone();
+            call.data["calls"] = json!([{"id":"r","name":"read","arguments":"{}"}]);
+            call.data["reasoning"] = json!("tool reasoning");
+            let mut entries = vec![call, reply.clone()];
+            reply.data["model"] = json!("other profile");
+            entries.push(reply);
+            let b = body(&m, "s", history(&entries, &m), vec![]);
+            assert_eq!(b["messages"][0]["reasoning_content"], "tool reasoning");
+            assert_eq!(b["messages"][2]["reasoning_content"], " prior\n");
+            assert_eq!(b["messages"][3]["reasoning_content"], "");
+            assert_eq!(b["thinking"]["type"], "enabled");
+            assert_eq!(b["max_completion_tokens"], 1234);
+            assert!(b.get("reasoning_effort").is_none() && b.get("max_tokens").is_none());
+            m.effort = "none".into();
+            assert_eq!(
+                body(&m, "s", vec![], vec![])["thinking"]["type"],
+                "disabled"
+            );
+            m.url = "https://example.org/v1/chat/completions".into();
+            assert!(history(&entries, &m)[2].get("reasoning_content").is_none());
         }
         Ok(())
     }

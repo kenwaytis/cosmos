@@ -264,7 +264,14 @@ impl Render for Bar {
             .text_color(p.foreground.secondary);
         for (i, (group, text)) in [
             (Group::Context, percent),
-            (Group::Performance, format!("{} · {tps}", time(t.active_us))),
+            (
+                Group::Performance,
+                if t.turns == 0 {
+                    UNKNOWN.into()
+                } else {
+                    fmt::clock(t.active_us)
+                },
+            ),
             (Group::Usage, format!("{} · {rate}", count(u.total))),
             (Group::Quota, self.quota.summary(narrow)),
         ]
@@ -300,7 +307,26 @@ impl Render for Bar {
                         gpui_component::tooltip::Tooltip::new(tr("Subscription quota")).build(w, cx)
                     })
                 })
-                .when(!text.is_empty(), |d| d.child(number(text)));
+                .when_else(
+                    group == Group::Performance,
+                    |d| {
+                        // Keep the clock and its neighbours anchored across digit and unit changes.
+                        d.child(
+                            number(text.clone())
+                                .w(px(if narrow { 61. } else { 67. }))
+                                .flex_shrink_0()
+                                .truncate(),
+                        )
+                        .child("·")
+                        .child(
+                            number(tps.clone())
+                                .w(px(if narrow { 61. } else { 67. }))
+                                .flex_shrink_0()
+                                .truncate(),
+                        )
+                    },
+                    |d| d.when(!text.is_empty(), |d| d.child(number(text.clone()))),
+                );
             let mut anchor = row()
                 .relative()
                 .justify_center()

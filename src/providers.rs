@@ -11,6 +11,8 @@ use std::{
     time::Duration,
 };
 mod center;
+mod mimo;
+pub use mimo::MIMO_PRESETS;
 mod profiles;
 pub(crate) use center::Channel;
 pub use center::{ChannelInfo, ModelPreferences};

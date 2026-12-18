@@ -106,6 +106,7 @@ pub(crate) enum Setting {
     FoldProvider(String),
     ChannelFilter(String),
     Visibility(usize),
+    PresetChannel(&'static str, &'static str),
     SaveChannel(usize, String),
     PickCatalog(String),
     AddModels(usize, String),
@@ -251,11 +252,7 @@ impl Settings {
             delegated: Default::default(),
             policy_scope: None,
             new_model: String::new(),
-            channel_key: cx.new(|cx| {
-                InputState::new(win, cx)
-                    .masked(true)
-                    .placeholder(tr("Optional API key"))
-            }),
+            channel_key: cx.new(|cx| InputState::new(win, cx).masked(true).placeholder("API Key")),
             channel_name: cx.new(|cx| InputState::new(win, cx).placeholder(tr("Channel name"))),
             base: cx.new(|cx| InputState::new(win, cx).placeholder("http://127.0.0.1:11434/v1")),
             picker: None,
@@ -1002,6 +999,16 @@ impl Desk {
                 self.settings.sheet = None;
                 self.settings.message.clear();
                 self.focus.focus(w, cx);
+                return;
+            }
+            Setting::PresetChannel(name, url) => {
+                self.setting(Setting::Sheet(Sheet::Channel(String::new())), w, cx);
+                self.settings
+                    .channel_name
+                    .update(cx, |i, cx| i.set_value(name, w, cx));
+                self.settings
+                    .base
+                    .update(cx, |i, cx| i.set_value(url, w, cx));
                 return;
             }
             Setting::Sheet(sheet) => {

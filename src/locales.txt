@@ -82,6 +82,9 @@ Output|输出|輸出|出力
 Partial|未完成|未完成|途中までの出力
 Host|主机|主機|ホスト
 Thinking|思考|思考|思考
+Finished thinking|思考完成|思考完成|思考完了
+Xiaomi MiMo API|小米 MiMo 按量付费|小米 MiMo 按量付費|Xiaomi MiMo 従量課金
+Xiaomi MiMo Token Plan|小米 MiMo Token Plan|小米 MiMo Token Plan|Xiaomi MiMo Token Plan
 Read|读取|讀取|読み取り
 Write|写入|寫入|書き込み
 Edit|编辑|編輯|編集

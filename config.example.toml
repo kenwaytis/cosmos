@@ -16,6 +16,18 @@ key_env = "DEEPSEEK_API_KEY"
 
 # Optional examples: uncomment only the model you use.
 # [[models]]
+# name = "Xiaomi MiMo API"
+# id = "mimo-v2.6-pro"
+# url = "https://api.xiaomimimo.com/v1/chat/completions"
+# key_env = "MIMO_API_KEY"
+
+# [[models]]
+# name = "Xiaomi MiMo Token Plan"
+# id = "mimo-v2.6-flash"
+# url = "https://token-plan-cn.xiaomimimo.com/v1/chat/completions"
+# key_env = "MIMO_TOKEN_PLAN_KEY"
+
+# [[models]]
 # name = "OpenAI"
 # id = "gpt-4.1"
 # url = "https://api.openai.com/v1/chat/completions"

@@ -2127,6 +2127,43 @@ fn routed_operator_starts_validate_before_publication() {
 }
 
 #[test]
+fn mimo_presets_offer_models_offline_and_keep_routes_separate() {
+    let (lab, _listener) = ask_lab();
+    let manage = |action: &str, value: Value| {
+        let r = lab.relay(json!({"op":"provider", "action":action,"value":value.to_string()}));
+        assert!(r.error.is_empty(), "{}", r.error);
+        r.id
+    };
+    let mut routes = vec![];
+    for (name, url) in cosmos_agent::MIMO_PRESETS {
+        let ch = manage(
+            "save_channel",
+            json!({"name":name,"url":url,"key":format!("fake-credential-{}", routes.len())}),
+        );
+        let snap = lab.snapshot("");
+        let channel = snap.catalog.channels.iter().find(|c| c.id == ch).unwrap();
+        assert!(channel.authenticated);
+        assert!(channel.directory.iter().any(|c| c.id == "mimo-v2.6-flash"));
+        let profile = manage("add_models", json!({"channel":ch,"ids":["mimo-v2.6-pro"]}));
+        let snap = lab.snapshot("");
+        assert!(
+            !serde_json::to_string(&snap)
+                .unwrap()
+                .contains("fake-credential-")
+        );
+        let c = &snap.catalog.metadata[&profile];
+        assert_eq!(c.channel, ch);
+        assert_eq!(c.provider, name);
+        assert_eq!(c.level(""), "high");
+        assert_eq!(c.level("none"), "none");
+        assert!(c.vision && c.supports_max_tokens);
+        assert_eq!(c.window(), Some(1_048_576));
+        routes.push(c.route.clone());
+    }
+    assert_ne!(routes[0], routes[1]);
+}
+
+#[test]
 fn same_model_profiles_survive_restart_switch_and_personal_delegation() {
     fn call(lab: &Lab, op: Value) -> String {
         let r = lab.relay(op);

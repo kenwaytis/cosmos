@@ -29,6 +29,11 @@ pub fn tps(n: Option<f64>, estimate: bool) -> String {
         |v| format!("{}{v:.0} TPS", if estimate { "≈" } else { "" }),
     )
 }
+// The live clock keeps the same columns; the detail card retains sub-second precision.
+pub fn clock(us: u64) -> String {
+    let s = us / 1_000_000;
+    format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+}
 pub fn duration(us: u64) -> String {
     let s = us / 1_000_000;
     match s {
@@ -86,6 +91,10 @@ mod tests {
         ] {
             assert_eq!(duration(ms * 1000), s);
         }
+        assert_eq!(clock(9_999_999), "00:00:09");
+        assert_eq!(clock(60_000_000), "00:01:00");
+        assert_eq!(clock(3_600_000_000), "01:00:00");
+        assert_eq!(clock(360_000_000_000), "100:00:00");
         assert_eq!(percent(None), UNKNOWN);
         assert_eq!(percent(Some(0.)), "0%");
         assert_eq!(percent(Some(99.91)), "99.9%");

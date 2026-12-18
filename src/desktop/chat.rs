@@ -650,7 +650,17 @@ impl Desk {
             let duration = work_duration(group, s);
             (
                 p.foreground.secondary,
-                if let Some(ms) = duration {
+                if matches!(group[0].part, Part::Thought(_)) {
+                    tr("Finished thinking").to_owned()
+                } else if group.len() == 1 && matches!(group[0].part, Part::Tool { .. }) {
+                    let tool = self.timeline.row_tool(&group[0], s, running);
+                    let elapsed =
+                        duration.map(|ms| crate::formatter::duration(ms.saturating_mul(1000)));
+                    title(
+                        tool_name(tool.name).1,
+                        elapsed.as_deref().unwrap_or_else(|| tr("Completed")),
+                    )
+                } else if let Some(ms) = duration {
                     tr("Worked for {time}").replace(
                         "{time}",
                         &crate::formatter::duration(ms.saturating_mul(1000)),

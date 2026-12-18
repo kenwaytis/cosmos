@@ -138,6 +138,9 @@ impl Channel {
     }
     fn model_for(&self, mut capabilities: Capability) -> Model {
         let id = capabilities.id.clone();
+        if mimo::endpoint(&self.info.url) {
+            mimo::supplement(&mut capabilities);
+        }
         capabilities.provider = self.info.name.clone();
         capabilities.channel = self.info.id.clone();
         capabilities.supports_max_tokens = true;
@@ -178,17 +181,23 @@ pub(super) fn populate(cat: &mut Catalog, models: &mut Vec<Model>, v: &Vault) {
     }
     for m in models.iter_mut() {
         let key = route(m);
+        let mimo = m.mimo();
         let c = &mut m.capabilities;
         if c.id.is_empty() {
             c.id = m.id.clone();
             c.display = m.name.clone();
             c.vision = m.vision;
-            c.provider = if m.api == "deepseek" {
+            c.provider = if mimo {
+                "Xiaomi MiMo"
+            } else if m.api == "deepseek" {
                 "DeepSeek"
             } else {
                 "config.toml"
             }
             .into();
+        }
+        if mimo {
+            mimo::supplement(c);
         }
         c.context_chars = m.context_chars;
         c.supports_max_tokens = matches!(m.api.as_str(), "" | "openai" | "deepseek" | "anthropic")
@@ -432,6 +441,9 @@ impl Providers {
             row.levels.clear();
             row.default_level.clear();
             row.priority = false;
+            if mimo::endpoint(&ch.info.url) {
+                mimo::supplement(row);
+            }
         }
         Ok(rows)
     }
@@ -542,6 +554,12 @@ impl Providers {
             ch.ensure_unused(&self.lock().vault)?;
             self.change(|v| v.channels.retain(|c| c.info.id != value))?;
             return Ok(Reply::default());
+        }
+        if mimo::endpoint(&ch.info.url) {
+            ensure!(!ch.key.is_empty(), "Invalid API key");
+            if action == "save_channel" && ch.models.is_empty() {
+                ch.models = mimo::directory();
+            }
         }
         if action != "save_channel" {
             ch.models = self.directory(&ch).await?;

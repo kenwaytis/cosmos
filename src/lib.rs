@@ -20,7 +20,9 @@ pub mod personal_files;
 mod providers;
 mod web;
 mod workspaces;
-pub use providers::{AccountInfo, Capability, Catalog, ChannelInfo, ModelPreferences};
+pub use providers::{
+    AccountInfo, Capability, Catalog, ChannelInfo, MIMO_PRESETS, ModelPreferences,
+};
 mod agent_packages;
 mod engine;
 pub mod metrics;

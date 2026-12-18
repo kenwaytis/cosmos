@@ -327,8 +327,10 @@ impl Timeline {
                     && (if wake {
                         group[0].entry(s).is_some_and(|e| e.kind == "wake")
                     } else {
-                        !matches!(row.part, Part::Body(_))
-                            && !matches!(group[0].part, Part::Body(_))
+                        // Never replace a settled tool disclosure with a streaming
+                        // thought (or vice versa). Adjacent calls still share one row.
+                        matches!(row.part, Part::Tool { .. })
+                            && matches!(group[0].part, Part::Tool { .. })
                     })
                 {
                     group.push(row);
@@ -878,7 +880,7 @@ mod tests {
         assert_eq!(draft_rows, t.rows);
         assert_eq!(t.update(&s), 0);
         assert_eq!(call(&t, &s, 1, 0, true).output, Some("first"));
-        assert_eq!(call(&t, &s, 1, 1, true).output, Some("second"));
+        assert_eq!(call(&t, &s, 3, 1, true).output, Some("second"));
         let result = |id: &str, seq| Entry {
             id: seq,
             kind: "tool".into(),
@@ -888,12 +890,12 @@ mod tests {
         s.entries.push(result("b", 83));
         s.live.tools.remove("b");
         t.update(&s);
-        assert_eq!(t.rows.len(), 3);
-        assert!(t.rows[1].matches(&s, 83));
+        assert_eq!(t.rows.len(), 5);
+        assert!(t.rows[3].matches(&s, 83));
         assert_eq!(call(&t, &s, 1, 0, true).phase, Phase::Active);
-        assert_eq!(call(&t, &s, 1, 1, true).phase, Phase::Done);
+        assert_eq!(call(&t, &s, 3, 1, true).phase, Phase::Done);
         assert!(t.intermediate(0, &s));
-        assert!(!t.intermediate(2, &s));
+        assert!(!t.intermediate(4, &s));
         s.entries.push(result("a", 95));
         s.live.tools.clear();
         t.update(&s);
@@ -902,14 +904,57 @@ mod tests {
         s.entries.push(reply);
         s.entries.push(result("a", 155));
         t.update(&s);
-        assert_eq!(t.rows.len(), 6);
-        assert!(t.rows[4].matches(&s, 155));
-        assert_eq!(call(&t, &s, 4, 1, true).phase, Phase::Waiting);
-        assert_eq!(call(&t, &s, 4, 1, false).phase, Phase::Unknown);
+        assert_eq!(t.rows.len(), 10);
+        assert!(t.rows[6].matches(&s, 155));
+        assert_eq!(call(&t, &s, 8, 1, true).phase, Phase::Waiting);
+        assert_eq!(call(&t, &s, 8, 1, false).phase, Phase::Unknown);
         assert!(!t.rows[1].matches(&s, 155));
         let mut replay = Timeline::default();
         replay.update(&s);
         assert_eq!(t.rows, replay.rows);
+    }
+
+    #[test]
+    fn thought_keeps_its_row_between_tool_result_and_next_call() {
+        let mut s = personal();
+        let mut t = Timeline::default();
+        s.entries.extend([
+            Entry {
+                id: 2,
+                kind: "assistant".into(),
+                data: json!({"blocks":[Block::Call(0)],"calls":[{"id":"a","name":"read"}]}),
+                ..Default::default()
+            },
+            Entry {
+                id: 3,
+                kind: "tool".into(),
+                data: json!({"id":"a"}),
+                ..Default::default()
+            },
+        ]);
+        t.update(&s);
+        let tool = t.rows[1].clone();
+        s.live.draft = Some(Entry {
+            kind: "assistant".into(),
+            data: json!({"reasoning":"x", "blocks":[Block::Thought(0..1)]}),
+            ..Default::default()
+        });
+        t.update(&s);
+        assert_eq!(t.rows[1], tool);
+        assert!(!t.work_active(1, &s, true));
+        assert!(t.work_active(2, &s, true));
+        let thought = t.rows[2].clone();
+        let draft = s.live.draft.as_mut().unwrap();
+        draft.data["blocks"] = json!([Block::Thought(0..1), Block::Call(0)]);
+        draft.data["calls"] = json!([{"id":"b","name":"edit"}]);
+        t.update(&s);
+        assert_eq!(t.rows[2], thought);
+        assert!(!t.work_active(2, &s, true));
+        assert!(t.work_active(3, &s, true));
+        s.entries.push(s.live.draft.take().unwrap());
+        t.update(&s);
+        assert_eq!(t.rows[1], tool);
+        assert_eq!(t.rows[2], thought);
     }
 
     #[test]
@@ -1322,24 +1367,25 @@ mod tests {
             ..Default::default()
         });
         t.update(&s);
-        let Part::Work(group) = &t.rows[1].part else {
+        assert!(matches!(&t.rows[1].part,Part::Work(g) if matches!(g[0].part,Part::Thought(_))));
+        let Part::Work(group) = &t.rows[2].part else {
             panic!()
         };
-        assert_eq!(group.len(), 2);
-        assert!(t.rows[1].matches(&s, 55));
-        assert_eq!(t.row_tool(&group[1], &s, true).output, Some("output"));
-        assert!(!t.default_open(1, &s, true));
-        assert_eq!(t.question_row(&s, 42), Some(2));
-        assert!(t.default_open(2, &s, false));
-        assert_eq!(t.rows[3].part, Part::Body(0..2));
+        assert_eq!(group.len(), 1);
+        assert!(t.rows[2].matches(&s, 55));
+        assert_eq!(t.row_tool(&group[0], &s, true).output, Some("output"));
+        assert!(!t.default_open(2, &s, true));
+        assert_eq!(t.question_row(&s, 42), Some(3));
+        assert!(t.default_open(3, &s, false));
+        assert_eq!(t.rows[4].part, Part::Body(0..2));
         assert_eq!(t.unread, Some(1));
         s.entries.push(Entry {
             id: 80,
             kind: "user".into(),
             ..Default::default()
         });
-        assert_eq!(t.update(&s), 3); // remove previous bottom padding
-        assert_eq!(t.users, [0, 4]);
+        assert_eq!(t.update(&s), 4); // remove previous bottom padding
+        assert_eq!(t.users, [0, 5]);
         let mut replay = Timeline {
             read_head: Some(999),
             ..Default::default()
