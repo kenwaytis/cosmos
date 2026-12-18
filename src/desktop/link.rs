@@ -17,7 +17,7 @@ pub enum Update {
     Remote(anyhow::Result<transport::RemoteStatus>),
     Metrics(String, Option<Box<metrics::Metrics>>),
     Stage(&'static str),
-    Sync(Box<Snapshot>),
+    Sync(Box<Snapshot>, super::updates::Runtime),
     Result(Box<Reply>, Request),
     Offline(String),
     Error(String, Option<Request>),
@@ -162,7 +162,16 @@ async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize,
                                     .find(|s| s.id == focus)
                                     .map_or(0, |s| s.last);
                                 if out
-                                    .send((n, Update::Sync(Box::new(snapshot))))
+                                    .send((
+                                        n,
+                                        Update::Sync(
+                                            Box::new(snapshot),
+                                            super::updates::Runtime {
+                                                version: reply.host_version,
+                                                capabilities: reply.capabilities,
+                                            },
+                                        ),
+                                    ))
                                     .await
                                     .is_err()
                                 {

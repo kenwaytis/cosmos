@@ -224,6 +224,16 @@ impl Lab {
                 if !ty.is_file() {
                     continue;
                 }
+                // The restart pin is the only large file allowed. Verify every
+                // byte against the executable; do not exempt the cache subtree.
+                if p.starts_with(self.home.join("hosts"))
+                    && p.file_name() == Path::new(env!("CARGO_BIN_EXE_cosmos")).file_name()
+                {
+                    assert!(
+                        fs::read(&p).unwrap() == fs::read(env!("CARGO_BIN_EXE_cosmos")).unwrap()
+                    );
+                    continue;
+                }
                 assert!(
                     item.metadata().unwrap().len() < 8 * 1024 * 1024,
                     "unexpected large file {p:?}"

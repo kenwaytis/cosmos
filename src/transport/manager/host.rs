@@ -97,13 +97,20 @@ fn active(root: &Path) -> Result<Option<PathBuf>> {
     Ok(Some(bin))
 }
 fn remember(root: &Path, bin: &Path) -> Result<()> {
+    pin(root, bin, false)
+}
+fn pin(root: &Path, bin: &Path, local: bool) -> Result<()> {
     use std::io::Write;
     ensure!(build(bin, root).is_some(), "Invalid managed Host");
     if let Some(old) = active(root)? {
         if old == bin {
             return Ok(());
         }
-        ensure!(upgrade(&old, bin, root), "Refusing managed Host downgrade");
+        ensure!(
+            upgrade(&old, bin, root)
+                || (local && build(&old, root).unwrap().0 == build(bin, root).unwrap().0),
+            "Refusing managed Host downgrade"
+        );
     }
     let mut temp = tempfile::NamedTempFile::new_in(arch(root))?;
     temp.write_all(
@@ -119,6 +126,61 @@ fn remember(root: &Path, bin: &Path) -> Result<()> {
     fs::File::open(arch(root))?.sync_all()?;
     Ok(())
 }
+// Old relays understand only a digest-named executable and `active`. Publish
+// an immutable copy, never a symlink back into an upgradeable installation.
+pub(in crate::transport) fn stage_local(bin: &Path) -> Result<PathBuf> {
+    use std::io::Write;
+    let root = root()?;
+    let bytes = fs::read(bin)?;
+    let name = format!("v{PACKAGE}-{}", release::sha256(&bytes));
+    let dir = arch(&root).join(name);
+    for path in [&root, &arch(&root), &dir] {
+        if let Err(e) = fs::create_dir(path)
+            && e.kind() != std::io::ErrorKind::AlreadyExists
+        {
+            return Err(e.into());
+        }
+        ensure!(
+            path.canonicalize()? == *path,
+            "Invalid managed Host directory"
+        );
+    }
+    let dest = dir.join(BINARY);
+    if !dest.try_exists()? {
+        let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
+        temp.write_all(&bytes)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            temp.as_file()
+                .set_permissions(fs::Permissions::from_mode(0o700))?;
+        }
+        temp.as_file().sync_all()?;
+        if let Err(e) = temp.persist_noclobber(&dest)
+            && e.error.kind() != std::io::ErrorKind::AlreadyExists
+        {
+            return Err(e.into());
+        }
+        #[cfg(unix)]
+        fs::File::open(&dir)?.sync_all()?;
+    }
+    verified(&dest, &root)?;
+    Ok(dest)
+}
+pub(in crate::transport) fn check_floor() -> Result<()> {
+    let root = root()?;
+    if let Some(old) = active(&root)? {
+        ensure!(
+            !build(&old, &root)
+                .unwrap()
+                .0
+                .cmp_precedence(&PACKAGE.parse()?)
+                .is_gt(),
+            "Profile has a newer Host; upgrade the local installation"
+        );
+    }
+    Ok(())
+}
 /// Called under daemon.lock *before* opening any journal. After this boundary
 /// an older release cannot safely infer whether the new writer changed data.
 pub(in crate::transport) fn record_writer() -> Result<()> {
@@ -131,10 +193,14 @@ pub(in crate::transport) fn record_writer() -> Result<()> {
             "Wrong managed Host version"
         );
         remember(&root, &bin)?;
+    } else {
+        Config::load()?;
+        check_floor()?;
+        pin(&root, &stage_local(&bin)?, true)?;
     }
     Ok(())
 }
-async fn switch_lock() -> Result<fs::File> {
+pub(in crate::transport) async fn switch_lock() -> Result<fs::File> {
     let file = fs::File::options()
         .create(true)
         .truncate(false)
@@ -153,7 +219,7 @@ async fn switch_lock() -> Result<fs::File> {
 async fn existing() -> Option<Stream> {
     Stream::connect(endpoint().ok()?).await.ok()
 }
-async fn writer_gone() -> Result<()> {
+pub(in crate::transport) async fn writer_gone() -> Result<()> {
     let file = fs::File::options()
         .create(true)
         .truncate(false)
@@ -180,6 +246,28 @@ async fn start(bin: &Path) -> Result<Stream> {
         }
     }
     anyhow::bail!("Host startup failed; check daemon.log")
+}
+// Never infer ownership from the relay, a host name or an arbitrary path.
+// Only restore the exact managed peer if no newer writer was admitted.
+pub(in crate::transport) fn recovery_peer(s: &Stream) -> Option<PathBuf> {
+    let root = root().ok()?;
+    let bin = peer(s)?;
+    (active(&root).ok()?? == bin).then_some(bin)
+}
+pub(in crate::transport) async fn restore(old: &Path, version: &str) -> Result<()> {
+    let root = root()?;
+    ensure!(existing().await.is_none(), "A Host is already running");
+    writer_gone().await?;
+    ensure!(
+        active(&root)?.as_deref() == Some(old),
+        "New Host already admitted; rollback unsafe"
+    );
+    ensure!(
+        verified(old, &root)?.to_string() == version,
+        "Recovery version mismatch"
+    );
+    health(start(old).await?, old, version).await?;
+    Ok(())
 }
 /// Reconnects first attach to the current owner. If a tunnel is lost during
 /// cutover the active marker chooses the last safe writer on the next dial.
@@ -240,6 +328,7 @@ fn work(snapshot: &Snapshot, raw: &serde_json::Value) -> Option<bool> {
     Some(false)
 }
 struct Observation {
+    matching: bool,
     version: String,
     busy: Option<bool>,
     atomic: bool,
@@ -252,6 +341,7 @@ async fn observe(c: &mut Client) -> Result<Observation> {
     let raw: serde_json::Value = serde_json::from_str(&line)?;
     let r: Reply = serde_json::from_str(&line)?;
     ensure!(r.error.is_empty(), "{}", r.error);
+    let matching = matches_build(&r);
     let snapshot = r.snapshot.context("No full Host snapshot")?;
     let atomic = r.capabilities.iter().any(|v| v == "upgrade-shutdown-v1");
     // Only audited v4 releases have a known idle-only legacy Shutdown.
@@ -262,6 +352,7 @@ async fn observe(c: &mut Client) -> Result<Observation> {
         None
     };
     Ok(Observation {
+        matching,
         version: r.host_version,
         busy,
         atomic,
@@ -319,7 +410,9 @@ async fn inspect(update: bool) -> Result<RemoteStatus> {
     }
     ensure!(tag.unwrap().0 == version, "Managed Host identity mismatch");
     if !status.pending {
-        status.detail = if old == bin {
+        status.detail = if old == bin && !first.matching {
+            "Host build or capabilities differ; install a matched build on the target"
+        } else if old == bin {
             "Up to date"
         } else {
             "Keeping current Host; no downgrade"
@@ -372,7 +465,15 @@ async fn inspect(update: bool) -> Result<RemoteStatus> {
     }
     drop(c);
     writer_gone().await?;
-    let result = async { health(start(&bin).await?, &bin, PACKAGE).await }.await;
+    let result = async {
+        let current = health(start(&bin).await?, &bin, PACKAGE).await?;
+        ensure!(
+            current.matching,
+            "Unexpected remote build or capabilities after switch"
+        );
+        Ok::<_, anyhow::Error>(current)
+    }
+    .await;
     match result {
         Ok(current) => {
             status.updated = true;

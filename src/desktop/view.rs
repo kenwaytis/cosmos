@@ -193,7 +193,7 @@ impl Desk {
         )
         .relative()
         .when(!mini, |d| d.w_full().justify_start())
-        .when(self.updates.version.is_some(), |d| {
+        .when(self.update_notice(), |d| {
             d.child(
                 div()
                     .size(px(6.))
@@ -539,7 +539,7 @@ impl Desk {
                 tree = tree.child(
                     click(
                         ("remote-update", n),
-                        Do::Open(Menu::Settings(Page::Hosts)),
+                        Do::Open(Menu::Settings(Page::Updates)),
                         cx,
                     )
                     .px_2()

@@ -1,11 +1,65 @@
 use super::*;
 use anyhow::{Context as _, Result};
-use cosmos_agent::transport::{self, Client, Rejected};
+use cosmos_agent::transport::{self, Client};
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 #[path = "installer.rs"]
 mod installer;
 pub(super) use installer::run_helper;
+
+pub const BUILD: &str = env!("COSMOS_BUILD_ID");
+pub const PACKAGE: &str = env!("CARGO_PKG_VERSION");
+const REQUIRED: [&str; 3] = [
+    "personal-v1",
+    "project-directories-v2",
+    "upgrade-shutdown-v1",
+];
+
+// Only the live snapshot identifies the writer. A managed SSH relay may be
+// newer than the daemon it forwards to, even under the same package version.
+#[derive(Default)]
+pub struct Runtime {
+    pub version: String,
+    pub capabilities: Vec<String>,
+}
+impl Runtime {
+    pub fn field(&self, prefix: &str) -> Option<&str> {
+        self.capabilities
+            .iter()
+            .find_map(|v| v.strip_prefix(prefix))
+            .filter(|v| !v.is_empty())
+    }
+    pub fn missing(&self) -> impl Iterator<Item = &'static str> + '_ {
+        REQUIRED
+            .into_iter()
+            .filter(|key| !self.capabilities.iter().any(|v| v == key))
+    }
+    pub fn protocol_matches(&self) -> bool {
+        self.field("protocol:").and_then(|s| s.parse::<u32>().ok()) == Some(cosmos_agent::VERSION)
+    }
+    pub fn mismatch(&self) -> bool {
+        self.version != PACKAGE
+            || self.field("build:") != Some(BUILD)
+            || !self.protocol_matches()
+            || self.missing().next().is_some()
+    }
+    pub fn newer(&self) -> bool {
+        semver::Version::parse(&self.version).is_ok_and(|v| {
+            v.cmp_precedence(&semver::Version::parse(PACKAGE).unwrap())
+                .is_gt()
+        })
+    }
+}
+
+pub fn busy(s: &Snapshot) -> bool {
+    s.live.question.is_some()
+        || !s.queue.is_empty()
+        || s.sessions.iter().any(remote::active_session)
+        || s.tasks.iter().any(|t| !t.finished())
+        || s.agents
+            .iter()
+            .any(|a| !a.progress.is_empty() && !a.progress.starts_with("Error:"))
+}
 
 #[derive(Clone, Copy)]
 pub enum Action {
@@ -16,6 +70,7 @@ pub enum Action {
     Download,
     Cancel,
     Restart,
+    Local,
 }
 #[derive(Default)]
 pub struct State {
@@ -25,6 +80,9 @@ pub struct State {
     pub progress: Option<(u64, Option<u64>, f64)>,
     pub restarting: bool,
     pub error: String,
+    pub check_error: String,
+    pub local_error: String,
+    pub updating_local: bool,
     cancel: CancellationToken,
     stage: Option<installer::Stage>,
 }
@@ -39,7 +97,7 @@ impl State {
                     break;
                 }
                 cx.background_executor()
-                    .timer(Duration::from_secs(24 * 60 * 60))
+                    .timer(Duration::from_secs(60 * 60))
                     .await;
             }
         })
@@ -62,16 +120,17 @@ impl State {
     }
 }
 impl Desk {
-    // Keep progress/errors visible as the final group grows, without pulling
-    // someone back down after they scrolled away or switched settings tabs.
-    fn follow_updates(&self, cx: &Context<Self>) {
-        let scroll = &self.settings.scroll;
-        if self.menu == Menu::Settings(Page::General)
-            && self.settings.query.read(cx).value().is_empty()
-            && scroll.offset().y + scroll.max_offset().y <= px(1.)
-        {
-            scroll.scroll_to_bottom();
-        }
+    pub fn update_notice(&self) -> bool {
+        self.updates.version.is_some()
+            || !self.updates.error.is_empty()
+            || !self.updates.local_error.is_empty()
+            || self.machines.iter().enumerate().any(|(n, m)| {
+                !m.remote.removed
+                    && (n == 0 || self.remote_policy(n) != transport::UpdatePolicy::Manual)
+                    && ((m.online && m.runtime.mismatch())
+                        || m.remote.pending()
+                        || m.remote.rolled_back())
+            })
     }
     pub fn check_updates(&mut self, manual: bool, cx: &mut Context<Self>) {
         if (!manual && self.prefs.disable_update_checks)
@@ -81,16 +140,29 @@ impl Desk {
         {
             return;
         }
-        if manual {
-            self.updates.error.clear();
+        // Desktop's manual button must never trigger an SSH update. The live
+        // snapshot always refreshes identity, even with release checks off.
+        // Deployment and pending work have their own per-Host watcher.
+        if !manual {
+            for n in 1..self.hosts.len() {
+                let m = &self.machines[n];
+                if m.online
+                    && !m.remote.confirm
+                    && !m.remote.rolled_back()
+                    && !m.remote.pending()
+                    && self.remote_policy(n) != transport::UpdatePolicy::Manual
+                {
+                    self.check_remote(n, false);
+                }
+            }
         }
+        self.updates.check_error.clear();
         self.updates.checking = true;
         cx.notify();
         let job = self.pool.runtime.spawn(transport::available_update());
         cx.spawn(async move |this, cx| {
             let result = job.await.map_err(anyhow::Error::from).and_then(|r| r);
             let _ = this.update(cx, |d, cx| {
-                d.follow_updates(cx);
                 d.updates.checking = false;
                 match result {
                     Ok(version) => {
@@ -103,8 +175,7 @@ impl Desk {
                         d.prefs.last_update_check = Some(chrono::Local::now().timestamp());
                         d.save_prefs();
                     }
-                    Err(e) if manual => d.updates.error = format!("{e:#}"),
-                    Err(_) => (),
+                    Err(e) => d.updates.check_error = format!("{e:#}"),
                 }
                 cx.notify();
             });
@@ -114,9 +185,8 @@ impl Desk {
     pub fn upgrade(&mut self, action: Action, win: &mut Window, cx: &mut Context<Self>) {
         match action {
             Action::Open => {
-                if self.updates.version.is_some() {
-                    self.act(Do::Open(Menu::Settings(Page::General)), win, cx);
-                    self.settings.scroll.scroll_to_bottom();
+                if self.update_notice() {
+                    self.act(Do::Open(Menu::Settings(Page::Updates)), win, cx);
                 } else {
                     self.act(Do::Open(Menu::Settings(Page::Cosmos)), win, cx);
                 }
@@ -124,15 +194,15 @@ impl Desk {
             Action::Check => self.check_updates(true, cx),
             Action::Manual => cx.open_url("https://github.com/kenwaytis/cosmos/releases"),
             Action::Notes => {
-                if let Some(v) = &self.updates.version {
-                    cx.open_url(&format!(
-                        "https://github.com/kenwaytis/cosmos/releases/tag/v{v}"
-                    ));
-                }
+                let v = self.updates.version.as_deref().unwrap_or(PACKAGE);
+                cx.open_url(&format!(
+                    "https://github.com/kenwaytis/cosmos/releases/tag/v{v}"
+                ));
             }
             Action::Cancel => self.updates.cancel.cancel(),
             Action::Download => self.download_update(cx),
-            Action::Restart => self.restart_update(Vec::new(), win, cx),
+            Action::Restart => self.restart_update(win, cx),
+            Action::Local => self.update_local(cx),
         }
     }
     fn download_update(&mut self, cx: &mut Context<Self>) {
@@ -143,7 +213,6 @@ impl Desk {
             return;
         }
         self.updates.error.clear();
-        self.follow_updates(cx);
         self.updates.progress = Some((0, None, 0.));
         self.updates.cancel = CancellationToken::new();
         let cancel = self.updates.cancel.clone();
@@ -177,7 +246,6 @@ impl Desk {
                     result = &mut job => break Some(result.map_err(anyhow::Error::from).and_then(|r|r)),
                     Ok(progress) = rx.recv(), if !rx.is_closed() => {
                         if this.update(cx, |d,cx| {
-                            d.follow_updates(cx);
                             d.updates.progress = Some(progress);
                             cx.notify();
                         }).is_err() {
@@ -188,7 +256,6 @@ impl Desk {
                 }
             };
             let _ = this.update(cx, |d, cx| {
-                d.follow_updates(cx);
                 d.updates.progress = None;
                 match result {
                     Some(Ok(stage)) => d.updates.stage = Some(stage),
@@ -199,8 +266,39 @@ impl Desk {
             });
         }).detach();
     }
-    fn restart_update(&mut self, confirmed: Vec<String>, win: &mut Window, cx: &mut Context<Self>) {
-        if !self.updates.ready() || self.updates.checking || self.updates.restarting {
+    fn update_local(&mut self, cx: &mut Context<Self>) {
+        let m = &self.machines[0];
+        if self.updates.restarting
+            || self.updates.updating_local
+            || (m.online && (busy(&m.data) || m.runtime.newer()))
+        {
+            return;
+        }
+        self.updates.updating_local = true;
+        self.updates.local_error.clear();
+        cx.notify();
+        let job = self.pool.runtime.spawn(transport::update_local());
+        cx.spawn(async move |this, cx| {
+            let result = job.await.map_err(anyhow::Error::from).and_then(|r| r);
+            let _ = this.update(cx, |d, cx| {
+                d.updates.updating_local = false;
+                match result {
+                    Ok(()) => {
+                        let _ = d.links[0].try_send(Intent::Reconnect);
+                    }
+                    Err(e) => d.updates.local_error = format!("{e:#}"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn restart_update(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+        if !self.updates.ready()
+            || self.updates.checking
+            || self.updates.restarting
+            || self.updates.updating_local
+        {
             return;
         }
         if self.save_draft.is_some() && !self.persist_blanks() {
@@ -209,16 +307,14 @@ impl Desk {
         self.updates.restarting = true;
         self.updates.error.clear();
         let job = self.pool.runtime.spawn(async move {
-            tokio::time::timeout(Duration::from_secs(20), stop_local(confirmed)).await?
+            tokio::time::timeout(Duration::from_secs(20), stop_local()).await?
         });
         cx.spawn_in(win, async move |this, cx| {
             let result = job.await.map_err(anyhow::Error::from).and_then(|r| r);
             let _ = cx.update(|win, cx| {
                 this.update(cx, |d, cx| {
-                    d.follow_updates(cx);
                     d.updates.restarting = false;
                     match result {
-                        Ok(ids) if !ids.is_empty() => d.confirm_stop(ids, win, cx),
                         Ok(_) => match d.updates.stage.take().unwrap().launch() {
                             Ok(()) => {
                                 d.links.clear();
@@ -234,68 +330,78 @@ impl Desk {
         })
         .detach();
     }
-    fn confirm_stop(&mut self, ids: Vec<String>, win: &mut Window, cx: &mut Context<Self>) {
-        self.updates.restarting = true;
-        let prompt = win.prompt(
-            PromptLevel::Warning,
-            &format!("{}: {}", tr("Running local tasks"), ids.len()),
-            Some(tr("Stopping tasks may lose unfinished work.")),
-            &[
-                PromptButton::Cancel(tr("Cancel").into()),
-                PromptButton::Other(tr("Stop tasks and update").into()),
-            ],
-            cx,
-        );
-        cx.spawn_in(win, async move |this, cx| {
-            let confirm = prompt.await == Ok(1);
-            let _ = cx.update(|win, cx| {
-                this.update(cx, |d, cx| {
-                    d.updates.restarting = false;
-                    if confirm {
-                        d.restart_update(ids, win, cx);
-                    }
-                    cx.notify();
-                })
-            });
-        })
-        .detach();
-    }
 }
 
 // Never use the selected workspace's route here: it may be an SSH connection.
-async fn stop_local(confirmed: Vec<String>) -> Result<Vec<String>> {
+// Recheck under the Host lock; a UI snapshot cannot authorize shutdown.
+async fn stop_local() -> Result<()> {
     let Some(mut client) = Client::local_for_update().await? else {
-        return Ok(vec![]);
+        return Ok(());
     };
-    let snapshot = client
-        .call(Request::sync(""))
-        .await?
-        .snapshot
-        .context("Missing Host snapshot")?;
-    let running: Vec<_> = snapshot
-        .sessions
-        .into_iter()
-        .filter(|s| s.state == "running")
-        .map(|s| s.id)
-        .collect();
-    if running.iter().any(|id| !confirmed.contains(id)) {
-        return Ok(running);
-    }
-    for id in running {
-        if let Err(e) = client.call(Request::Stop { id }).await
-            && !e.is::<Rejected>()
-        {
-            return Err(e);
+    let reply = client.call(Request::sync("")).await?;
+    let snapshot = reply.snapshot.context("Missing Host snapshot")?;
+    anyhow::ensure!(!busy(&snapshot), "Waiting for local tasks");
+    anyhow::ensure!(
+        reply
+            .capabilities
+            .iter()
+            .any(|v| v == "upgrade-shutdown-v1"),
+        "Update local Host"
+    );
+    client.call(Request::UpgradeShutdown).await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BUILD, PACKAGE, REQUIRED, Runtime, Session, Snapshot, busy};
+
+    fn current() -> Runtime {
+        let mut capabilities: Vec<_> = REQUIRED.map(String::from).into();
+        capabilities.push(format!("build:{BUILD}"));
+        capabilities.push(format!("protocol:{}", cosmos_agent::VERSION));
+        Runtime {
+            version: PACKAGE.into(),
+            capabilities,
         }
     }
-    // Shutdown is the final idle-only gate, including tasks started after confirmation.
-    loop {
-        match client.call(Request::Shutdown).await {
-            Ok(_) => return Ok(vec![]),
-            Err(e) if e.is::<Rejected>() && !confirmed.is_empty() => {
-                tokio::time::sleep(Duration::from_millis(200)).await
-            }
-            Err(e) => return Err(e),
-        }
+
+    #[test]
+    fn matching_package_alone_does_not_identify_the_running_host() {
+        let mut r = current();
+        assert!(!r.mismatch());
+        r.capabilities.retain(|v| !v.starts_with("build:"));
+        assert!(r.mismatch());
+        r.capabilities.push("build:old".into());
+        assert!(r.mismatch());
+        let mut r = current();
+        r.capabilities.retain(|v| v != "project-directories-v2");
+        assert!(r.mismatch());
+        assert_eq!(r.missing().collect::<Vec<_>>(), ["project-directories-v2"]);
+        let mut r = current();
+        r.capabilities.retain(|v| !v.starts_with("protocol:"));
+        r.capabilities.push("protocol:0".into());
+        assert!(r.mismatch());
+        assert!(!r.protocol_matches());
+        let mut r = current();
+        r.version = "999.0.0".into();
+        assert!(r.mismatch() && r.newer());
+        assert!(Runtime::default().mismatch());
+    }
+
+    #[test]
+    fn defer_local_update_while_other_sessions_have_work() {
+        let mut s = Snapshot::default();
+        assert!(!busy(&s));
+        s.sessions.push(Session {
+            state: "idle".into(),
+            queued: 1,
+            ..Default::default()
+        });
+        assert!(busy(&s));
+        s.sessions[0].queued = 0;
+        assert!(!busy(&s));
+        s.sessions[0].state = "waiting".into();
+        assert!(busy(&s));
     }
 }

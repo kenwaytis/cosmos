@@ -11,6 +11,8 @@ mod appearance;
 mod model_center;
 #[path = "remote_view.rs"]
 mod remote_view;
+#[path = "update_view.rs"]
+mod update_view;
 
 const MODEL_FILTERS: [&str; 5] = ["All models", "Favorites", "Enabled", "Hidden", "Disabled"];
 fn stack() -> Div {
@@ -268,21 +270,36 @@ impl Desk {
         use updates::Action as A;
         let p = cx.ink();
         let u = &self.updates;
-        let mut g = Group::new(Page::General, "Version & updates", q);
+        let mut g = Group::new(Page::Updates, "Cosmos Desktop", q);
         if !g.matches(&[
+            "Version & updates",
             "Current version",
             "Check for updates",
-            "Automatically check for updates",
+            "Build",
+            "Restart and update",
             "Update now",
             "Release notes",
         ]) {
             return g;
         }
-        let mut current = stack().flex_1().gap_1().child(text(format!(
-            "{}  v{}",
-            tr("Current version"),
-            env!("CARGO_PKG_VERSION")
-        )));
+        let mut current = stack()
+            .flex_1()
+            .gap_1()
+            .child(text(format!(
+                "{}  v{}",
+                tr("Current version"),
+                updates::PACKAGE
+            )))
+            .child(label(
+                format!(
+                    "{} {} · {} {}",
+                    tr("Build"),
+                    updates::BUILD,
+                    tr("Protocol"),
+                    cosmos_agent::VERSION
+                ),
+                p.foreground.secondary,
+            ));
         if let Some(t) = self
             .prefs
             .last_update_check
@@ -296,6 +313,15 @@ impl Desk {
                 ),
                 p.foreground.secondary,
             ));
+        }
+        if u.version.is_none() {
+            current = current.child(row().child(action(
+                "current-notes",
+                "Release notes",
+                Do::Upgrade(A::Notes),
+                p,
+                cx,
+            )));
         }
         g.push(
             line()
@@ -311,27 +337,6 @@ impl Desk {
                         cx,
                     ))
                 }),
-        );
-        g.push(
-            line()
-                .py_3()
-                .child(
-                    stack()
-                        .flex_1()
-                        .gap_1()
-                        .child(text(tr("Automatically check for updates")))
-                        .child(label(
-                            tr("On startup and every 24 hours"),
-                            p.foreground.secondary,
-                        )),
-                )
-                .child(toggle(
-                    "auto-update",
-                    !self.prefs.disable_update_checks,
-                    Setting::AutoUpdates,
-                    p,
-                    cx,
-                )),
         );
         if let Some(v) = &u.version {
             let mut status = line().child(
@@ -381,6 +386,11 @@ impl Desk {
                 ));
             } else if u.restarting {
                 status = status.child(heading("Preparing update…", p));
+            } else if u.ready() && u.updating_local {
+                status = status.child(heading("Updating local Host…", p));
+            } else if u.ready() && self.machines[0].online && updates::busy(&self.machines[0].data)
+            {
+                status = status.child(label(tr("Waiting for local tasks"), p.status.warning));
             } else if !u.checking {
                 let (title, a) = if u.ready() {
                     ("Restart and update", A::Restart)
@@ -401,8 +411,21 @@ impl Desk {
                         cx,
                     )))),
             );
-        } else if u.checked && !u.checking && u.error.is_empty() {
+        } else if u.checked && !u.checking && u.error.is_empty() && u.check_error.is_empty() {
             g.push(label(tr("Up to date"), p.status.success).py_2());
+        }
+        if !u.check_error.is_empty() {
+            g.push(
+                label(
+                    format!(
+                        "{}: {}",
+                        tr("Check failed"),
+                        clip(&diagnostic(&u.check_error), 360)
+                    ),
+                    p.status.error,
+                )
+                .py_2(),
+            );
         }
         if !u.error.is_empty() {
             g.push(
@@ -410,7 +433,7 @@ impl Desk {
                     .py_2()
                     .gap_1()
                     .child(
-                        text(format!("{}: {}", tr("Update failed"), u.error))
+                        text(format!("{}: {}", tr("Update failed"), diagnostic(&u.error)))
                             .text_color(p.status.error),
                     )
                     .child(row().child(action(
@@ -422,6 +445,13 @@ impl Desk {
                     ))),
             );
         }
+        g.push(
+            label(
+                tr("Downloading does not interrupt tasks. Restart after local tasks finish."),
+                p.foreground.secondary,
+            )
+            .py_2(),
+        );
         g
     }
     fn general(&self, q: &str, cx: &Context<Self>) -> Vec<Div> {
@@ -482,7 +512,7 @@ impl Desk {
             &["Open folder location", "config"],
             command("open-folder", "Open folder location", Do::Config, p, cx),
         );
-        [workspace, conversation, data, self.version_group(q, cx)]
+        [workspace, conversation, data]
             .into_iter()
             .filter_map(|g| g.render(p))
             .collect()
@@ -561,6 +591,7 @@ impl Desk {
                 Page::Agents => I::Orbit,
                 Page::Hosts => I::Server,
                 Page::Keys => I::Keyboard,
+                Page::Updates => I::RefreshCw,
             };
             let active = selected && page == category;
             nav = nav.child(
@@ -594,7 +625,10 @@ impl Desk {
                                 })
                                 .child(glyph(ic, 16.)),
                         )
-                        .child(text(tr(category.title())).flex_1()),
+                        .child(text(tr(category.title())).flex_1())
+                        .when(category == Page::Updates && self.update_notice(), |d| {
+                            d.child(dot(p.status.success))
+                        }),
                     ),
             );
         }
@@ -644,6 +678,7 @@ impl Desk {
                 }
                 let groups = match category {
                     Page::General => self.general(&q, cx),
+                    Page::Updates => self.update_groups(&q, cx),
                     Page::Appearance => self.appearance(&q, cx),
                     Page::Models => self.models(&q, cx),
                     Page::Agents => self.agents(&q, cx),

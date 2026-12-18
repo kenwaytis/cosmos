@@ -1,5 +1,9 @@
 # What has been exercised
 
+## 0.9.3 · Shared Host lifecycle
+
+On Linux run `bash tests/host_lifecycle.sh /path/to/new/cosmos /path/to/v0.9.1/cosmos` with separately built binaries. The test uses disposable profiles, races both launch paths, checks the atomic busy gate, corrupts only a staged fixture and restarts through the original bridge. `tests/host.rs` exercises real personal-chat directory calls against a fixture model. `tests/remote_host.rs` covers two concurrent managers, paused queues and preflight failure. Desktop tests check same-version build drift, missing capabilities and deferred restarts. A source fingerprint identifies source revisions, not compiler options or trust; verify the package checksum independently.
+
 ## 0.9.2 · Curated memory
 
 Synthetic Chinese project statements exercise multi-node evidence, restatements, incremental additions, corrections to a single clause, and vetoed conflicts. The review responses are fixtures, not measurements of any live model’s accuracy. Loopback Host tests cover consent revocation, compare-and-save, manual edits/deletions and restart. Remote workspace identity checks use synthetic receipts, not an SSH connection. See [memory behavior and costs](recollection.md).

@@ -473,7 +473,9 @@ impl Desk {
                 );
                 if let Some(n) = active {
                     remote.push(self.directory_settings(n, cx));
-                    remote.push(self.remote_panel(n, cx));
+                    if q.is_empty() {
+                        remote.push(self.remote_panel(n, cx));
+                    }
                 }
                 if let Some(n) = active
                     && !self.machines[n].error.is_empty()

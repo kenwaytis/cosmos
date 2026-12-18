@@ -59,8 +59,10 @@ impl Desk {
             ));
         }
         let status = state.notice(policy).unwrap_or_else(|| {
-            if state.checking || state.initial() {
+            if state.checking || (state.initial() && !self.prefs.disable_update_checks) {
                 "Checking for updates…"
+            } else if state.initial() {
+                "Manual"
             } else if external {
                 "Externally managed Host"
             } else if state
@@ -69,6 +71,10 @@ impl Desk {
                 .is_some_and(|s| s.detail == "Keeping current Host; no downgrade")
             {
                 "Keeping current Host; no downgrade"
+            } else if !machine.online {
+                "Offline"
+            } else if machine.runtime.mismatch() {
+                "Host version or protocol mismatch; check execution permissions and build"
             } else if state.status.as_ref().is_some_and(|s| s.updated) {
                 "Remote Host updated"
             } else {
@@ -79,7 +85,7 @@ impl Desk {
             p.status.error
         } else if state.checking {
             p.status.info
-        } else if state.pending() {
+        } else if state.pending() || (machine.online && machine.runtime.mismatch()) {
             p.status.warning
         } else {
             p.foreground.secondary
@@ -95,7 +101,10 @@ impl Desk {
                 )
             })
             .child(label(tr(status), tint));
-        if let Some(s) = &state.status {
+        if let Some(s) = &state.status
+            && !matches!(self.menu, Menu::Settings(Page::Updates))
+            && self.settings.query.read(cx).value().is_empty()
+        {
             let mut version = s.version.clone();
             if state.pending() && !s.target.is_empty() && s.target != s.version {
                 version.push_str(&format!(" → {}", s.target));
@@ -127,7 +136,9 @@ impl Desk {
             && s.detail != status
             && !matches!(
                 s.detail.as_str(),
-                "Host update available" | "User-managed Host; no automatic replacement"
+                "Up to date"
+                    | "Host update available"
+                    | "User-managed Host; no automatic replacement"
             )
         {
             panel = panel.child(label(
@@ -189,7 +200,7 @@ impl Desk {
                     p,
                     cx,
                 ));
-        } else if !state.checking && state.error.is_empty() {
+        } else if !state.checking && state.error.is_empty() && state.idle_update() {
             controls = controls.child(command(
                 ("remote-now", n),
                 "Update now",

@@ -130,6 +130,7 @@ enum Do {
 }
 #[derive(Default)]
 struct Machine {
+    runtime: updates::Runtime,
     remote: remote::State,
     image_connection: media::Connection,
     data: Snapshot,
@@ -727,7 +728,7 @@ impl Desk {
         let _ = self.links[self.host].try_send(Intent::Call(req));
     }
     fn apply(&mut self, n: usize, change: Update, win: &mut Window, cx: &mut Context<Self>) {
-        let initial_check = matches!(&change, Update::Sync(_) | Update::Offline(_))
+        let initial_check = matches!(&change, Update::Sync(..) | Update::Offline(_))
             && self.machines[n].remote.initial();
         match change {
             Update::Remote(result) => self.remote_result(n, result),
@@ -742,7 +743,8 @@ impl Desk {
                 m.stage = stage;
                 m.error.clear();
             }
-            Update::Sync(d) => {
+            Update::Sync(d, runtime) => {
+                self.machines[n].runtime = runtime;
                 let mut d = *d;
                 let prev = &mut self.machines[n];
                 if !self.hosts[n].ssh.is_empty() {
@@ -1115,7 +1117,7 @@ impl Desk {
                 }
             }
         }
-        if initial_check {
+        if initial_check && !self.prefs.disable_update_checks {
             self.check_remote(n, false);
         }
         cx.notify();
@@ -1132,8 +1134,7 @@ impl Desk {
         if matches!(action, Do::Open(_) | Do::Select(..)) && theme::current_preview(cx).is_some() {
             theme::preview(None, cx);
         }
-        if matches!(self.menu, Menu::Settings(Page::Hosts))
-            && matches!(action, Do::Open(_) | Do::Select(..))
+        if matches!(self.menu, Menu::Settings(_)) && matches!(action, Do::Open(_) | Do::Select(..))
         {
             for machine in &mut self.machines {
                 machine.remote.confirm = false;

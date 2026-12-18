@@ -15,10 +15,11 @@ pub(crate) enum Page {
     Models,
     Agents,
     Hosts,
+    Updates,
     Keys,
 }
 impl Page {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Cosmos,
         Self::Memory,
         Self::Context,
@@ -29,6 +30,7 @@ impl Page {
         Self::Usage,
         Self::Appearance,
         Self::General,
+        Self::Updates,
         Self::Keys,
     ];
     pub fn personal(self) -> bool {
@@ -52,6 +54,7 @@ impl Page {
             Self::Usage => "Usage",
             Self::Delegation => "Delegation policy",
             Self::General => "General",
+            Self::Updates => "Updates",
             Self::Appearance => "Appearance",
             Self::Agents => "Agent management",
             Self::Models => "Model center",

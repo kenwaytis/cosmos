@@ -52,4 +52,7 @@ mod host;
 #[cfg(any(target_os = "linux", windows))]
 pub use host::run_manager;
 #[cfg(any(target_os = "linux", windows))]
-pub(super) use host::{managed_socket, record_writer};
+pub(super) use host::{
+    check_floor, managed_socket, record_writer, recovery_peer, restore, stage_local, switch_lock,
+    writer_gone,
+};

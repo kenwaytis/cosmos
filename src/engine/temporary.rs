@@ -210,6 +210,10 @@ mod tests {
         files: &[Attachment],
         mut complete: impl FnMut(Value) -> Result<Entry>,
     ) -> Result<Reply> {
+        // Independent simulated chats run in one test process. Do not race
+        // their scripted successes against the global reader admission cap.
+        static SIMULATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _turn = SIMULATION.lock().await;
         converse(m, nonce, messages, files, |body| {
             std::future::ready(complete(body))
         })

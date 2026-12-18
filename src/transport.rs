@@ -81,6 +81,8 @@ async fn serve_one(socket: Stream, engine: Engine) -> Result<()> {
         if reply.snapshot.is_some() {
             reply.host_version = release::PACKAGE.into();
             reply.capabilities = vec![
+                concat!("build:", env!("COSMOS_BUILD_ID")).into(),
+                format!("protocol:{VERSION}"),
                 "personal-v1".into(),
                 "project-directories-v2".into(),
                 "upgrade-shutdown-v1".into(),
@@ -134,15 +136,113 @@ pub fn isolate_stdio() {
         }
     }
 }
-fn launch() -> Result<()> {
-    #[cfg(windows)]
-    isolate_stdio();
-    let bin = std::env::current_exe()?.with_file_name(if cfg!(windows) {
+pub const BUILD_INFO: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    " build:",
+    env!("COSMOS_BUILD_ID")
+);
+fn matches_build(r: &Reply) -> bool {
+    r.host_version == release::PACKAGE
+        && [
+            concat!("build:", env!("COSMOS_BUILD_ID")),
+            "project-directories-v2",
+            "upgrade-shutdown-v1",
+            "personal-v1",
+            &format!("protocol:{VERSION}"),
+        ]
+        .iter()
+        .all(|key| r.capabilities.iter().any(|c| c == key))
+}
+fn sibling() -> Result<PathBuf> {
+    Ok(std::env::current_exe()?.with_file_name(if cfg!(windows) {
         "cosmos.exe"
     } else {
         "cosmos"
-    });
-    launch_binary(&bin)
+    }))
+}
+/// A local socket is the authority, never an SSH hostname or machine label.
+/// The atomic shutdown request is sent over the same stream we inspected.
+pub async fn update_local() -> Result<()> {
+    timeout(Duration::from_secs(30), switch_local())
+        .await
+        .context("Local Host update timed out; reconnect and check the running version")?
+}
+async fn switch_local() -> Result<()> {
+    init()?;
+    #[cfg(any(target_os = "linux", windows))]
+    let _lock = manager::switch_lock().await?;
+    Config::load()?;
+    let bin = sibling()?;
+    let info = Command::new(&bin)
+        .arg("build-info")
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await?;
+    ensure!(
+        info.status.success() && String::from_utf8_lossy(&info.stdout).trim() == BUILD_INFO,
+        "Install matching Desktop and CLI builds before restarting the Host"
+    );
+    #[cfg(any(target_os = "linux", windows))]
+    {
+        manager::check_floor()?;
+        manager::stage_local(&bin)?;
+    }
+    #[cfg(any(target_os = "linux", windows))]
+    let mut recovery = None;
+    if let Ok(name) = endpoint()
+        && let Ok(s) = Stream::connect(name).await
+    {
+        #[cfg(any(target_os = "linux", windows))]
+        let old = manager::recovery_peer(&s);
+        let mut c = Client::from_local(s);
+        let r = c.call(Request::sync("")).await?;
+        ensure!(
+            r.snapshot.is_some() && r.capabilities.iter().any(|v| v == "upgrade-shutdown-v1"),
+            "Cannot verify idle-only shutdown; stop this legacy Host manually when idle"
+        );
+        ensure!(
+            !r.host_version
+                .parse::<semver::Version>()?
+                .cmp_precedence(&release::PACKAGE.parse()?)
+                .is_gt(),
+            "Refusing local Host downgrade"
+        );
+        if matches_build(&r) {
+            return Ok(());
+        }
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            recovery = old.map(|bin| (bin, r.host_version));
+        }
+        c.call(Request::UpgradeShutdown)
+            .await
+            .context("Could not restart Host; wait for pending work to finish and retry")?;
+    }
+    #[cfg(any(target_os = "linux", windows))]
+    manager::writer_gone().await?;
+    #[cfg(not(any(target_os = "linux", windows)))]
+    sleep(Duration::from_millis(300)).await;
+    let result = async {
+        let mut c = Client::from_local(start_local().await?);
+        let r = c.call(Request::sync("")).await?;
+        ensure!(
+            matches_build(&r),
+            "Another Host won startup; check running version and retry when idle"
+        );
+        Ok::<_, anyhow::Error>(())
+    }
+    .await;
+    #[cfg(any(target_os = "linux", windows))]
+    if let Err(error) = &result
+        && let Some((old, version)) = recovery
+    {
+        match manager::restore(&old, &version).await {
+            Ok(()) => anyhow::bail!("Update failed; previous Host restored: {error:#}"),
+            Err(e) => anyhow::bail!("{error:#}; could not safely restore the previous Host: {e:#}"),
+        }
+    }
+    result
 }
 fn launch_binary(bin: &std::path::Path) -> Result<()> {
     let log = fs::OpenOptions::new()
@@ -188,8 +288,22 @@ async fn local() -> Result<Stream> {
     {
         return Ok(s);
     }
+    #[cfg(any(target_os = "linux", windows))]
+    let _lock = manager::switch_lock().await?;
+    start_local().await
+}
+async fn start_local() -> Result<Stream> {
+    if let Ok(name) = endpoint()
+        && let Ok(s) = Stream::connect(name).await
+    {
+        return Ok(s);
+    }
     Config::load()?;
-    launch()?;
+    #[cfg(any(target_os = "linux", windows))]
+    manager::check_floor()?;
+    #[cfg(windows)]
+    isolate_stdio();
+    launch_binary(&sibling()?)?;
     for _ in 0..80 {
         sleep(Duration::from_millis(50)).await;
         if let Ok(name) = endpoint()

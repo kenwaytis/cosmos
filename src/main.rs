@@ -63,6 +63,10 @@ enum Cmd {
     PeerTool,
     /// Check GitHub for a newer compatible release without installing it.
     Updates,
+    /// Restart an idle local Host using the installed CLI build.
+    UpdateHost,
+    #[command(hide = true)]
+    BuildInfo,
     Agents,
     /// Manage one Host's CLI. Use `agents` to inspect all discovered sources.
     Agent {
@@ -418,6 +422,19 @@ async fn execute(args: Args) -> Result<()> {
         Cmd::ManagedConnect => return bridge(true).await,
         #[cfg(any(target_os = "linux", windows))]
         Cmd::HostManager { update } => return run_manager(update).await,
+        Cmd::BuildInfo => {
+            println!("{}", BUILD_INFO);
+            return Ok(());
+        }
+        Cmd::UpdateHost => {
+            ensure!(
+                args.host == "local",
+                "update-host is local only; use remote --update for SSH"
+            );
+            update_local().await?;
+            println!("Local Host: {BUILD_INFO}");
+            return Ok(());
+        }
         Cmd::Updates => {
             let update = available_update().await?;
             if args.json {

@@ -1108,3 +1108,17 @@ Allow access|允许访问|允許存取|アクセスを許可
 Allow browsing, searching, creating and connecting projects in this directory and its subdirectories until revoked.|允许在此目录及其子目录中浏览、查找、创建和接入项目，直到撤销授权。|允許在此目錄及其子目錄中瀏覽、尋找、建立和接入專案，直到撤銷授權。|このディレクトリと配下の閲覧・検索・プロジェクト作成と接続を取り消すまで許可します。
 Clear|清除|清除|クリア
 Target|目标|目標|対象
+Updates|更新|更新|アップデート
+Build|构建|建置|ビルド
+On startup and every hour|启动时及每小时|啟動時及每小時|起動時と1時間ごと
+Downloading does not interrupt tasks. Restart after local tasks finish.|下载不会中断任务。请等本机任务完成后再重启。|下載不會中斷工作。請等本機工作完成後再重新啟動。|ダウンロードはタスクを中断しません。ローカルのタスク完了後に再起動してください。
+Host updates restart the Host and disconnect clients. Wait for tasks to finish before updating.|更新会重启 Host 并断开客户端连接。请等任务完成后再更新。|更新會重新啟動 Host 並中斷用戶端連線。請等工作完成後再更新。|更新すると Host が再起動し、クライアントが切断されます。タスクの完了を待ってください。
+Running version|运行版本|執行版本|実行中のバージョン
+Version mismatch|版本不一致|版本不一致|バージョンが異なります
+Build mismatch|构建不一致|建置不一致|ビルドが異なります
+Missing capabilities|缺少能力|缺少功能|不足している機能
+Updating local Host…|正在更新本机 Host…|正在更新本機 Host…|ローカル Host を更新中…
+Waiting for local tasks|等待本机任务完成|等待本機工作完成|ローカルタスクの完了待ち
+Update local Host|更新本机 Host|更新本機 Host|ローカル Host を更新
+Check failed|检查失败|檢查失敗|確認に失敗しました
+Desktop|桌面端|桌面端|デスクトップ

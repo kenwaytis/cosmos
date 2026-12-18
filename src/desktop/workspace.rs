@@ -1007,6 +1007,8 @@ impl Desk {
             }
         }
         for (i, (icon, text, action)) in choices.into_iter().enumerate() {
+            let notice =
+                matches!(action, Do::Upgrade(updates::Action::Open)) && self.update_notice();
             content = content.child(
                 click(("option", i), action, cx)
                     .px_3()
@@ -1020,7 +1022,8 @@ impl Desk {
                         tr(&text).to_string()
                     } else {
                         text
-                    })),
+                    }))
+                    .when(notice, |d| d.child(dot(p.status.success))),
             );
         }
         div()

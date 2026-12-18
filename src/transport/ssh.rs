@@ -87,27 +87,52 @@ impl Client {
         Self::connect_with(h, |_| {}).await
     }
     pub async fn connect_with(h: &Host, progress: impl Fn(&'static str)) -> Result<Self> {
-        if h.ssh.is_empty() {
-            return Ok(Self::from_local(local().await?));
-        }
-        let mut client = Self::open(h, &progress, "relay").await?;
-        progress(HANDSHAKE);
+        let mut client = if h.ssh.is_empty() {
+            Self::from_local(local().await?)
+        } else {
+            let c = Self::open(h, &progress, "relay").await?;
+            progress(HANDSHAKE);
+            c
+        };
         // The relay can be newer than the daemon. A valid v4 Sync round trip,
         // not package equality or a relay banner, establishes compatibility.
         let reply = timeout(Duration::from_secs(25), client.call(Request::sync("")))
-            .await.context("Remote Host handshake timed out")?
-            .with_context(|| format!("Remote Host handshake failed (protocol {VERSION}); check remote Host management"))?;
+            .await
+            .context("Host handshake timed out")?
+            .with_context(|| {
+                format!("Host handshake failed (protocol {VERSION}); check Host management")
+            })?;
         ensure!(
             reply.snapshot.is_some(),
             "Missing Host snapshot during handshake"
         );
         let version =
-            semver::Version::parse(&reply.host_version).context("Unknown remote Host version")?;
-        client.attachment_instance = reply
-            .capabilities
-            .iter()
-            .find(|c| c.starts_with("attachment-v1:"))
-            .cloned();
+            semver::Version::parse(&reply.host_version).context("Unknown Host version")?;
+        if !matches_build(&reply) {
+            eprintln!(
+                "Cosmos: {} Host v{} differs from {BUILD_INFO} ({}); check Settings → Updates{}",
+                if h.ssh.is_empty() { "local" } else { "SSH" },
+                reply.host_version,
+                reply
+                    .capabilities
+                    .iter()
+                    .find(|v| v.starts_with("build:"))
+                    .map(String::as_str)
+                    .unwrap_or("unknown build"),
+                if h.ssh.is_empty() {
+                    " or run cosmos update-host"
+                } else {
+                    ""
+                }
+            );
+        }
+        if !h.ssh.is_empty() {
+            client.attachment_instance = reply
+                .capabilities
+                .iter()
+                .find(|c| c.starts_with("attachment-v1:"))
+                .cloned();
+        }
         client.directories = reply
             .capabilities
             .iter()
@@ -116,7 +141,7 @@ impl Client {
             reply.capabilities.iter().any(|c| c == "personal-v1") || reply.host_version == "0.8.0";
         ensure!(
             version >= semver::Version::new(0, 7, 2),
-            "Unsupported remote Host v{version}"
+            "Unsupported Host v{version}"
         );
         Ok(client)
     }

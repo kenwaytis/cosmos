@@ -1,6 +1,6 @@
 # Cosmos 使用指南
 
-**v0.9.2 · 精选长期记忆与附件**。旧版自动 Decisions 不迁移；升级前备份。活动面板与聊天卡片按回执独立计时，可确认异常提醒、分页查看历史。点击“已知悉”不代表问题已解决。[NixOS 使用说明](https://github.com/kenwaytis/cosmos/blob/v0.9.2/docs/nixos.md)。点左上角 Cosmos 继续对话，也可以直接点击项目旁的 **+** 开始编码。[多执行器与互联](runtime.md) · [本地项目右侧栏](#本地项目右侧边栏)。升级前请在各端用旧版停止空闲 Host，备份整个资料目录。
+**v0.9.3 · Host 更新与项目目录授权**。旧版自动 Decisions 不迁移；升级前备份。活动面板与聊天卡片按回执独立计时，可确认异常提醒、分页查看历史。点击“已知悉”不代表问题已解决。[NixOS 使用说明](https://github.com/kenwaytis/cosmos/blob/v0.9.3/docs/nixos.md)。点左上角 Cosmos 继续对话，也可以直接点击项目旁的 **+** 开始编码。[多执行器与互联](runtime.md) · [本地项目右侧栏](#本地项目右侧边栏)。升级前请在各端用旧版停止空闲 Host，备份整个资料目录。
 
 ## Cosmos 与个人对话
 
@@ -42,11 +42,11 @@ Cosmos 把会话留在项目所在的机器上。窗口与 CLI 都只是客户�
 
 ## 第一次运行
 
-[下载 Cosmos v0.9.2](https://github.com/kenwaytis/cosmos/releases/tag/v0.9.2) · [SHA256 校验值](https://github.com/kenwaytis/cosmos/releases/download/v0.9.2/SHA256SUMS) · [图片输入截图](https://github.com/kenwaytis/cosmos/blob/v0.9.2/docs/image-session.png)
+[下载 Cosmos v0.9.3](https://github.com/kenwaytis/cosmos/releases/tag/v0.9.3) · [SHA256 校验值](https://github.com/kenwaytis/cosmos/releases/download/v0.9.3/SHA256SUMS) · [图片输入截图](https://github.com/kenwaytis/cosmos/blob/v0.9.3/docs/image-session.png)
 
 Windows x64 包含桌面端、命令行和主机。Linux x86-64 GNU 包含桌面端；x86-64 和 ARM64 的 musl 包只包含命令行与无界面主机。请只在可信项目中使用，工具执行命令和写入文件前不会请求确认。
 
-1. Windows 推荐运行 `cosmos-windows-x64-setup.exe`，默认装到当前用户的 `%LOCALAPPDATA%\Programs\Cosmos`，可修改目录。默认创建开始菜单快捷方式，桌面图标和用户 PATH 可选，重开终端后生效。从 Windows 设置卸载只移除软件，不清理资料或项目。也可使用 ZIP：便携包解压到普通目录，保持 `cosmos.exe` 和 `cosmos-desktop.exe` 在一起。双击后者。源码构建见 [README](https://github.com/kenwaytis/cosmos/tree/v0.9.2#build)。
+1. Windows 推荐运行 `cosmos-windows-x64-setup.exe`，默认装到当前用户的 `%LOCALAPPDATA%\Programs\Cosmos`，可修改目录。默认创建开始菜单快捷方式，桌面图标和用户 PATH 可选，重开终端后生效。从 Windows 设置卸载只移除软件，不清理资料或项目。也可使用 ZIP：便携包解压到普通目录，保持 `cosmos.exe` 和 `cosmos-desktop.exe` 在一起。双击后者。源码构建见 [README](https://github.com/kenwaytis/cosmos/tree/v0.9.3#build)。
 2. 从左下角打开 **设置 → 模型中心**，先选本机或 SSH 主机，切到 **渠道与账号**。如需尝试实验性的 OpenAI 登录（Windows 下已用真实会话验证推理和工具调用，未实测令牌续期、撤销或套餐限额），点击 **使用 OpenAI 继续**，在系统浏览器中选择正确的账号和工作区，批准 Cosmos。回到桌面，点 **模型 → 新会话默认模型 → 切换**。从账号实际可用的模型中选择。OpenAI API Key、OpenAI 订阅和 DeepSeek API 分开计费，不会互相替代。
 3. 要使用 DeepSeek 或让其他模型联网，请在同一主机的 DeepSeek 输入框保存密钥。即时生效。**移除密钥** 后若主机仍有 `DEEPSEEK_API_KEY`，会回退到环境变量。选择 **刷新模型** 可重新发现账号能力；目录基于实际账号，不会把随包元数据当作授权。若登录后尚未授予订阅权限，点账号旁的 **授权使用订阅**。收到订阅限额错误后会暂停该账号的新请求，确认限制解除后点 **刷新模型** 再继续。用量与限额会打开 [OpenAI 用量](https://chatgpt.com/settings/usage)，请确认浏览器里的账号。
 4. **打开文件夹**，选择可信的项目目录，确认输入框下的模型，再发送「这个项目的测试在哪里，如何运行？请不要修改文件。」若已有会话，请直接在输入框下改模型，修改默认值不会覆盖已有会话。输入 `!git status --short` 只在主机执行，不自动送入模型。Shift + Enter 换行。
@@ -54,7 +54,7 @@ Windows x64 包含桌面端、命令行和主机。Linux x86-64 GNU 包含桌面
 
 无需 API Key 也可以试用命令行：将解压目录加入 `PATH`，在可信工作目录执行 `cosmos new .`，将返回的会话 ID 替换到 `cosmos shell ID 'echo hello'` 与 `cosmos watch ID` 中，依次执行即可查看输出。
 
-[查看 0.2.0 会话时间线截图](https://github.com/kenwaytis/cosmos/blob/v0.9.2/docs/timeline.png)：智能体复现 UTF-16 索引错误，修改代码并重新运行测试。
+[查看 0.2.0 会话时间线截图](https://github.com/kenwaytis/cosmos/blob/v0.9.3/docs/timeline.png)：智能体复现 UTF-16 索引错误，修改代码并重新运行测试。
 
 ### 本地项目右侧边栏
 
@@ -122,11 +122,15 @@ extra = { temperature = 0.2, max_tokens = 8192 }
 
 ## 版本与更新
 
-桌面端默认在启动时和运行期间每隔 24 小时通过 GitHub Releases 检查一次更新，不会自动下载。发现新版本后，左下角「设置」旁会出现绿点，点击整行即可直达**设置 → 常规 → 版本与更新**。这里可以关闭自动检查、手动检查或查看更新日志。
+桌面端默认在启动时和运行期间每小时通过 GitHub Releases 检查一次更新，不会自动下载。发现新版本后，左下角「设置」旁会出现绿点，点击整行即可直达**设置 → 更新**。这里可以关闭自动检查、手动检查或查看更新日志。
 
 1. 点击「立即更新」开始下载，关闭设置面板不影响下载。校验 `SHA256SUMS` 通过后才能安装。没有安装目录写权限时，请使用「手动下载」。
-2. 保存未发送的内容后点击「重启并更新」。有运行中的本地任务时，可以取消并等待任务完成，或确认停止任务后更新。取消重启不会丢弃本次运行中已下载的更新。
+2. 保存未发送的内容后点击「重启并更新」。本机有任务时会延后，请先完成任务再重试；不会自动取消任务。
 3. Windows 安装版由安装程序完成升级，便携版、Linux x86-64 GNU 和 macOS Apple silicon 替换本地桌面端及配套 CLI/Host。不会批量连接或停止远程主机；受管 SSH Host 在下次连接时按需升级。
+
+**旧 SSH 桥抢先启动本机 Host 时**：即使桌面已更新，实际提供工具的进程仍可能是 0.9.1。保存草稿、等各客户端的运行、排队、暂停和委派任务结束，备份完整 `COSMOS_HOME`。安装同一包的桌面端与 CLI，在「设置 → 更新」核对「本机」一栏，点击「更新本机 Host」；也可在同一用户、同一资料目录下直接运行新版 `~/.local/bin/cosmos update-host`。不要加 `-H`。成功后客户端会断开，重连并确认运行版本、构建和目录能力；如有待处理工作先处理再重试。更早且无原子空闲检查的 Host 需要先用原版客户端安全退出。
+
+Linux 和 Windows 在打开日志前将本机程序按 SHA-256 保存到私有资料目录 `hosts/<架构>`，与托管桥共用重启标记；需要额外磁盘空间和可执行权限。即使 0.9.1 托管桥下次先连接，也会按新标记启动。无需手改 `active`，不要强杀进程。切换失败请核对 `daemon.log` 和磁盘；新写入者已经获准打开日志后不自动降级，回退须同时恢复备份。真正的 SSH 目标不随本机按钮更新；按目标检查策略，自管程序或同版本不同构建无法安全排序时在目标机执行上述步骤。构建号是源码指纹，不是二进制签名。
 
 `cosmos updates` 仅主动查询，不自动安装。稳定版只发现稳定版，预发行版还可发现同一主、次、补丁版本的后续候选。
 
@@ -162,7 +166,7 @@ extra = { temperature = 0.2, max_tokens = 8192 }
 
 ## 对话树
 
-[查看原生分支时间轴截图](https://github.com/kenwaytis/cosmos/blob/v0.9.2/docs/conversation-tree.png)
+[查看原生分支时间轴截图](https://github.com/kenwaytis/cosmos/blob/v0.9.3/docs/conversation-tree.png)
 
 - 在会话中按 **Ctrl/⌘ + T** 或点顶部的分叉图标。按写入顺序查看分支，橙色路径指向 Head，浅色底表示正在预览。点击顶部 Head 可定位，Esc 返回聊天。
 - 点击「展开过程」查看工具调用与结果；收起时仍保留失败、分叉点、已命名节点和路径终点。点「全部节点」依次筛选分叉点、失败和已命名节点。搜索框可输入预览文本、名称或 `#编号`。长消息全文请用全局搜索。

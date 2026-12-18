@@ -538,7 +538,11 @@ impl Desk {
                 .child(
                     self.button("chat-actions", I::Ellipsis, "", Do::Open(Menu::Actions), cx)
                         .size(px(32.))
-                        .rounded_full(),
+                        .rounded_full()
+                        .relative()
+                        .when(self.update_notice(), |d| {
+                            d.child(dot(p.status.success).absolute().top(px(3.)).right(px(3.)))
+                        }),
                 );
         }
         head = head.child(

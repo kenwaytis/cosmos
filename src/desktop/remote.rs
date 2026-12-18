@@ -70,11 +70,15 @@ impl State {
             _ => "Host update available",
         })
     }
-    fn idle_update(&self) -> bool {
-        self.pending() && self.status.as_ref().is_some_and(|s| s.busy == Some(false))
+    pub fn idle_update(&self) -> bool {
+        self.pending()
+            && self
+                .status
+                .as_ref()
+                .is_some_and(|s| s.compatible && s.busy == Some(false))
     }
     fn begin(&mut self, now: bool, policy: UpdatePolicy) -> bool {
-        if self.checking || self.removed || (now && !(self.confirm && self.pending())) {
+        if self.checking || self.removed || (now && !(self.confirm && self.idle_update())) {
             return false;
         }
         self.confirm = false;
@@ -105,7 +109,10 @@ pub fn watch(cx: &mut Context<Desk>) {
                     for n in 0..desk.hosts.len() {
                         let state = &desk.machines[n].remote;
                         // Let initial SSH deployment finish first. Never invalidate a visible risk prompt.
-                        if state.poll() && desk.check_remote(n, false) {
+                        if !desk.prefs.disable_update_checks
+                            && state.poll()
+                            && desk.check_remote(n, false)
+                        {
                             cx.notify();
                         }
                     }
@@ -132,7 +139,11 @@ impl Desk {
         if host.ssh.is_empty() || !host.binary.is_empty() {
             return false;
         }
-        let policy = self.remote_policy(n);
+        let policy = if self.prefs.disable_update_checks && !now {
+            UpdatePolicy::Manual
+        } else {
+            self.remote_policy(n)
+        };
         if !self.machines[n].remote.begin(now, policy) {
             return false;
         }
@@ -165,7 +176,11 @@ impl Desk {
                     state.tasks = false;
                 }
                 state.error.clear();
-                if !applied && state.idle_update() && self.remote_policy(n) == UpdatePolicy::Auto {
+                if !self.prefs.disable_update_checks
+                    && !applied
+                    && state.idle_update()
+                    && self.remote_policy(n) == UpdatePolicy::Auto
+                {
                     self.check_remote(n, false);
                 }
             }
@@ -180,7 +195,7 @@ impl Desk {
         match action {
             Action::Tasks => state.tasks = !state.tasks,
             Action::Cancel => state.confirm = false,
-            Action::Prompt if !state.checking && state.pending() => state.confirm = true,
+            Action::Prompt if !state.checking && state.idle_update() => state.confirm = true,
             Action::Confirm => {
                 self.check_remote(n, true);
             }
@@ -320,6 +335,10 @@ mod tests {
         assert!(!state.updating);
         state.checking = false;
         state.confirm = true;
+        assert!(!state.begin(true, Ask));
+        state.status.as_mut().unwrap().busy = Some(true);
+        assert!(!state.begin(true, Ask));
+        state.status.as_mut().unwrap().busy = Some(false);
         state.status.as_mut().unwrap().managed = false;
         assert!(!state.begin(true, Ask));
         assert!(!state.pending());
