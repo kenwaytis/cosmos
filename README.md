@@ -31,7 +31,7 @@ Packages are unsigned. Compare `sha256sum` (Linux), `shasum -a 256` (macOS) or `
 > **Use a trusted project and a non-privileged account.** “Read-only” is an instruction, not a sandbox. Agents and extensions can read and write files and run commands without confirmation. Use OS-level restrictions if you need enforced isolation.
 
 1. **Open Cosmos.** Run Windows Setup or extract a desktop archive. Keep both executables together and launch `cosmos-desktop` (`cosmos-desktop.exe` on Windows). New profiles open the **global conversation** in the personal project. Subsequent launches resume the last session by default.
-2. **Connect a chat model.** Set up a local Host provider in **Settings → Model center → Providers**. Enter credentials there, never in chat. Check the model before sending. API usage is billed separately from subscriptions. [Account options](#models-and-accounts)
+2. **Connect a chat model.** Set up a local Host provider in **Settings → Model center → Channels & models → Connect provider**. Enter credentials there, never in chat. Check the model before sending. API usage is billed separately from subscriptions. [Account options](#models-and-accounts)
 3. **Send the request above.** Replace Atlas with your project name. If it’s unknown or ambiguous, give the Host and absolute path. Review any directory search or registration request in chat. You don’t need to grant full directory access.
 4. **Check the answer.** Look for prerequisites, a startup command and evidence such as a README section or package script. If they disagree, ask *“Which command does CI actually use? Cite the workflow file, without running it.”* Open the delegation event to inspect the project session, or track tasks under **Cosmos → Activity** on the right.
 

@@ -64,6 +64,8 @@ pub fn busy(s: &Snapshot) -> bool {
 #[derive(Clone, Copy)]
 pub enum Action {
     Open,
+    BuildInfo,
+    Tasks,
     Check,
     Notes,
     Manual,
@@ -77,6 +79,8 @@ pub struct State {
     pub version: Option<String>,
     pub checking: bool,
     pub checked: bool,
+    pub build_info: bool,
+    pub show_tasks: bool,
     pub progress: Option<(u64, Option<u64>, f64)>,
     pub restarting: bool,
     pub error: String,
@@ -191,6 +195,8 @@ impl Desk {
                     self.act(Do::Open(Menu::Settings(Page::Cosmos)), win, cx);
                 }
             }
+            Action::BuildInfo => self.updates.build_info = !self.updates.build_info,
+            Action::Tasks => self.updates.show_tasks = !self.updates.show_tasks,
             Action::Check => self.check_updates(true, cx),
             Action::Manual => cx.open_url("https://github.com/kenwaytis/cosmos/releases"),
             Action::Notes => {
@@ -201,8 +207,34 @@ impl Desk {
             }
             Action::Cancel => self.updates.cancel.cancel(),
             Action::Download => self.download_update(cx),
-            Action::Restart => self.restart_update(win, cx),
-            Action::Local => self.update_local(cx),
+            Action::Restart | Action::Local => {
+                let desktop = matches!(action, Action::Restart);
+                let version = self.updates.version.clone();
+                let reply = win.prompt(
+                    PromptLevel::Warning,
+                    tr(if desktop {"Restart and update"} else {"Update local Host"}),
+                    Some(tr(if desktop {
+                        "The desktop and local Host will restart. Other clients connected to this Host will disconnect."
+                    } else {
+                        "The local Host will restart and disconnect its clients. SSH Hosts are not affected."
+                    })),
+                    &[PromptButton::ok(tr("Confirm update")), PromptButton::cancel(tr("Cancel"))], cx,
+                );
+                cx.spawn_in(win, async move |this, cx| {
+                    if let Ok(0) = reply.await {
+                        let _ = cx.update(|win, cx| {
+                            this.update(cx, |desk, cx| {
+                                if !desktop {
+                                    desk.update_local(cx);
+                                } else if desk.updates.version == version {
+                                    desk.restart_update(win, cx);
+                                }
+                            })
+                        });
+                    }
+                })
+                .detach();
+            }
         }
     }
     fn download_update(&mut self, cx: &mut Context<Self>) {

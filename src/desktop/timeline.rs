@@ -184,6 +184,9 @@ pub struct Timeline {
     tail: Option<usize>,
     cards: HashMap<i64, Vec<Card>>,
     // The journal ordinal and slot survive draft hand-off and reused call IDs.
+    // Thought ranges grow at the end while streaming. Their start is stable,
+    // and in a separate namespace from tool slots in the same response.
+    pub thought_choices: HashMap<(usize, usize), bool>,
     pub tool_choices: HashMap<(usize, usize), bool>,
 }
 impl Timeline {
@@ -318,29 +321,29 @@ impl Timeline {
                 }
                 _ => false,
             };
-            if work {
-                let index = self.rows.len();
-                if let Some(Row {
+            let index = self.rows.len();
+            // A wait is part of the replaceable draft suffix, never a receipt.
+            // Keep standalone Host progress outside work (it may have details).
+            let wait = matches!(row.part, Part::Pending)
+                && (s.live.text.is_empty() || s.live.draft.is_some());
+            if (work || wait)
+                && let Some(Row {
                     part: Part::Work(group),
                     ..
                 }) = self.rows.last_mut()
-                    && (if wake {
-                        group[0].entry(s).is_some_and(|e| e.kind == "wake")
-                    } else {
-                        // Never replace a settled tool disclosure with a streaming
-                        // thought (or vice versa). Adjacent calls still share one row.
-                        matches!(row.part, Part::Tool { .. })
-                            && matches!(group[0].part, Part::Tool { .. })
-                    })
-                {
-                    group.push(row);
-                    dirty = dirty.min(index - 1);
+                && (if wake {
+                    group[0].entry(s).is_some_and(|e| e.kind == "wake")
                 } else {
-                    self.rows.push(Row {
-                        source,
-                        part: Part::Work(vec![row]),
-                    });
-                }
+                    !matches!(row.part, Part::Body(_)) && !matches!(group[0].part, Part::Body(_))
+                })
+            {
+                group.push(row);
+                dirty = dirty.min(index - 1);
+            } else if work {
+                self.rows.push(Row {
+                    source,
+                    part: Part::Work(vec![row]),
+                });
             } else {
                 if entry.is_some_and(|e| e.kind == "user") {
                     self.users.push(self.rows.len());
@@ -506,6 +509,7 @@ impl Timeline {
                 continue;
             }
             let before = self.rows.len();
+            let mut empty_thought = false;
             if matches!(e.kind.as_str(), "assistant" | "summary" | "partial") {
                 for block in parts(e) {
                     let part = match block {
@@ -514,9 +518,13 @@ impl Timeline {
                             if e.data["reasoning"]
                                 .as_str()
                                 .and_then(|t| t.get(r.clone()))
-                                .is_some() =>
+                                .is_some_and(|text| !text.trim().is_empty()) =>
                         {
                             Part::Thought(r)
+                        }
+                        Block::Thought(_) => {
+                            empty_thought = true;
+                            continue;
                         }
                         Block::Call(slot) if e.data["calls"][slot].is_object() => {
                             let call = &e.data["calls"][slot];
@@ -547,6 +555,13 @@ impl Timeline {
                 }
             }
             if self.rows.len() == before {
+                if source < self.committed
+                    && e.kind == "assistant"
+                    && e.text.is_empty()
+                    && empty_thought
+                {
+                    continue;
+                }
                 let part = if source == self.committed && e.text.is_empty() {
                     Part::Pending
                 } else {
@@ -567,6 +582,35 @@ impl Timeline {
             });
         }
         let mut first = dirty.min(self.project_chat(s, first));
+        // The Host clears live tools before publishing the next draft. Bridge
+        // that frame so auto-open work doesn't fold and immediately reopen.
+        if s.live.draft.is_none()
+            && s.live.question.is_none()
+            && s.live.tools.is_empty()
+            && s.live.action.is_empty()
+            && let Some(Row {
+                part: Part::Work(group),
+                ..
+            }) = self.rows.last_mut()
+            && let Some(last) = group.last()
+            && matches!(
+                last.part,
+                Part::Tool {
+                    result: Some(_),
+                    ..
+                }
+            )
+            && last.entry(s).is_some_and(|e| e.kind == "assistant")
+            && s.sessions
+                .iter()
+                .any(|v| v.id == s.id && v.state == "running")
+        {
+            group.push(Row {
+                source: self.committed,
+                part: Part::Pending,
+            });
+            first = first.min(self.rows.len() - 1);
+        }
         self.index_messages(s, first);
         // The old tail loses its bottom inset on append.
         if self.rows.len() != old_len {
@@ -598,6 +642,22 @@ impl Timeline {
         })
     }
 
+    pub fn step_phase(&self, row: &Row, s: &Snapshot, running: bool) -> Phase {
+        match row.part {
+            Part::Tool { .. } => self.row_tool(row, s, running).phase,
+            // A thought finishes as soon as another block arrives, even if
+            // the response hasn't been committed yet.
+            Part::Thought(_)
+                if row.source == s.entries.len()
+                    && !matches!(self.rows.last(),
+                Some(Row {part: Part::Work(group), ..}) if group.last() == Some(row)) =>
+            {
+                Phase::Done
+            }
+            _ => row.phase(s),
+        }
+    }
+
     pub fn work_active(&self, i: usize, s: &Snapshot, running: bool) -> bool {
         let Some(Row {
             part: Part::Work(group),
@@ -608,13 +668,9 @@ impl Timeline {
         };
         running
             && s.live.question.is_none()
-            && group.iter().any(|r| match r.part {
-                Part::Tool { .. } => matches!(
-                    self.row_tool(r, s, true).phase,
-                    Phase::Active | Phase::Waiting
-                ),
-                Part::Thought(_) => r.source == s.entries.len() && i + 1 == self.rows.len(),
-                _ => false,
+            && group.iter().rev().any(|r| {
+                !matches!(r.part, Part::Body(_))
+                    && matches!(self.step_phase(r, s, true), Phase::Active | Phase::Waiting)
             })
     }
 
@@ -880,7 +936,7 @@ mod tests {
         assert_eq!(draft_rows, t.rows);
         assert_eq!(t.update(&s), 0);
         assert_eq!(call(&t, &s, 1, 0, true).output, Some("first"));
-        assert_eq!(call(&t, &s, 3, 1, true).output, Some("second"));
+        assert_eq!(call(&t, &s, 1, 1, true).output, Some("second"));
         let result = |id: &str, seq| Entry {
             id: seq,
             kind: "tool".into(),
@@ -890,12 +946,12 @@ mod tests {
         s.entries.push(result("b", 83));
         s.live.tools.remove("b");
         t.update(&s);
-        assert_eq!(t.rows.len(), 5);
-        assert!(t.rows[3].matches(&s, 83));
+        assert_eq!(t.rows.len(), 3);
+        assert!(t.rows[1].matches(&s, 83));
         assert_eq!(call(&t, &s, 1, 0, true).phase, Phase::Active);
-        assert_eq!(call(&t, &s, 3, 1, true).phase, Phase::Done);
+        assert_eq!(call(&t, &s, 1, 1, true).phase, Phase::Done);
         assert!(t.intermediate(0, &s));
-        assert!(!t.intermediate(4, &s));
+        assert!(!t.intermediate(2, &s));
         s.entries.push(result("a", 95));
         s.live.tools.clear();
         t.update(&s);
@@ -904,10 +960,10 @@ mod tests {
         s.entries.push(reply);
         s.entries.push(result("a", 155));
         t.update(&s);
-        assert_eq!(t.rows.len(), 10);
-        assert!(t.rows[6].matches(&s, 155));
-        assert_eq!(call(&t, &s, 8, 1, true).phase, Phase::Waiting);
-        assert_eq!(call(&t, &s, 8, 1, false).phase, Phase::Unknown);
+        assert_eq!(t.rows.len(), 6);
+        assert!(t.rows[4].matches(&s, 155));
+        assert_eq!(call(&t, &s, 4, 1, true).phase, Phase::Waiting);
+        assert_eq!(call(&t, &s, 4, 1, false).phase, Phase::Unknown);
         assert!(!t.rows[1].matches(&s, 155));
         let mut replay = Timeline::default();
         replay.update(&s);
@@ -933,28 +989,94 @@ mod tests {
             },
         ]);
         t.update(&s);
-        let tool = t.rows[1].clone();
-        s.live.draft = Some(Entry {
-            kind: "assistant".into(),
-            data: json!({"reasoning":"x", "blocks":[Block::Thought(0..1)]}),
-            ..Default::default()
-        });
+        let steps = |t: &Timeline| {
+            assert_eq!(t.rows.len(), 2);
+            let Part::Work(g) = &t.rows[1].part else {
+                panic!()
+            };
+            g.clone()
+        };
+        let tool = steps(&t).remove(0);
+        for _ in 0..3 {
+            s.live.draft = Some(Entry {
+                kind: "assistant".into(),
+                data: json!({"reasoning":"  ", "blocks":[Block::Thought(0..2)]}),
+                ..Default::default()
+            });
+            assert_eq!(t.update(&s), 1);
+            assert_eq!(
+                steps(&t),
+                [
+                    tool.clone(),
+                    Row {
+                        source: 3,
+                        part: Part::Pending
+                    }
+                ]
+            );
+            assert!(t.work_active(1, &s, true));
+        }
+        let draft = s.live.draft.as_mut().unwrap();
+        draft.data = json!({"reasoning":"x", "blocks":[Block::Thought(0..1)]});
         t.update(&s);
-        assert_eq!(t.rows[1], tool);
-        assert!(!t.work_active(1, &s, true));
-        assert!(t.work_active(2, &s, true));
-        let thought = t.rows[2].clone();
+        let thought = steps(&t).remove(1);
+        assert_eq!(t.step_phase(&thought, &s, true), Phase::Active);
+        t.thought_choices.insert((3, 0), true);
         let draft = s.live.draft.as_mut().unwrap();
         draft.data["blocks"] = json!([Block::Thought(0..1), Block::Call(0)]);
         draft.data["calls"] = json!([{"id":"b","name":"edit"}]);
         t.update(&s);
-        assert_eq!(t.rows[2], thought);
-        assert!(!t.work_active(2, &s, true));
-        assert!(t.work_active(3, &s, true));
+        let g = steps(&t);
+        assert_eq!(g.len(), 3);
+        assert_eq!(g[..2], [tool, thought]);
+        assert_eq!(t.step_phase(&g[1], &s, true), Phase::Done);
+        assert_eq!(t.step_phase(&g[2], &s, true), Phase::Active);
         s.entries.push(s.live.draft.take().unwrap());
         t.update(&s);
-        assert_eq!(t.rows[1], tool);
-        assert_eq!(t.rows[2], thought);
+        assert_eq!(steps(&t), g);
+        assert_eq!(t.thought_choices.get(&(3, 0)), Some(&true));
+        assert!(t.tool_choices.is_empty());
+    }
+
+    #[test]
+    fn timeline_wait_bridges_result_before_draft_and_never_enters_history() {
+        let mut s = personal();
+        s.sessions[0].state = "running".into();
+        let mut t = Timeline::default();
+        s.entries.push(Entry {
+            kind: "assistant".into(),
+            data: json!({"blocks":[Block::Call(0)],"calls":[{"name":"read","id":"a"}]}),
+            ..Default::default()
+        });
+        t.update(&s);
+        assert!(t.default_open(1, &s, true));
+        s.entries.push(Entry {
+            kind: "tool".into(),
+            data: json!({"id":"a"}),
+            ..Default::default()
+        });
+        for _ in 0..2 {
+            assert_eq!(t.update(&s), 1);
+            assert!(t.default_open(1, &s, true));
+            assert!(
+                matches!(&t.rows[1].part, Part::Work(g) if g.len()==2 && g[1].part==Part::Pending)
+            );
+            s.live.draft = Some(Entry::default());
+        }
+        s.live.draft = None;
+        s.sessions[0].state = "idle".into();
+        s.entries.push(Entry {
+            kind: "assistant".into(),
+            data: json!({"reasoning":"  ","blocks":[Block::Thought(0..2)]}),
+            ..Default::default()
+        });
+        t.update(&s);
+        assert_eq!(t.rows.len(), 2);
+        assert!(matches!(&t.rows[1].part, Part::Work(g) if g.len()==1));
+        assert!(!t.default_open(1, &s, true));
+        let mut replay = Timeline::default();
+        replay.update(&s);
+        assert_eq!(t.rows, replay.rows);
     }
 
     #[test]
@@ -1277,6 +1399,12 @@ mod tests {
         let mut t = Timeline::default();
         s.entries.extend([call(2, "read"), result(4)]);
         t.update(&s);
+        s.live.action = "Thinking".into();
+        assert_eq!(t.update(&s), 1);
+        assert!(
+            matches!(&t.rows[1].part, Part::Work(g) if g.len()==2 && g[1].part == Part::Pending)
+        );
+        s.live.action.clear();
         for _ in 0..3 {
             s.live.draft = Some(call(5, "discover"));
             assert_eq!(t.update(&s), 1);
@@ -1368,24 +1496,24 @@ mod tests {
         });
         t.update(&s);
         assert!(matches!(&t.rows[1].part,Part::Work(g) if matches!(g[0].part,Part::Thought(_))));
-        let Part::Work(group) = &t.rows[2].part else {
+        let Part::Work(group) = &t.rows[1].part else {
             panic!()
         };
-        assert_eq!(group.len(), 1);
-        assert!(t.rows[2].matches(&s, 55));
-        assert_eq!(t.row_tool(&group[0], &s, true).output, Some("output"));
-        assert!(!t.default_open(2, &s, true));
-        assert_eq!(t.question_row(&s, 42), Some(3));
-        assert!(t.default_open(3, &s, false));
-        assert_eq!(t.rows[4].part, Part::Body(0..2));
+        assert_eq!(group.len(), 2);
+        assert!(t.rows[1].matches(&s, 55));
+        assert_eq!(t.row_tool(&group[1], &s, true).output, Some("output"));
+        assert!(!t.default_open(1, &s, true));
+        assert_eq!(t.question_row(&s, 42), Some(2));
+        assert!(t.default_open(2, &s, false));
+        assert_eq!(t.rows[3].part, Part::Body(0..2));
         assert_eq!(t.unread, Some(1));
         s.entries.push(Entry {
             id: 80,
             kind: "user".into(),
             ..Default::default()
         });
-        assert_eq!(t.update(&s), 4); // remove previous bottom padding
-        assert_eq!(t.users, [0, 5]);
+        assert_eq!(t.update(&s), 3); // remove previous bottom padding
+        assert_eq!(t.users, [0, 4]);
         let mut replay = Timeline {
             read_head: Some(999),
             ..Default::default()

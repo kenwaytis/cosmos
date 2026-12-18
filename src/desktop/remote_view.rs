@@ -9,7 +9,7 @@ impl Desk {
         let state = &machine.remote;
         let policy = self.remote_policy(n);
         let do_it = |a| Do::Remote(n, a);
-        let mut panel = stack().pb_3().gap_1();
+        let mut panel = stack().pb_3().gap_2();
         if !self.hosts[n].binary.is_empty() {
             return panel.child(label(tr("Externally managed Host"), p.foreground.secondary));
         }
@@ -49,14 +49,16 @@ impl Desk {
             };
         }
         if !external {
-            panel = panel.child(modes).child(label(
-                tr(match policy {
-                    UpdatePolicy::Auto => "Update automatically when the Host is idle.",
-                    UpdatePolicy::Ask => "Notify me in the sidebar and wait for approval.",
-                    UpdatePolicy::Manual => "Only show available updates here.",
-                }),
-                p.foreground.secondary,
-            ));
+            panel = panel
+                .child(modes.border_t_1().border_color(p.border.default).pt_2())
+                .child(label(
+                    tr(match policy {
+                        UpdatePolicy::Auto => "Update automatically when the Host is idle.",
+                        UpdatePolicy::Ask => "Notify me in the sidebar and wait for approval.",
+                        UpdatePolicy::Manual => "Only show available updates here.",
+                    }),
+                    p.foreground.secondary,
+                ));
         }
         let status = state.notice(policy).unwrap_or_else(|| {
             if state.checking || (state.initial() && !self.prefs.disable_update_checks) {
@@ -91,6 +93,9 @@ impl Desk {
             p.foreground.secondary
         };
         let mut info = line()
+            .border_t_1()
+            .border_color(p.border.default)
+            .pt_2()
             .flex_wrap()
             .gap_2()
             .when(state.checking, |d| {

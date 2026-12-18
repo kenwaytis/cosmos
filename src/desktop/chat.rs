@@ -174,6 +174,75 @@ fn spacing(previous: &Row, current: &Row, s: &Snapshot) -> f32 {
     }
 }
 
+fn thought_preview(text: &str) -> String {
+    let mut line = single_line(text.trim_start());
+    if let Some((end, _)) = line.char_indices().nth(24) {
+        line.truncate(end);
+        line.push('…');
+    }
+    line
+}
+
+fn work_name(name: &str) -> &str {
+    match name {
+        "discover" | "list_sessions" => tr("Check workspaces"),
+        "read_session" => tr("Read session"),
+        "start_session" => tr("Delegate work"),
+        "send_message" => tr("Coordinate work"),
+        "emit_chat" => tr("Send"),
+        name => tool_name(name).1,
+    }
+}
+
+fn waiting_label(s: &Snapshot) -> String {
+    let action = &s.live.action;
+    single_line(tr(if action.is_empty() {
+        "Thinking"
+    } else if action.contains("  ") {
+        "Preparing tools"
+    } else {
+        action
+    }))
+}
+
+fn step_count(group: &[Row], active: bool, phase: impl Fn(&Row) -> Phase) -> usize {
+    group
+        .iter()
+        .filter(|r| {
+            matches!(r.part, Part::Thought(_) | Part::Tool { .. })
+                && (!active || matches!(phase(r), Phase::Done | Phase::Failed | Phase::Cancelled))
+        })
+        .count()
+}
+
+fn elapsed(ms: u64) -> String {
+    crate::formatter::duration(ms.saturating_mul(1000))
+}
+
+// The response timestamp is the request start. Only infer an interval for
+// a leading thought when its following call has a measured execution time.
+fn thought_duration(group: &[Row], sub: usize, s: &Snapshot) -> Option<u64> {
+    let r = &group[sub];
+    let next = group.get(sub + 1)?;
+    let Part::Tool {
+        result: Some(result),
+        ..
+    } = next.part
+    else {
+        return None;
+    };
+    if next.source != r.source || sub > 0 && group[sub - 1].source == r.source {
+        return None;
+    }
+    let start = s.entries.get(r.source)?.at;
+    let end = &s.entries[result];
+    let ms = end
+        .at
+        .checked_sub(end.data["ms"].as_i64()?)?
+        .checked_sub(start)?;
+    (start > 0 && ms > 0).then_some(ms as u64)
+}
+
 // Use journal time and measured tool latency, not the wall clock at replay.
 fn work_duration(group: &[Row], s: &Snapshot) -> Option<u64> {
     let mut start = i64::MAX;
@@ -357,16 +426,8 @@ impl Desk {
                     });
                 item.child(card)
             }
-            Part::Pending => {
-                let action = &s.live.action;
-                let title = if action.is_empty() {
-                    tr("Thinking")
-                } else if action.contains("  ") {
-                    tr("Preparing tools")
-                } else {
-                    tr(action)
-                };
-                item.child(
+            Part::Pending => item
+                .child(
                     row()
                         .min_w_0()
                         .px(px(3.))
@@ -374,15 +435,14 @@ impl Desk {
                         .child(grow().child(self.activity_row(
                             ix,
                             I::Orbit,
-                            single_line(title),
+                            waiting_label(s),
                             Phase::Active,
                             cx,
                         ))),
                 )
                 .when(self.expanded(ix) && !s.live.text.is_empty(), |d| {
                     d.child(self.details(cx).child(text_block(&s.live.text)))
-                })
-            }
+                }),
             Part::Thought(_) => unreachable!("thought is projected as work"),
         };
         // Place the launch after its input's first work disclosure when available.
@@ -587,25 +647,10 @@ impl Desk {
             return self.report(item, ix, group, cx);
         }
         let running = self.running_chat();
-        let phase = |r: &Row| match r.part {
-            Part::Tool { .. } => self.timeline.row_tool(r, s, running).phase,
-            Part::Thought(_)
-                if self
-                    .timeline
-                    .rows
-                    .get(ix + 1)
-                    .is_some_and(|next| next.source == r.source) =>
-            {
-                Phase::Done
-            }
-            _ => r.phase(s),
-        };
         let active = self.timeline.work_active(ix, s, running);
-        // Pair an exceptional status with the actual failing call, not
-        // an unrelated later success in the same disclosure.
+        let phase = |r: &Row| self.timeline.step_phase(r, s, running);
         let focus = group
             .iter()
-            .filter(|r| matches!(r.part, Part::Tool { .. }))
             .max_by_key(|r| match phase(r) {
                 Phase::Active if active => 5,
                 Phase::Waiting if active => 4,
@@ -613,75 +658,74 @@ impl Desk {
                 Phase::Cancelled => 2,
                 Phase::Done => 0,
                 _ => 1,
-            });
-        let purpose = focus
-            .filter(|r| !active || matches!(phase(r), Phase::Waiting | Phase::Active))
-            .map(|r| {
-                let tool = self.timeline.row_tool(r, s, running);
-                if !tool.preview.is_empty() {
-                    tool.preview
-                } else {
-                    match tool.name {
-                        "discover" | "list_sessions" => tr("Check workspaces"),
-                        "read_session" => tr("Read session"),
-                        "start_session" => tr("Delegate work"),
-                        "send_message" => tr("Coordinate work"),
-                        "emit_chat" => tr("Send"),
-                        name => tool_name(name).1,
-                    }
-                }
             })
-            .unwrap_or_else(|| {
-                tr(if group.iter().any(|r| matches!(r.part, Part::Body(_))) {
-                    "Context summary"
+            .unwrap();
+        let purpose = || match &focus.part {
+            Part::Pending => waiting_label(s),
+            Part::Thought(_) => tr("Thinking").to_owned(),
+            Part::Tool { .. } => {
+                let tool = self.timeline.row_tool(focus, s, running);
+                if !tool.preview.is_empty() {
+                    tool.preview.to_owned()
                 } else {
-                    "Thinking"
-                })
-            });
+                    work_name(tool.name).to_owned()
+                }
+            }
+            _ => tr("Context summary").to_owned(),
+        };
         let (color, status) = if active {
-            (p.accent.text, String::new())
-        } else if group.iter().any(|r| phase(r) == Phase::Failed) {
-            (p.status.error, title(tr("Failed"), purpose))
-        } else if group.iter().any(|r| phase(r) == Phase::Cancelled) {
-            (p.foreground.muted, title(tr("Cancelled"), purpose))
-        } else if group.iter().any(|r| phase(r) != Phase::Done) {
-            (p.foreground.muted, title(tr("Result unknown"), purpose))
-        } else {
-            let duration = work_duration(group, s);
             (
-                p.foreground.secondary,
-                if matches!(group[0].part, Part::Thought(_)) {
-                    tr("Finished thinking").to_owned()
-                } else if group.len() == 1 && matches!(group[0].part, Part::Tool { .. }) {
-                    let tool = self.timeline.row_tool(&group[0], s, running);
-                    let elapsed =
-                        duration.map(|ms| crate::formatter::duration(ms.saturating_mul(1000)));
-                    title(
-                        tool_name(tool.name).1,
-                        elapsed.as_deref().unwrap_or_else(|| tr("Completed")),
-                    )
-                } else if let Some(ms) = duration {
-                    tr("Worked for {time}").replace(
-                        "{time}",
-                        &crate::formatter::duration(ms.saturating_mul(1000)),
-                    )
-                } else if matches!(group[0].part, Part::Body(_)) {
-                    tr("Context summary").to_owned()
+                p.accent.text,
+                if open {
+                    tr("Working on it").to_owned()
                 } else {
-                    tr("Completed").to_owned()
+                    purpose()
                 },
             )
+        } else {
+            match phase(focus) {
+                Phase::Failed => (p.status.error, title(tr("Failed"), &purpose())),
+                Phase::Cancelled => (p.foreground.muted, title(tr("Cancelled"), &purpose())),
+                Phase::Done => (
+                    p.foreground.secondary,
+                    if matches!(focus.part, Part::Body(_)) {
+                        tr("Context summary").to_owned()
+                    } else if let Some(ms) = work_duration(group, s) {
+                        tr("Worked for {time}").replace("{time}", &elapsed(ms))
+                    } else {
+                        tr("Completed").to_owned()
+                    },
+                ),
+                _ => (p.foreground.muted, title(tr("Result unknown"), &purpose())),
+            }
         };
+        let count = step_count(group, active, phase);
+        let mut meta = match (count, active) {
+            (0, _) => String::new(),
+            (1, true) => tr("1 step completed").to_owned(),
+            (1, false) => tr("1 step").to_owned(),
+            (_, true) => tr("{n} steps completed").replace("{n}", &count.to_string()),
+            (_, false) => tr("{n} steps").replace("{n}", &count.to_string()),
+        };
+        if active && let Some(ms) = work_duration(group, s) {
+            if !meta.is_empty() {
+                meta.push_str(" · ");
+            }
+            meta.push_str(&elapsed(ms));
+        }
         let pill = self
             .disclosure(ix, cx)
             .text_color(color)
             .hover(move |d| d.bg(p.interaction.hover))
             .child(self.work_avatar(active, cx))
-            .when_else(
-                active,
-                |d| d.child(self.sweep.purpose(purpose.to_owned())),
-                |d| d.child(div().min_w_0().truncate().child(status)),
-            )
+            .child(if active {
+                self.sweep.purpose(status)
+            } else {
+                div().min_w_0().truncate().child(status)
+            })
+            .when(!meta.is_empty(), |d| {
+                d.child(label(meta, p.foreground.secondary).min_w_0().truncate())
+            })
             .child(glyph(
                 if open {
                     I::ChevronDown
@@ -695,21 +739,38 @@ impl Desk {
             return item;
         }
         for (sub, r) in group.iter().enumerate() {
-            let details = match &r.part {
-                Part::Body(range) => {
-                    let e = r.entry(s).unwrap();
+            if let Part::Body(range) = &r.part {
+                let e = r.entry(s).unwrap();
+                item = item.child(
                     self.message(col().min_w_0(), ix, e, &e.text[range.clone()], cx)
-                }
+                        .id(format!("work-body-{ix}-{sub}"))
+                        .mt_2(),
+                );
+                continue;
+            }
+            let state = phase(r);
+            let live = active && matches!(state, Phase::Waiting | Phase::Active);
+            let thought = matches!(r.part, Part::Thought(_));
+            let (summary, time, key, expanded) = match &r.part {
                 Part::Thought(range) => {
                     let text =
                         &r.entry(s).unwrap().data["reasoning"].as_str().unwrap()[range.clone()];
-                    self.details(cx)
-                        .child(self.copy_header(ix, "thought", "Thinking", text, cx))
-                        .child(self.markdown(ix, &format!("work-thought-{sub}"), text, cx))
+                    let key = (r.source, range.start);
+                    let expanded = self
+                        .timeline
+                        .thought_choices
+                        .get(&key)
+                        .copied()
+                        .unwrap_or_default();
+                    (
+                        title(tr("Thinking"), &thought_preview(text)),
+                        thought_duration(group, sub, s),
+                        Some(key),
+                        expanded,
+                    )
                 }
                 Part::Tool { slot, .. } => {
                     let tool = self.timeline.row_tool(r, s, running);
-                    let (_, name) = tool_name(tool.name);
                     let key = (r.source, *slot);
                     let expanded = self
                         .timeline
@@ -717,60 +778,149 @@ impl Desk {
                         .get(&key)
                         .copied()
                         .unwrap_or(self.prefs.expand_tools);
-                    let status = tr(match tool.phase {
-                        Phase::Done => "Completed",
-                        Phase::Cancelled => "Cancelled",
-                        Phase::Failed => "Failed",
-                        Phase::Active if tool.preparing => "Preparing…",
-                        Phase::Active => "running",
-                        Phase::Waiting => "Waiting",
-                        Phase::Asking => "Awaiting reply",
-                        Phase::Unknown => "Result unknown",
-                    });
-                    let head = row()
-                        .id("tool-summary")
-                        .min_w_0()
-                        .gap_1()
-                        .rounded_md()
-                        .py_1()
-                        .cursor_pointer()
-                        .text_color(if tool.phase == Phase::Failed {
-                            p.status.error
-                        } else {
-                            p.foreground.secondary
-                        })
-                        .hover(move |d| d.bg(p.interaction.hover))
-                        .child(glyph(
-                            if expanded {
-                                I::ChevronDown
+                    (
+                        title(
+                            if tool.preparing && tool.name.is_empty() {
+                                tr("Preparing…")
                             } else {
-                                I::ChevronRight
+                                work_name(tool.name)
                             },
-                            12.,
-                        ))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(13.))
-                                .child(title(status, &title(name, tool.preview))),
-                        )
-                        .on_click(cx.listener(move |desk, _, _, cx| {
-                            desk.timeline.tool_choices.insert(key, !expanded);
-                            if !expanded {
-                                desk.list.pause_following_tail();
-                            }
-                            desk.list.remeasure_items(ix..ix + 1);
-                            cx.notify();
-                        }));
-                    col()
-                        .min_w_0()
-                        .child(head)
-                        .when(expanded, |d| d.child(self.tool_details(ix, r, tool, cx)))
+                            tool.preview,
+                        ),
+                        tool.ms.and_then(|ms| u64::try_from(ms).ok()),
+                        Some(key),
+                        expanded,
+                    )
                 }
+                Part::Pending => (waiting_label(s), None, None, false),
                 _ => unreachable!(),
             };
-            item = item.child(details.id(format!("work-body-{ix}-{sub}")).mt_2());
+            let (ink, summary) = match state {
+                Phase::Failed => (p.status.error, title(tr("Failed"), &summary)),
+                Phase::Cancelled => (p.foreground.muted, title(tr("Cancelled"), &summary)),
+                Phase::Unknown => (p.foreground.muted, title(tr("Result unknown"), &summary)),
+                _ if live => (p.accent.text, summary),
+                _ => (p.foreground.secondary, summary),
+            };
+            let marker = row()
+                .w(px(16.))
+                .flex_shrink_0()
+                .justify_center()
+                .text_color(if state == Phase::Done {
+                    p.status.success
+                } else {
+                    ink
+                })
+                .when_else(
+                    live,
+                    |d| d.child(dot(ink)),
+                    |d| {
+                        d.child(glyph(
+                            if state != Phase::Done {
+                                I::Minus
+                            } else if thought {
+                                I::Brain
+                            } else {
+                                I::Check
+                            },
+                            13.,
+                        ))
+                    },
+                );
+            let head = row()
+                .id("step")
+                .h(px(32.))
+                .flex_shrink_0()
+                .min_w_0()
+                .gap(px(8.))
+                .text_color(ink)
+                .child(marker)
+                .child(
+                    row()
+                        .min_w_0()
+                        .gap_1()
+                        .child(div().min_w_0().truncate().child(summary))
+                        .when(key.is_some(), |d| {
+                            d.child(glyph(
+                                if expanded {
+                                    I::ChevronDown
+                                } else {
+                                    I::ChevronRight
+                                },
+                                12.,
+                            ))
+                        }),
+                )
+                .child(grow())
+                .when_some(time, |d, ms| {
+                    d.child(label(elapsed(ms), p.foreground.secondary).flex_shrink_0())
+                })
+                .when_some(key, |d, key| {
+                    d.cursor_pointer()
+                        .rounded_md()
+                        .hover(move |d| d.bg(p.interaction.hover))
+                        .on_click(cx.listener(move |desk, _, _, cx| {
+                            let choices = if thought {
+                                &mut desk.timeline.thought_choices
+                            } else {
+                                &mut desk.timeline.tool_choices
+                            };
+                            choices.insert(key, !expanded);
+                            // Pin auto-open work when inspecting it. Remeasure from
+                            // the same absolute list anchor on both expand and fold.
+                            desk.toggled.insert(ix, true);
+                            desk.list.pause_following_tail();
+                            desk.list.remeasure_items(ix..ix + 1);
+                            cx.notify();
+                        }))
+                });
+            let mut step = col()
+                .relative()
+                .min_w_0()
+                .ml(px(24.))
+                .max_w(px(490.))
+                .text_size(px(13.))
+                .line_height(px(20.))
+                .text_color(p.foreground.secondary)
+                .when(sub + 1 < group.len() || expanded, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left(px(7.5))
+                            .top(px(25.))
+                            .bottom(if sub + 1 < group.len() {
+                                px(-7.)
+                            } else {
+                                px(0.)
+                            })
+                            .w(px(1.))
+                            .bg(p.border.default),
+                    )
+                })
+                .child(head);
+            if expanded {
+                step = match &r.part {
+                    Part::Thought(range) => {
+                        let text =
+                            &r.entry(s).unwrap().data["reasoning"].as_str().unwrap()[range.clone()];
+                        step.child(
+                            col()
+                                .min_w_0()
+                                .ml(px(24.))
+                                .child(self.markdown(ix, &format!("work-thought-{sub}"), text, cx))
+                                .child(self.copy_header(ix, "thought", "Thinking", text, cx)),
+                        )
+                    }
+                    Part::Tool { .. } => step.child(
+                        self.tool_details(ix, r, self.timeline.row_tool(r, s, running), cx)
+                            .ml(px(24.))
+                            .pl_0()
+                            .border_l_0(),
+                    ),
+                    _ => unreachable!(),
+                };
+            }
+            item = item.child(step.id(format!("work-body-{ix}-{sub}")));
         }
         item
     }
@@ -954,6 +1104,61 @@ impl Desk {
 mod tests {
     use super::{Local, quote, separator, wide};
     use chrono::TimeZone;
+
+    #[test]
+    fn timeline_preview_counts_unicode_characters_and_stays_single_line() {
+        use super::thought_preview;
+        let first = "想🌱".repeat(12);
+        assert_eq!(thought_preview(&first), first);
+        assert_eq!(thought_preview(&format!("{first}a")), format!("{first}…"));
+        assert_eq!(thought_preview(" \n 一  \t二 \n"), "一 二");
+    }
+
+    #[test]
+    fn timeline_replay_counts_three_completed_steps_and_skips_waits() {
+        use super::{Entry, Part, Phase, Row, Snapshot, step_count, thought_duration};
+        let tool = |source, result| Row {
+            source,
+            part: Part::Tool {
+                slot: 0,
+                result,
+                preview: String::new(),
+            },
+        };
+        let thought = |source| Row {
+            source,
+            part: Part::Thought(0..1),
+        };
+        let mut g = [thought(0), tool(0, Some(1)), thought(2), tool(2, None)];
+        let phase = |r: &Row| {
+            if matches!(r.part, Part::Tool { result: None, .. } | Part::Pending) {
+                Phase::Active
+            } else {
+                Phase::Done
+            }
+        };
+        assert_eq!(step_count(&g, true, phase), 3);
+        assert_eq!(step_count(&g, false, phase), 4);
+        let s = Snapshot {
+            entries: vec![
+                Entry {
+                    at: 1000,
+                    ..Default::default()
+                },
+                Entry {
+                    at: 8000,
+                    data: serde_json::json!({"ms":3000}),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(thought_duration(&g, 0, &s), Some(4000));
+        assert_eq!(thought_duration(&g, 2, &s), None);
+        g[3].part = Part::Pending;
+        assert_eq!(step_count(&g, true, phase), 3);
+        assert_eq!(step_count(&g, false, phase), 3);
+    }
 
     #[test]
     fn work_time_uses_journal_span_or_measured_latency_without_double_counting() {

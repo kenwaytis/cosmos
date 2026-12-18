@@ -86,6 +86,7 @@ pub(super) fn desktop_prefs(dir: &Path) -> Result<Prefs> {
     if !path.try_exists()? {
         return Ok(Prefs {
             right_open: true,
+            auto_expand_work: true,
             personal_tab: super::activity_tab(),
             ..Default::default()
         });
@@ -315,6 +316,7 @@ mod tests {
         let tmp = tempfile::tempdir()?;
         let p = super::desktop_prefs(tmp.path())?;
         assert!(p.right_open && !p.hide_sidebar && !p.personal_pinned);
+        assert!(p.auto_expand_work);
         assert_eq!(p.personal_tab, super::activity_tab());
         assert_eq!(p.startup, super::Startup::Resume);
         Ok(())

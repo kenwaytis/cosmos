@@ -389,16 +389,6 @@ impl Desk {
                     .when(self.accepts_files(), |d| {
                         d.child(self.button("attach", I::Plus, "", Do::Attach, cx))
                     })
-                    .when(!blank && !s.personal, |d| {
-                        d.child(self.button(
-                            "links",
-                            I::MessageSquare,
-                            "@",
-                            Do::Open(Menu::Links),
-                            cx,
-                        ))
-                    })
-                    .child(self.button("action", I::Command, "", Do::Open(Menu::Actions), cx))
                     .child(grow())
                     .when(
                         interactive && !self.editor.read(cx).value().is_empty() && !compact,
@@ -421,30 +411,7 @@ impl Desk {
                     .child(self.composer_action(s, cx)),
             );
         area = area.child(input);
-        if !blank && let Some(a) = self.data().agent(&s.model).filter(|a| a.id != "cell") {
-            let u = &s.usage;
-            let mut line = row()
-                .w_full()
-                .justify_center()
-                .gap_3()
-                .child(label(a.name.clone(), p.foreground.secondary));
-            if let Some(scope) = u["scope"].as_str() {
-                line = line.child(label(tr(scope).to_owned(), p.foreground.muted));
-            }
-            for (key, title) in [
-                ("input", "Input"),
-                ("output", "Output"),
-                ("cache", "Cache read"),
-            ] {
-                if let Some(n) = u[key].as_u64() {
-                    line = line.child(label(format!("{} {n}", tr(title)), p.foreground.secondary));
-                }
-            }
-            if a.id == "codex" {
-                line = line.child(self.bar.clone());
-            }
-            area = area.child(line.pb_2());
-        } else if !blank && !s.personal {
+        if !blank {
             area = area.child(self.bar.clone());
         }
         row()
@@ -828,6 +795,13 @@ impl Desk {
                         ));
                     }
                     if self.blank().is_none() {
+                        if !s.personal {
+                            choices.push((
+                                I::MessageSquare,
+                                "Session connections".into(),
+                                Do::Open(Menu::Links),
+                            ));
+                        }
                         choices.extend([
                             (
                                 I::Pencil,

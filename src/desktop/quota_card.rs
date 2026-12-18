@@ -36,15 +36,16 @@ impl Card {
         if narrow {
             return String::new();
         }
-        let Some(r) = self.view.as_ref().and_then(|v| v.reading.as_ref()) else {
-            return tr("Subscription quota").into();
+        // The shortest reported window is the primary balance. The card keeps all windows.
+        let Some(w) = self
+            .view
+            .as_ref()
+            .and_then(|v| v.reading.as_ref())
+            .and_then(|r| r.windows.iter().min_by_key(|w| w.seconds))
+        else {
+            return String::new();
         };
-        let mut text = r
-            .windows
-            .iter()
-            .map(|w| fmt::percent(Some(w.remaining)))
-            .collect::<Vec<_>>()
-            .join(" · ");
+        let mut text = fmt::percent(Some(w.remaining));
         if self.fresh_for().is_zero() {
             text.push_str(" *");
         }
@@ -327,7 +328,7 @@ mod tests {
             },
         );
         view.status = Status::Unavailable;
-        assert_eq!(card.summary(false), "0% · 72.5% *");
+        assert_eq!(card.summary(false), "0% *");
         assert_eq!(window_title(5400), "90m");
     }
 }

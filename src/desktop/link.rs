@@ -128,21 +128,24 @@ async fn pump(n: usize, host: Host, inbox: Receiver<Intent>, out: Sender<(usize,
                     match c.call(req.clone()).await {
                         Ok(reply) => {
                             backoff = 1;
-                            // A timer tick is not a new transcript revision. Never send it through merge/list invalidation.
+                            // Use the Host's active second, not independent UI timers. This keeps
+                            // all three clocks on one sample, even across a network stall.
+                            let tick = reply
+                                .metrics
+                                .as_deref()
+                                .map(|m| m.session.active_us / 1_000_000);
                             if sync
                                 && !focus.is_empty()
                                 && (reply.snapshot.is_some() || reply.metrics.is_some())
                                 && (revision == 0
-                                    || last_tick.is_none_or(|t: std::time::Instant| {
-                                        t.elapsed() >= Duration::from_millis(200)
-                                    })
+                                    || last_tick != tick
                                     || reply.snapshot.as_ref().is_some_and(|s| {
                                         s.sessions
                                             .iter()
                                             .any(|v| v.id == focus && v.state != "running")
                                     }))
                             {
-                                last_tick = Some(std::time::Instant::now());
+                                last_tick = tick;
                                 let _ = out.try_send((
                                     n,
                                     Update::Metrics(focus.clone(), reply.metrics.clone()),

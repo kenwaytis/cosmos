@@ -3,6 +3,45 @@ use super::*;
 use std::io::Write;
 use std::path::Path;
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum ChannelKey {
+    Builtin(String),
+    Custom(String),
+}
+impl ChannelKey {
+    pub fn for_model(c: &cosmos_agent::Capability) -> Self {
+        if c.channel.is_empty() {
+            Self::Builtin(c.provider.clone())
+        } else {
+            Self::Custom(c.channel.clone())
+        }
+    }
+}
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) enum ModelPage {
+    #[default]
+    Directory,
+    Defaults,
+    Connect,
+    Manage(ChannelKey),
+    AddBuiltin(String),
+    Detail,
+}
+#[derive(Clone, Copy)]
+pub(crate) enum QuickChange {
+    Favorite,
+    Visibility,
+}
+
+fn protected(data: &Snapshot, route: &str) -> bool {
+    data.catalog.title_route == route
+        || data
+            .models
+            .first()
+            .and_then(|name| data.catalog.metadata.get(name))
+            .is_some_and(|c| c.route == route)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Connection {
     Providers,
@@ -75,8 +114,8 @@ pub(crate) enum Picker {
     Startup,
     SendTiming,
     Theme,
-    Channel,
     Visibility,
+    ModelActions,
     Host,
     Model,
     TitleModel,
@@ -97,14 +136,14 @@ pub(crate) enum Sheet {
 }
 #[derive(Clone)]
 pub(crate) enum Setting {
-    Tab(bool),
+    ModelPage(ModelPage),
+    QuickModel(usize, String, QuickChange),
     SelectModel(String),
     SelectAgent(String),
     ConfirmUninstall(String),
     ConfirmInstall(bool),
     Agent(usize, String, &'static str, String),
-    FoldProvider(String),
-    ChannelFilter(String),
+    FoldProvider(ChannelKey),
     Visibility(usize),
     PresetChannel(&'static str, &'static str),
     SaveChannel(usize, String),
@@ -145,8 +184,11 @@ pub(crate) struct Settings {
     pub theme_message: String,
     pub theme_scroll: ScrollHandle,
     pub connection: Option<Connection>,
-    pub channels: bool,
-    pub filter: String,
+    pub model_page: ModelPage,
+    adding_channel: bool,
+    pub saving_key: bool,
+    pub action_route: String,
+    new_channel: String,
     pub visibility: usize,
     pub model: cosmos_agent::ModelPreferences,
     pub selected_agent: String,
@@ -154,7 +196,8 @@ pub(crate) struct Settings {
     pub confirm_install: bool,
     pub agent_path: Entity<InputState>,
     pub selected_model: String,
-    pub folded: HashSet<String>,
+    pub folded: HashSet<ChannelKey>,
+    pub filtered_folds: HashSet<ChannelKey>,
     pub tokens: Entity<InputState>,
     pub profile_name: Entity<InputState>,
     pub copy_name: Entity<InputState>,
@@ -201,12 +244,17 @@ impl Settings {
         })
         .detach();
         let accent = cx.new(|cx| InputState::new(win, cx).placeholder("#RRGGBB"));
-        let model_search = cx.new(|cx| InputState::new(win, cx).placeholder(tr("Search models")));
+        let model_search =
+            cx.new(|cx| InputState::new(win, cx).placeholder(tr("Search models or channels…")));
         let catalog_search = cx.new(|cx| InputState::new(win, cx));
         let output_tokens = cx.new(|cx| InputState::new(win, cx));
         for field in [&model_search, &catalog_search, &output_tokens] {
-            cx.subscribe(field, |desk, _, event, cx| {
+            let directory_search = field == &model_search;
+            cx.subscribe(field, move |desk, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
+                    if directory_search {
+                        desk.settings.filtered_folds.clear();
+                    }
                     desk.settings.message.clear();
                     cx.notify();
                 }
@@ -229,8 +277,11 @@ impl Settings {
             theme_scroll: ScrollHandle::new(),
             visibility: 0,
             connection: None,
-            channels: false,
-            filter: String::new(),
+            model_page: ModelPage::Directory,
+            adding_channel: false,
+            saving_key: false,
+            action_route: String::new(),
+            new_channel: String::new(),
             model: Default::default(),
             selected_agent: String::new(),
             uninstall_version: String::new(),
@@ -240,6 +291,7 @@ impl Settings {
             }),
             selected_model: String::new(),
             folded: HashSet::new(),
+            filtered_folds: HashSet::new(),
             tokens,
             profile_name: cx.new(|cx| InputState::new(win, cx)),
             copy_name: cx.new(|cx| InputState::new(win, cx)),
@@ -272,12 +324,21 @@ impl Settings {
         self.delegated.clear();
         self.model_notice = "";
         self.new_model.clear();
+        self.new_channel.clear();
+        self.saving_key = false;
+        self.action_route.clear();
+        self.adding_channel = false;
+        self.connection = None;
+        if self.model_page != ModelPage::Defaults {
+            self.model_page = ModelPage::Directory;
+        }
         self.catalog_ids.clear();
         self.selected_model.clear();
         self.selected_agent.clear();
         self.uninstall_version.clear();
         self.confirm_install = false;
         self.folded.clear();
+        self.filtered_folds.clear();
         self.message.clear();
     }
     // A masked input still has undo state. Drop the entity on every exit or retarget.
@@ -312,8 +373,16 @@ impl Settings {
             "test_model" => "Model call succeeded",
             "test_channel" => "Catalog reachable · no model call made",
             "refresh_channel" => "Catalog updated · no model call made",
-            "save_channel" => "Provider saved. Fetch its catalog or enter a model ID.",
-            "remove_profile" | "remove_channel" => "Removed",
+            "save_channel" if self.adding_channel => {
+                self.adding_channel = false;
+                self.new_channel = id.into();
+                "Provider saved. Fetch its catalog or enter a model ID."
+            }
+            "remove_channel" | "remove_profile" => {
+                self.model_page = ModelPage::Directory;
+                self.selected_model.clear();
+                "Removed"
+            }
             "profile" | "add_models" => {
                 if !id.is_empty() {
                     self.new_model = id.to_owned();
@@ -324,19 +393,17 @@ impl Settings {
             _ => "Saved on host",
         };
     }
-    pub fn includes(&self, c: &cosmos_agent::Capability, search: &str) -> bool {
-        (search.is_empty()
-            || [&c.display, &c.id, &c.provider]
-                .iter()
-                .any(|s| s.to_lowercase().contains(search)))
-            && (self.filter.is_empty() || self.filter == c.provider)
-            && match self.visibility {
-                1 => c.preferences.favorite,
-                2 => c.visible(),
-                3 => c.preferences.hidden,
-                4 => c.preferences.disabled,
-                _ => true,
-            }
+    pub fn builtin_connected(&mut self, n: usize, provider: &str, cx: &App) {
+        if self.scope != n
+            || self.sheet.is_some()
+            || self.model_page != ModelPage::Connect
+            || !self.query.read(cx).value().trim().is_empty()
+        {
+            return;
+        }
+        self.connection = None;
+        self.model_page = ModelPage::AddBuiltin(provider.into());
+        self.top();
     }
     pub fn top(&mut self) {
         self.scroll.set_offset(point(px(0.), px(0.)));
@@ -380,9 +447,8 @@ impl Settings {
         self.query.update(cx, |i, cx| i.set_value("", w, cx));
         self.reset_model_inputs(w, cx);
         self.connection = None;
-        self.channels = false;
+        self.model_page = ModelPage::Directory;
         self.reset_directory();
-        self.filter.clear();
         self.visibility = 0;
         self.top();
         self.sheet = None;
@@ -401,24 +467,12 @@ fn delegation_models(host: &Host) -> anyhow::Result<HashSet<String>> {
     Ok(active.iter().map(|c| c.model.clone()).collect())
 }
 
-fn editor_selection<'a>(
-    data: &'a Snapshot,
-    route: &str,
-    includes: impl Fn(&cosmos_agent::Capability) -> bool,
-) -> Option<&'a cosmos_agent::Capability> {
-    let mut fallback = None;
-    for name in &data.catalog.directory {
-        let Some(c) = data.catalog.metadata.get(name).filter(|c| includes(c)) else {
-            continue;
-        };
-        if c.route == route {
-            return Some(c);
-        }
-        if fallback.is_none() || data.models.first() == Some(name) {
-            fallback = Some(c);
-        }
-    }
-    fallback
+fn editor_selection<'a>(data: &'a Snapshot, route: &str) -> Option<&'a cosmos_agent::Capability> {
+    data.catalog
+        .directory
+        .iter()
+        .filter_map(|name| data.catalog.metadata.get(name))
+        .find(|c| c.route == route)
 }
 impl Desk {
     pub fn save_prefs(&mut self) {
@@ -447,6 +501,22 @@ impl Desk {
             settings.policy_scope = Some(n);
             settings.delegated = delegation_models(&self.hosts[n]).unwrap_or_default();
         }
+        // The reply may arrive before the new channel appears in the snapshot.
+        if !settings.new_channel.is_empty()
+            && settings.sheet.is_none()
+            && self.machines[n]
+                .data
+                .catalog
+                .channels
+                .iter()
+                .any(|ch| ch.id == settings.new_channel)
+        {
+            let id = std::mem::take(&mut settings.new_channel);
+            settings.model_page = ModelPage::Directory;
+            settings.connection = None;
+            self.setting(Setting::Sheet(Sheet::Catalog(id)), w, cx);
+            return;
+        }
         if !settings.new_model.is_empty()
             && settings.sheet.is_none()
             && let Some(c) = self.machines[n]
@@ -463,10 +533,10 @@ impl Desk {
                 return;
             }
             settings.selected_model.clear();
-            settings.channels = false;
-            settings.filter.clear();
+            settings.model_page = ModelPage::Detail;
+            settings.connection = None;
             settings.visibility = 0;
-            settings.folded.remove(&c.provider);
+            settings.folded.remove(&ChannelKey::for_model(c));
             settings
                 .model_search
                 .update(cx, |i, cx| i.set_value("", w, cx));
@@ -474,24 +544,26 @@ impl Desk {
             self.load_model(&route, w, cx);
             return;
         }
-        if settings.channels || !settings.query.read(cx).value().trim().is_empty() {
-            return;
+        if settings.model_page == ModelPage::Detail
+            && !self.machines[n]
+                .data
+                .catalog
+                .metadata
+                .values()
+                .any(|c| c.route == settings.selected_model)
+        {
+            settings.selected_model.clear();
+            settings.model_page = ModelPage::Directory;
         }
-        self.load_model("", w, cx);
     }
     fn load_model(&mut self, requested: &str, w: &mut Window, cx: &mut Context<Self>) {
         let settings = &mut self.settings;
         let data = &self.machines[settings.scope].data;
-        let selected = if requested.is_empty() {
-            &settings.selected_model
-        } else {
-            requested
-        };
-        let search = settings.model_search.read(cx).value().trim().to_lowercase();
-        let Some(c) = editor_selection(data, selected, |c| settings.includes(c, &search)) else {
-            settings.selected_model.clear();
+        let Some(c) = editor_selection(data, requested) else {
             return;
         };
+        settings.model_page = ModelPage::Detail;
+        settings.top();
         if settings.selected_model == c.route {
             return;
         }
@@ -619,52 +691,89 @@ impl Desk {
                 return;
             }
             Setting::FoldProvider(provider) => {
-                if !self.settings.folded.remove(&provider) {
-                    self.settings.folded.insert(provider);
+                let folds = if self.settings.visibility == 0
+                    && self
+                        .settings
+                        .model_search
+                        .read(cx)
+                        .value()
+                        .trim()
+                        .is_empty()
+                {
+                    &mut self.settings.folded
+                } else {
+                    &mut self.settings.filtered_folds
+                };
+                if !folds.remove(&provider) {
+                    folds.insert(provider);
                 }
                 return;
             }
             Setting::Visibility(index) => {
                 self.settings.visibility = index;
+                self.settings.filtered_folds.clear();
                 self.settings.top();
                 return;
             }
-            Setting::Tab(channels) => {
+            Setting::ModelPage(page) => {
+                self.settings.message.clear();
                 self.settings.model_notice = "";
-                self.settings.visibility = 0;
-                self.settings.channels = channels;
-                self.settings.filter.clear();
+                self.settings.selected_model.clear();
+                self.settings.connection = None;
+                self.settings.model_page = page;
                 self.settings.top();
+                self.focus.focus(w, cx);
                 return;
             }
-            Setting::ChannelFilter(id) => {
-                if !self.settings.query.read(cx).value().is_empty() {
-                    self.settings.clear(w, cx);
-                    self.menu = Menu::Settings(Page::Models);
+            Setting::QuickModel(n, route, change) => {
+                if n != self.settings.scope || self.settings.model_page != ModelPage::Directory {
+                    return;
                 }
-                if self.settings.channels {
-                    self.settings
-                        .model_search
-                        .update(cx, |i, cx| i.set_value("", w, cx));
-                    self.settings.visibility = 0;
+                self.settings.message.clear();
+                let data = &self.machines[n].data;
+                let Some(c) = editor_selection(data, &route) else {
+                    return;
+                };
+                let mut prefs = c.preferences.clone();
+                match change {
+                    QuickChange::Favorite => prefs.favorite = !prefs.favorite,
+                    QuickChange::Visibility => {
+                        if c.visible() && protected(data, &route) {
+                            self.settings.message =
+                                tr("Choose another default or title model first").into();
+                            self.settings.top();
+                            return;
+                        }
+                        prefs.hidden = c.visible();
+                        prefs.disabled = false;
+                    }
                 }
-                self.settings.channels = false;
-                self.settings.folded.remove(&id);
-                self.settings.filter = id;
-                self.settings.top();
+                self.setting(
+                    Setting::ModelRequest(
+                        n,
+                        "preferences",
+                        serde_json::json!([route, prefs]).to_string(),
+                    ),
+                    w,
+                    cx,
+                );
                 return;
             }
             Setting::ModelState(state) => {
                 self.settings.message.clear();
                 let data = &self.machines[self.settings.scope].data;
-                if state != 0
-                    && data
-                        .models
-                        .first()
-                        .and_then(|name| data.catalog.metadata.get(name))
-                        .is_some_and(|c| c.route == self.settings.selected_model)
+                if state != 0 && protected(data, &self.settings.selected_model) {
+                    self.settings.message =
+                        tr("Choose another default or title model first").into();
+                    return;
+                }
+                if state == 2
+                    && data.catalog.metadata.iter().any(|(name, c)| {
+                        c.route == self.settings.selected_model
+                            && !self.profile_uses(data, name).is_empty()
+                    })
                 {
-                    self.settings.message = tr("Choose another default model first").into();
+                    self.settings.message = tr("Switch these references first").into();
                     return;
                 }
                 self.settings.model.hidden = state == 1;
@@ -831,7 +940,7 @@ impl Desk {
                     }
                 }
                 self.settings.model_notice = "";
-                if matches!(action, "add_models" | "profile")
+                if matches!(action, "add_models" | "profile" | "save_channel")
                     && !self.settings.query.read(cx).value().trim().is_empty()
                 {
                     self.settings
@@ -839,7 +948,21 @@ impl Desk {
                         .update(cx, |i, cx| i.set_value("", w, cx));
                     self.menu = Menu::Settings(Page::Models);
                 }
+                // Keep the catalog open, including manual input and selected IDs, while fetching.
+                let catalog = match &self.settings.sheet {
+                    Some(Sheet::Catalog(id)) if action == "refresh_channel" && *id == value => {
+                        Some(id.clone())
+                    }
+                    _ => None,
+                };
+                if action == "save_channel" && !self.machines[n].pending {
+                    self.settings.adding_channel = changing_channel
+                        || matches!(&self.settings.sheet,Some(Sheet::Channel(id)) if id.is_empty());
+                }
                 self.act(Do::Manage(action.into(), value), w, cx);
+                if let Some(id) = catalog {
+                    self.settings.sheet = Some(Sheet::Catalog(id));
+                }
                 return;
             }
             Setting::SaveModel(n, route) => {
@@ -859,6 +982,19 @@ impl Desk {
                     return;
                 };
                 let mut prefs = self.settings.model.clone();
+                let data = &self.machines[n].data;
+                if (prefs.hidden || prefs.disabled) && c.visible() && protected(data, &route) {
+                    self.settings.message =
+                        tr("Choose another default or title model first").into();
+                    return;
+                }
+                if prefs.disabled
+                    && !c.preferences.disabled
+                    && !self.profile_uses(data, name).is_empty()
+                {
+                    self.settings.message = tr("Switch these references first").into();
+                    return;
+                }
                 prefs.context = if raw.trim().is_empty() {
                     None
                 } else if let Some(n) = tokens(&raw).filter(|n| c.valid_window(*n)) {
@@ -979,6 +1115,8 @@ impl Desk {
                         .query
                         .update(cx, |i, cx| i.set_value("", w, cx));
                     self.focus.focus(w, cx);
+                } else if page == Page::Models && self.settings.model_page != ModelPage::Directory {
+                    self.setting(Setting::ModelPage(ModelPage::Directory), w, cx);
                 } else if self.route_picker_open() {
                     self.back_personal_settings(w, cx);
                 } else if page == Page::Agents && !self.settings.selected_agent.is_empty() {
@@ -1312,15 +1450,15 @@ mod tests {
         }
         data.catalog.directory = vec!["local".into(), "hosted".into()];
         data.models = vec!["hosted".into(), "local".into()];
-        let selected = |route, filter: &str| {
-            super::editor_selection(&data, route, |c| filter.is_empty() || c.route == filter)
-                .map(|c| c.route.as_str())
-        };
-        assert_eq!(selected("", ""), Some("hosted"));
-        assert_eq!(selected("local", ""), Some("local"));
-        assert_eq!(selected("hosted", "local"), Some("local"));
-        assert_eq!(selected("hidden-alias", ""), Some("hosted"));
-        assert_eq!(selected("local", "absent"), None);
+        let selected =
+            |route: &str| super::editor_selection(&data, route).map(|c| c.route.as_str());
+        assert_eq!(selected("local"), Some("local"));
+        assert_eq!(selected("hidden-alias"), None);
+        assert_eq!(selected("absent"), None);
+        assert!(super::protected(&data, "hosted"));
+        assert!(!super::protected(&data, "local"));
+        data.catalog.title_route = "local".into();
+        assert!(super::protected(&data, "local"));
     }
 
     #[test]

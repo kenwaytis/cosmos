@@ -37,9 +37,16 @@ impl Desk {
         let mut directory = Group::new(Page::Models, "My models", q);
         let mut channels = Group::new(Page::Models, "Providers", q);
         let search = !q.is_empty();
-        let show_channels = search || self.settings.channels;
-        let show_models = search || !self.settings.channels;
+        let page = &self.settings.model_page;
+        let connect = search || *page == ModelPage::Connect;
+        let manage = match page {
+            ModelPage::Manage(key) => Some(key),
+            _ => None,
+        };
+        let show_models = search || *page == ModelPage::Defaults;
         let model_match = defaults.matches(&[
+            "Defaults & behavior",
+            "Channels & models",
             "Default model",
             "Host default",
             "Refresh models",
@@ -61,6 +68,7 @@ impl Desk {
             ])
         }) || data.models.iter().any(|m| defaults.matches(&[m]));
         let channels_match = channels.matches(&[
+            "Connect provider",
             "Add channel",
             "Xiaomi MiMo API",
             "Xiaomi MiMo Token Plan",
@@ -116,33 +124,42 @@ impl Desk {
                     )
                     .child(host_picker),
             );
-        } else {
-            let mut tabs = row().rounded_lg().p_0p5().bg(p.surface.subtle);
-            for (i, title) in ["My models", "Providers"].into_iter().enumerate() {
+        } else if matches!(page, ModelPage::Directory | ModelPage::Defaults) {
+            let mut tabs = line().gap_4().border_b_1().border_color(p.border.default);
+            for (i, (title, next)) in [
+                ("Channels & models", ModelPage::Directory),
+                ("Defaults & behavior", ModelPage::Defaults),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let active = *page == next;
                 tabs = tabs.child(
-                    action(
-                        ("model-tab", i),
-                        title,
-                        Do::Setting(Setting::Tab(i == 1)),
-                        p,
-                        cx,
-                    )
-                    .text_color(p.foreground.secondary)
-                    .when(self.settings.channels == (i == 1), |s| {
-                        s.bg(p.surface.elevated)
-                            .text_color(p.foreground.primary)
-                            .shadow_sm()
-                    }),
+                    click(("model-tab", i), Do::Setting(Setting::ModelPage(next)), cx)
+                        .h(px(38.))
+                        .border_b_2()
+                        .border_color(if active {
+                            p.accent.text
+                        } else {
+                            p.surface.elevated
+                        })
+                        .text_color(if active {
+                            p.accent.text
+                        } else {
+                            p.foreground.secondary
+                        })
+                        .child(text(tr(title))),
                 );
             }
-            panels.push(
-                line()
-                    .gap_2()
-                    .child(text(tr("Host")).flex_1().truncate())
-                    .flex_wrap()
-                    .child(host_picker)
-                    .child(tabs),
-            );
+            panels.push(tabs);
+        } else {
+            panels.push(line().child(self.button(
+                "back-to-channels",
+                I::ChevronLeft,
+                "Channels & models",
+                Do::Setting(Setting::ModelPage(ModelPage::Directory)),
+                cx,
+            )));
         }
         // A renamed or retargeted host still has its old live connection until restart.
         // Don't send credentials to that endpoint under a newly configured name.
@@ -187,56 +204,137 @@ impl Desk {
             scope.push(label(diagnostic(&cat.status), p.status.error));
         }
         panels.extend(scope.render(p));
-        if !search && show_channels {
-            panels.push(
-                line()
-                    .child(
-                        label(
-                            tr("Credentials and requests stay on this host."),
+        if !search {
+            match page {
+                ModelPage::Directory => {
+                    panels.push(self.model_filters(cx));
+                    if !self.settings.message.is_empty() {
+                        panels.push(label(clip(&self.settings.message, 180), p.status.warning));
+                    }
+                    panels.push(self.model_directory(data, cx));
+                    return panels;
+                }
+                ModelPage::Detail => {
+                    if let Some((name, c)) = cat
+                        .metadata
+                        .iter()
+                        .find(|(_, c)| c.route == self.settings.selected_model)
+                    {
+                        panels.push(self.model_editor(data, name, c, cx));
+                    }
+                    return panels;
+                }
+                ModelPage::AddBuiltin(provider) => {
+                    panels.push(text(provider.clone()).font_weight(FontWeight::SEMIBOLD));
+                    panels.push(label(
+                        tr("Choose a model to create a new profile."),
+                        p.foreground.secondary,
+                    ));
+                    let start = panels.len();
+                    for name in &cat.directory {
+                        if let Some(c) = cat
+                            .metadata
+                            .get(name)
+                            .filter(|c| c.channel.is_empty() && &c.provider == provider)
+                        {
+                            panels.push(
+                                line()
+                                    .child(
+                                        stack().flex_1().child(model_lines(data, name, p)).child(
+                                            label(c.id.clone(), p.foreground.secondary).truncate(),
+                                        ),
+                                    )
+                                    .when(cat.profiles_supported, |d| {
+                                        d.child(action(
+                                            format!("builtin-{}", c.route),
+                                            "Copy as new profile",
+                                            Do::Setting(Setting::Sheet(Sheet::CopyProfile(
+                                                name.clone(),
+                                            ))),
+                                            p,
+                                            cx,
+                                        ))
+                                    }),
+                            );
+                        }
+                    }
+                    if panels.len() == start {
+                        panels.push(
+                            line()
+                                .child(text(tr("No models found")).flex_1())
+                                .child(self.refresh_models(machine.pending, cx)),
+                        );
+                    }
+                    return panels;
+                }
+                ModelPage::Connect | ModelPage::Manage(_) => {
+                    panels.push(
+                        line()
+                            .child(
+                                label(
+                                    tr("Credentials and requests stay on this host."),
+                                    p.foreground.secondary,
+                                )
+                                .flex_1(),
+                            )
+                            .child(self.refresh_models(machine.pending, cx)),
+                    );
+                    if cat.profiles_supported {
+                        panels.push(label(tr("Connection tests and catalogs use /models only. Test a saved model to verify calls."),p.foreground.secondary));
+                    }
+                    if let Some(ChannelKey::Builtin(provider)) = manage
+                        && !matches!(provider.as_str(), "OpenAI" | "DeepSeek")
+                    {
+                        panels.push(text(provider.clone()));
+                        panels.push(label(
+                            tr("This channel is managed in the Host configuration."),
                             p.foreground.secondary,
-                        )
-                        .flex_1(),
-                    )
-                    .child(self.refresh_models(machine.pending, cx)),
-            );
-            if cat.profiles_supported {
-                panels.push(label(tr("Connection tests and catalogs use /models only. Test a saved model to verify calls."),p.foreground.secondary));
+                        ));
+                    }
+                }
+                ModelPage::Defaults => {}
             }
         }
         if show_models && model_match {
-            if search {
-                if let Some(model) = data.models.first().filter(|m| cat.directory.contains(m)) {
-                    defaults.push(
-                        line()
-                            .min_h(px(46.))
-                            .child(text(tr("Host default")).flex_1())
-                            .child(picker(Picker::Model, &model_title(data, model), p, cx)),
-                    );
-                }
-                if !cat.directory.is_empty() {
-                    defaults.push(self.title_settings(data, cx));
-                }
-                self.directory_rows(&mut directory, data, cx);
-            } else {
-                if let Some(model) = data.models.first().filter(|m| cat.directory.contains(m)) {
-                    panels.push(self.default_card(data, model, cx));
-                }
-                panels.push(self.model_filters(cx));
-                panels.push(self.model_directory(data, cx));
-                if !cat.directory.is_empty() {
-                    defaults.push(self.title_settings(data, cx));
-                }
+            if let Some(model) = data.models.first().filter(|m| cat.directory.contains(m)) {
                 defaults.push(
                     line()
-                        .justify_end()
-                        .child(self.refresh_models(machine.pending, cx)),
+                        .min_h(px(46.))
+                        .child(text(tr("Host default")).flex_1())
+                        .child(picker(
+                            Picker::Model,
+                            &model_center::model_label(data, model),
+                            p,
+                            cx,
+                        )),
+                );
+                defaults.push(label(tr("Only new sessions use this default. Existing sessions keep their models."),p.foreground.secondary).pb_2());
+            } else if !search {
+                defaults.push(
+                    line()
+                        .child(text(tr("No models found")).flex_1())
+                        .child(action(
+                            "go-models",
+                            "Channels & models",
+                            Do::Setting(Setting::ModelPage(ModelPage::Directory)),
+                            p,
+                            cx,
+                        )),
                 );
             }
+            if !cat.directory.is_empty() {
+                defaults.push(self.title_settings(data, cx).py_3());
+            }
+            if search {
+                self.directory_rows(&mut directory, data, cx);
+            }
         }
-        if show_channels && channels_match {
+        if (connect || matches!(manage, Some(ChannelKey::Custom(_)))) && channels_match {
             self.channel_rows(&mut channels, data, cx);
         }
-        if show_channels && chat_match {
+        if (connect || matches!(manage,Some(ChannelKey::Builtin(name)) if name=="OpenAI"))
+            && chat_match
+        {
             for (i, g) in cat.accounts.iter().enumerate() {
                 let mut item = line()
                     .py_2()
@@ -300,7 +398,9 @@ impl Desk {
                     .child(action("account-usage", "Usage & limits", Do::Usage, p, cx)),
             );
         }
-        if show_channels && deep_match {
+        if (connect || matches!(manage,Some(ChannelKey::Builtin(name)) if name=="DeepSeek"))
+            && deep_match
+        {
             let state = if cat.from_env {
                 "Environment"
             } else if cat.deepseek {
@@ -369,7 +469,7 @@ impl Desk {
         let target = self
             .settings
             .connection
-            .filter(|_| !search && show_channels && n == 0);
+            .filter(|_| !search && connect && n == 0);
         if target.is_some() {
             panels.insert(
                 0,

@@ -922,6 +922,9 @@ impl Desk {
                     }
                     Request::Provider { action, .. } => {
                         self.machines[n].pending = false;
+                        if action == "key" && self.settings.saving_key {
+                            self.settings.builtin_connected(n, "DeepSeek", cx);
+                        }
                         self.settings.provider_done(n, &action, &reply.id);
                     }
                     Request::Extension { name, input, .. }
@@ -1175,7 +1178,6 @@ impl Desk {
                 self.settings.scope = n;
                 self.settings.reset_directory();
                 self.settings.visibility = 0;
-                self.settings.filter.clear();
                 self.settings.top();
                 self.error.clear();
             }
@@ -1206,6 +1208,8 @@ impl Desk {
                                             desk.hosts[n].name,
                                             diagnostic(&format!("{e:#}"))
                                         );
+                                    } else {
+                                        desk.settings.builtin_connected(n, "OpenAI", cx);
                                     }
                                     cx.notify();
                                 }
@@ -1240,6 +1244,8 @@ impl Desk {
                     action = "key".into();
                     self.reset_key(win, cx);
                 }
+                // Replies omit credential values; remember only whether this is a save.
+                self.settings.saving_key = action == "key" && !value.is_empty();
                 self.machines[n].pending = self.links[n]
                     .try_send(Intent::Call(Request::Provider { action, value }))
                     .is_ok();
@@ -1370,7 +1376,7 @@ impl Desk {
             Do::Connect(target) => {
                 if self.main_chat() {
                     self.act(Do::Open(Menu::Settings(Page::Models)), win, cx);
-                    self.settings.channels = true;
+                    self.settings.model_page = settings::ModelPage::Connect;
                     self.settings.connection = Some(target);
                 }
             }

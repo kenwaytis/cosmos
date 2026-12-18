@@ -782,7 +782,7 @@ Catalog reachable · no model call made|目录可访问，未调用模型|目錄
 Catalog updated · no model call made|目录已更新，未调用模型|目錄已更新，未呼叫模型|一覧を更新しました。モデルは未実行です
 Chat Completions · /models is optional for manual IDs|使用 Chat Completions。手动添加模型 ID 无需 /models。|使用 Chat Completions。手動新增模型 ID 無需 /models。|Chat Completions を使用。ID の手動入力に /models は不要です。
 Choose another delegation model first|请先切换委派策略中的模型|請先切換委派策略中的模型|先に委任ポリシーのモデルを変更してください
-Connection tests and catalogs use /models only. Test a saved model to verify calls.|连接测试和获取目录仅访问 /models。请在「我的模型」中测试实际调用。|連線測試與取得目錄僅存取 /models。請在「我的模型」中測試實際呼叫。|接続テストと一覧取得は /models のみを使います。実際の呼び出しは「マイモデル」でテストしてください。
+Connection tests and catalogs use /models only. Test a saved model to verify calls.|连接测试和获取目录仅访问 /models。请在「渠道与模型」中测试实际调用。|連線測試與取得目錄僅存取 /models。請在「管道與模型」中測試實際呼叫。|接続テストと一覧取得は /models のみを使います。実際の呼び出しは「チャンネルとモデル」でテストしてください。
 Copies saved settings and shares provider credentials.|复制已保存的参数，与原配置共用供应商凭据。|複製已儲存的參數，與原設定共用供應商憑證。|保存済みの設定をコピーし、プロバイダーの認証情報を共有します。
 Copy as new profile|复制为新配置|複製為新設定|新しい設定としてコピー
 Enter a profile name|请输入配置名称|請輸入設定名稱|設定名を入力してください
@@ -1123,3 +1123,30 @@ Unpin personal project|取消固定个人项目|取消固定個人專案|個人�
 Automatically expand work in progress|自动展开正在进行的工作|自動展開進行中的工作|実行中の作業を自動展開
 Fold intermediate replies into work|折叠工作过程中的回复|摺疊工作過程中的回覆|作業途中の返信を折りたたむ
 We can start right away. I can work with files, run commands as your local account and delegate project work. Topics have separate conversations but share memory. This is not a sandbox.|你可以直接告诉我想做什么。我能处理文件、以你的本机账号执行命令，也能委派项目任务。各话题独立对话、共享记忆。当前环境不是沙箱。|你可以直接告訴我想做什麼。我能處理檔案、以你的本機帳號執行命令，也能委派專案工作。各話題獨立對話、共享記憶。目前環境不是沙箱。|すぐに始められます。ファイルの操作、ローカルアカウントでのコマンド実行、プロジェクト作業の委任が可能です。話題ごとの会話は別々ですが、記憶は共有されます。サンドボックスではありません。
+Channels & models|渠道与模型|管道與模型|チャンネルとモデル
+Defaults & behavior|默认与行为|預設與行為|既定と動作
+Connect provider|连接供应商|連接供應商|プロバイダーに接続
+Manage channel|管理渠道|管理管道|チャンネルを管理
+Show in model picker|在模型选择器中显示|在模型選擇器中顯示|モデル選択に表示
+Choose another default or title model first|请先在“默认与行为”中更换默认模型或标题模型|請先在「預設與行為」中更換預設模型或標題模型|先に「既定と動作」で既定またはタイトル用のモデルを変更してください
+Enter a model ID or fetch the catalog.|输入模型 ID 或获取目录。|輸入模型 ID 或取得目錄。|モデル ID を入力するかカタログを取得してください。
+Choose a model to create a new profile.|选择一个模型，复制为新配置。|選取模型並複製為新設定。|モデルを選んで新しいプロファイルを作成します。
+This channel is managed in the Host configuration.|此渠道由主机配置文件管理。|此管道由主機設定檔管理。|このチャンネルはホストの設定ファイルで管理されています。
+Only new sessions use this default. Existing sessions keep their models.|只影响新建会话，已有会话保持原来的选择。|僅影響新建對話，現有對話保留原來的選擇。|新規セッションにのみ適用され、既存のセッションのモデルは変わりません。
+Working on it|正在工作|正在工作|作業中
+1 step completed|已完成 1 步|已完成 1 步|1 ステップ完了
+{n} steps completed|已完成 {n} 步|已完成 {n} 步|{n} ステップ完了
+1 step|1 步|1 步|1 ステップ
+{n} steps|{n} 步|{n} 步|{n} ステップ
+Build information|构建信息|建置資訊|ビルド情報
+Download update|下载更新|下載更新|更新をダウンロード
+Last successful check|上次成功检查|上次成功檢查|前回の確認成功日時
+Runs alongside the desktop|与桌面端配套运行|與桌面端配套執行|デスクトップと連携して動作
+Matched|已匹配|已相符|一致
+Update available|可更新|可更新|更新あり
+Waiting for tasks|等待任务|等待工作|タスクの完了待ち
+Build or protocol mismatch|构建或协议不匹配|建置或通訊協定不符|ビルドまたはプロトコルが不一致
+Hosts target the current desktop version. Updating restarts that Host and disconnects its clients. Wait for tasks to finish.|Host 以当前桌面版本为目标。更新会重启该主机并断开其客户端连接，请等任务完成后再更新。|Host 以目前桌面版本為目標。更新會重新啟動該主機並中斷其用戶端連線，請等工作完成後再更新。|Host は現在のデスクトップのバージョンに合わせます。更新すると対象の Host が再起動し、クライアントの接続が切れます。タスクの完了を待ってください。
+Check on startup and every hour. Never restart the desktop automatically.|启动时及每小时检查，不自动重启桌面端。|啟動時及每小時檢查，不自動重新啟動桌面端。|起動時と 1 時間ごとに確認します。デスクトップは自動で再起動しません。
+The desktop and local Host will restart. Other clients connected to this Host will disconnect.|桌面端与本机 Host 将重启，连接此 Host 的其他客户端将断开。|桌面端與本機 Host 將重新啟動，連接此 Host 的其他用戶端將中斷連線。|デスクトップとローカル Host が再起動し、他のクライアントとの接続が切れます。
+The local Host will restart and disconnect its clients. SSH Hosts are not affected.|本机 Host 将重启并断开客户端连接，不影响 SSH 主机。|本機 Host 將重新啟動並中斷用戶端連線，不影響 SSH 主機。|ローカル Host が再起動して接続が切れます。SSH ホストには影響しません。

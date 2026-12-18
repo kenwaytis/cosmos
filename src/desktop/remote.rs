@@ -6,6 +6,8 @@ use cosmos_agent::transport::{RemoteStatus, UpdatePolicy};
 pub enum Action {
     Policy(UpdatePolicy),
     Check,
+    Details,
+    ShowTasks,
     Tasks,
     Prompt,
     Cancel,
@@ -20,6 +22,7 @@ pub struct State {
     pub updating: bool,
     pub confirm: bool,
     pub tasks: bool,
+    pub expanded: bool,
     pub removed: bool,
 }
 impl State {
@@ -193,9 +196,17 @@ impl Desk {
             return;
         }
         match action {
+            Action::Details if !state.confirm => state.expanded = !state.expanded,
+            Action::ShowTasks => {
+                state.expanded = true;
+                state.tasks = true;
+            }
             Action::Tasks => state.tasks = !state.tasks,
             Action::Cancel => state.confirm = false,
-            Action::Prompt if !state.checking && state.idle_update() => state.confirm = true,
+            Action::Prompt if !state.checking && state.idle_update() => {
+                state.expanded = true;
+                state.confirm = true;
+            }
             Action::Confirm => {
                 self.check_remote(n, true);
             }

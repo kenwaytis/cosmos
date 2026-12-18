@@ -1,5 +1,6 @@
 //! Settings use the same surface, text, colors and commands as the workspace.
 use super::*;
+use crate::settings::{ChannelKey, ModelPage, QuickChange};
 use std::{cell::Cell, rc::Rc};
 #[path = "settings_accounts.rs"]
 mod accounts;
@@ -64,7 +65,13 @@ fn action(
         .hover(move |s| s.bg(p.interaction.hover))
         .child(tr(title).to_owned())
 }
-fn toggle(id: &'static str, on: bool, a: Setting, p: &Ink, cx: &Context<Desk>) -> Stateful<Div> {
+fn toggle(
+    id: impl Into<ElementId>,
+    on: bool,
+    a: Setting,
+    p: &Ink,
+    cx: &Context<Desk>,
+) -> Stateful<Div> {
     click(id, Do::Setting(a), cx)
         .h(px(21.))
         .w(px(35.))
@@ -103,7 +110,6 @@ fn picker(kind: Picker, value: &str, p: &Ink, cx: &Context<Desk>) -> Div {
             if matches!(
                 kind,
                 Picker::Host
-                    | Picker::Channel
                     | Picker::Model
                     | Picker::Visibility
                     | Picker::TitleModel
@@ -267,90 +273,66 @@ impl Desk {
         use updates::Action as A;
         let p = cx.ink();
         let u = &self.updates;
-        let mut g = Group::new(Page::Updates, "Cosmos Desktop", q);
+        let mut g = Group::new(Page::Updates, "", q);
         if !g.matches(&[
+            "Cosmos Desktop",
             "Version & updates",
             "Current version",
             "Check for updates",
             "Build",
+            "Build information",
+            "Protocol",
             "Restart and update",
             "Update now",
+            "Download update",
             "Release notes",
         ]) {
             return g;
         }
-        let mut current = stack()
-            .flex_1()
-            .gap_1()
-            .child(text(format!(
-                "{}  v{}",
-                tr("Current version"),
-                updates::PACKAGE
-            )))
-            .child(label(
-                format!(
-                    "{} {} · {} {}",
-                    tr("Build"),
-                    updates::BUILD,
-                    tr("Protocol"),
-                    cosmos_agent::VERSION
-                ),
-                p.foreground.secondary,
-            ));
-        if let Some(t) = self
-            .prefs
-            .last_update_check
-            .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
-        {
-            current = current.child(label(
-                format!(
-                    "{}: {}",
-                    tr("Last checked"),
-                    t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M")
-                ),
-                p.foreground.secondary,
-            ));
+        let title = if let Some(v) = &u.version {
+            let phase = if u.progress.is_some() {
+                "Downloading"
+            } else if u.ready() {
+                "Update ready"
+            } else {
+                "New version"
+            };
+            format!("{} v{v}", tr(phase))
+        } else {
+            "Cosmos Desktop".to_owned()
+        };
+        let mut subtitle = format!("{} v{}", tr("Current version"), updates::PACKAGE);
+        if u.version.is_some() {
+            subtitle.insert_str(0, "Cosmos Desktop · ");
         }
-        if u.version.is_none() {
-            current = current.child(row().child(action(
-                "current-notes",
-                "Release notes",
-                Do::Upgrade(A::Notes),
-                p,
-                cx,
-            )));
-        }
-        g.push(
-            line()
-                .py_3()
-                .child(current)
-                .when(u.checking, |r| r.child(heading("Checking…", p)))
-                .when(!u.checking && u.progress.is_none() && !u.restarting, |r| {
-                    r.child(command(
-                        "check-update",
-                        "Check for updates",
-                        Do::Upgrade(A::Check),
-                        p,
-                        cx,
-                    ))
-                }),
+        let mut status = line().flex_wrap().child(mark(50.)).child(
+            stack()
+                .flex_1()
+                .min_w(px(150.))
+                .gap_1()
+                .child(
+                    text(title)
+                        .text_size(px(18.))
+                        .font_weight(FontWeight::SEMIBOLD),
+                )
+                .child(label(subtitle, p.foreground.secondary)),
         );
-        if let Some(v) = &u.version {
-            let mut status = line().child(
-                text(format!(
-                    "{}  v{v}",
-                    tr(if u.progress.is_some() {
-                        "Downloading"
-                    } else if u.ready() {
-                        "Update ready"
-                    } else {
-                        "New version"
-                    })
-                ))
-                .text_color(p.status.success)
-                .flex_1(),
-            );
-            let mut detail = stack().py_3().gap_2();
+        let check = || {
+            self.button(
+                "check-update",
+                I::RefreshCw,
+                "Check for updates",
+                Do::Upgrade(A::Check),
+                cx,
+            )
+            .border_1()
+            .border_color(p.border.default)
+            .h(px(34.))
+        };
+        let mut detail = stack().gap_2();
+        if u.checking {
+            status = status.child(heading("Checking…", p));
+        } else if u.version.is_some() {
             if let Some((n, total, speed)) = u.progress {
                 status = status.child(command(
                     "cancel-update",
@@ -387,32 +369,54 @@ impl Desk {
                 status = status.child(heading("Updating local Host…", p));
             } else if u.ready() && self.machines[0].online && updates::busy(&self.machines[0].data)
             {
-                status = status.child(label(tr("Waiting for local tasks"), p.status.warning));
-            } else if !u.checking {
-                let (title, a) = if u.ready() {
-                    ("Restart and update", A::Restart)
-                } else {
-                    ("Update now", A::Download)
-                };
-                status = status.child(command("install-update", title, Do::Upgrade(a), p, cx));
-            }
-            g.push(
-                stack()
-                    .pt_2()
-                    .child(status)
-                    .child(detail.child(row().child(action(
-                        "update-notes",
-                        "Release notes",
-                        Do::Upgrade(A::Notes),
+                status = status
+                    .child(label(tr("Waiting for local tasks"), p.status.warning))
+                    .child(action(
+                        "desktop-update-tasks",
+                        if u.show_tasks {
+                            "Hide tasks"
+                        } else {
+                            "View tasks"
+                        },
+                        Do::Upgrade(A::Tasks),
                         p,
                         cx,
-                    )))),
-            );
-        } else if u.checked && !u.checking && u.error.is_empty() && u.check_error.is_empty() {
-            g.push(label(tr("Up to date"), p.status.success).py_2());
+                    ));
+                if u.show_tasks {
+                    detail = detail.child(self.local_update_tasks(cx));
+                }
+            } else {
+                let (title, a, icon) = if u.ready() {
+                    ("Restart and update", A::Restart, I::RefreshCw)
+                } else {
+                    ("Download update", A::Download, I::Download)
+                };
+                status =
+                    status.child(self.primary("install-update", icon, title, Do::Upgrade(a), cx));
+            }
+        } else if !u.restarting {
+            if u.checked && u.error.is_empty() && u.check_error.is_empty() {
+                status = status.child(label(tr("Up to date"), p.status.success));
+            }
+            status = status.child(check());
+        }
+        let mut card = stack()
+            .rounded_xl()
+            .border_1()
+            .border_color(p.border.default)
+            .bg(p.surface.elevated)
+            .px_4()
+            .py_4()
+            .gap_3()
+            .child(status);
+        if u.version.is_some() {
+            card = card.child(detail.child(label(
+                tr("Downloading does not interrupt tasks. Restart after local tasks finish."),
+                p.foreground.secondary,
+            )));
         }
         if !u.check_error.is_empty() {
-            g.push(
+            card = card.child(
                 label(
                     format!(
                         "{}: {}",
@@ -425,7 +429,7 @@ impl Desk {
             );
         }
         if !u.error.is_empty() {
-            g.push(
+            card = card.child(
                 stack()
                     .py_2()
                     .gap_1()
@@ -442,13 +446,73 @@ impl Desk {
                     ))),
             );
         }
-        g.push(
-            label(
-                tr("Downloading does not interrupt tasks. Restart after local tasks finish."),
-                p.foreground.secondary,
+        let mut foot = line()
+            .flex_wrap()
+            .gap_1()
+            .pt_3()
+            .border_t_1()
+            .border_color(p.border.default)
+            .child(
+                self.button(
+                    "update-notes",
+                    I::BookOpen,
+                    "Release notes",
+                    Do::Upgrade(A::Notes),
+                    cx,
+                )
+                .text_color(p.accent.text),
             )
-            .py_2(),
-        );
+            .child(
+                action(
+                    "update-build",
+                    "Build information",
+                    Do::Upgrade(A::BuildInfo),
+                    p,
+                    cx,
+                )
+                .gap_1()
+                .child(glyph(
+                    if u.build_info {
+                        I::ChevronUp
+                    } else {
+                        I::ChevronDown
+                    },
+                    13.,
+                )),
+            )
+            .child(grow());
+        if let Some(t) = self
+            .prefs
+            .last_update_check
+            .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
+        {
+            foot = foot.child(label(
+                format!(
+                    "{} · {}",
+                    tr("Last successful check"),
+                    t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M")
+                ),
+                p.foreground.secondary,
+            ));
+        }
+        if u.version.is_some() && !u.checking && u.progress.is_none() && !u.restarting {
+            foot = foot.child(check());
+        }
+        card = card.child(foot);
+        if u.build_info {
+            card = card.child(label(
+                format!(
+                    "Cosmos Desktop v{} · {} {} · {} {}",
+                    updates::PACKAGE,
+                    tr("Build"),
+                    updates::BUILD,
+                    tr("Protocol"),
+                    cosmos_agent::VERSION
+                ),
+                p.foreground.secondary,
+            ));
+        }
+        g.push(card);
         g
     }
     fn general(&self, q: &str, cx: &Context<Self>) -> Vec<Div> {
@@ -813,6 +877,19 @@ impl Desk {
                         })),
                 )
             })
+            .when(page == Page::Models && !search && sheet.is_none(), |s| {
+                let n = self.settings.scope;
+                s.child(picker(
+                    Picker::Host,
+                    if n == 0 {
+                        tr("This computer")
+                    } else {
+                        &self.hosts[n].name
+                    },
+                    p,
+                    cx,
+                ))
+            })
             .child(self.button("close-settings", I::X, "", Do::Open(Menu::Closed), cx));
         // Keep search, nested editors and asynchronous refreshes from moving a
         // detail page. Each handle survives both tab changes and palette updates.
@@ -982,6 +1059,7 @@ impl Desk {
                     )
                 })
                 .collect(),
+            Picker::ModelActions => self.model_actions(),
             Picker::Visibility => MODEL_FILTERS
                 .iter()
                 .enumerate()
@@ -993,28 +1071,6 @@ impl Desk {
                     )
                 })
                 .collect(),
-            Picker::Channel => {
-                let cat = &self.machines[selected].data.catalog;
-                let names = cat
-                    .directory
-                    .iter()
-                    .filter_map(|name| cat.metadata.get(name))
-                    .map(|c| &c.provider)
-                    .collect::<std::collections::BTreeSet<_>>();
-                let mut options = vec![(
-                    tr("All providers").into(),
-                    self.settings.filter.is_empty(),
-                    Do::Setting(Setting::ChannelFilter(String::new())),
-                )];
-                options.extend(names.into_iter().map(|name| {
-                    (
-                        name.clone(),
-                        self.settings.filter == *name,
-                        Do::Setting(Setting::ChannelFilter(name.clone())),
-                    )
-                }));
-                options
-            }
             Picker::Host => self
                 .hosts
                 .iter()
@@ -1048,7 +1104,7 @@ impl Desk {
                 options.extend(
                     cat.title_models()
                         .filter(|(_, c)| c.visible())
-                        .map(|(name, c)| option(model_title(data, name), &c.route)),
+                        .map(|(name, c)| option(model_center::model_label(data, name), &c.route)),
                 );
                 options
             }
@@ -1089,7 +1145,17 @@ impl Desk {
         };
         for (i, (name, on, action)) in options.into_iter().enumerate() {
             let lines = if kind == Picker::Model {
-                model_lines(&self.machines[selected].data, &name, p)
+                let data = &self.machines[selected].data;
+                stack()
+                    .flex_1()
+                    .child(model_lines(data, &name, p))
+                    .when_some(
+                        data.catalog
+                            .metadata
+                            .get(&name)
+                            .filter(|c| c.display != c.id),
+                        |s, c| s.child(label(c.id.clone(), p.foreground.secondary).truncate()),
+                    )
             } else {
                 stack().flex_1().child(text(name).truncate())
             };
