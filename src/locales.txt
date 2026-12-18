@@ -135,7 +135,7 @@ Environment|环境变量|環境變數|環境変数
 Not configured|未配置|尚未設定|未設定
 Save key|保存密钥|儲存金鑰|キーを保存
 Remove key|移除密钥|移除金鑰|キーを削除
-DeepSeek key for models and Web Search & Fetch. Web calls are billed separately.|供模型和网页搜索、抓取共用。联网工具按请求单独计费。|模型與網頁搜尋、擷取共用此金鑰。網路工具按次另計費。|モデルとウェブ検索・取得に共通のキーです。ウェブツールはリクエストごとに別途課金されます。
+DeepSeek bills search and fetch separately. If the key is missing, rejected, out of credit or rate-limited, searches go to Exa for free and this host fetches pages directly.|DeepSeek 搜索和抓取单独计费。无密钥、鉴权失败、余额不足或限流时使用 Exa 免费搜索，由本机直接抓取网页。|DeepSeek 搜尋和擷取另計費。無金鑰、驗證失敗、餘額不足或限流時使用 Exa 免費搜尋，由本機直接擷取網頁。|DeepSeek の検索と取得は別料金です。キー未設定・認証失敗・残高不足・レート制限時は Exa で無料検索でき、このホストがページを直接取得します。
 Default model|默认模型|預設模型|既定のモデル
 Default|默认|預設|既定
 Reasoning|推理强度|推理強度|推論レベル

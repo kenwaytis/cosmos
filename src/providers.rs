@@ -224,10 +224,11 @@ impl Providers {
         s.vault = v;
         Ok(())
     }
+    pub(crate) fn deepseek_key(&self) -> Option<String> {
+        self.lock().vault.key()
+    }
     pub fn key(&self) -> Result<String> {
-        self.lock()
-            .vault
-            .key()
+        self.deepseek_key()
             .context("Configure a DeepSeek API key on this host")
     }
     pub fn available(&self, cfg: &Config) -> (Catalog, Vec<Model>) {

@@ -1,4 +1,6 @@
-//! Standalone, separately billed web APIs. Results are untrusted tool data.
+//! DeepSeek web APIs and keyless Exa search / local fetch.
+//! Results are untrusted tool data.
+mod local;
 use crate::{providers::Providers, *};
 use serde_json::json;
 use std::time::Duration;
@@ -92,6 +94,62 @@ fn render(search: bool, args: &Value, v: Value) -> Result<String> {
         ))
     }
 }
+fn exa_results(buf: &[u8], count: usize) -> Result<Value> {
+    // Hosted MCP returns either JSON or a server-sent message event.
+    let raw = std::str::from_utf8(buf)?;
+    let data = raw
+        .lines()
+        .filter_map(|line| line.strip_prefix("data:"))
+        .find(|line| line.contains("\"result\"") || line.contains("\"error\""))
+        .unwrap_or(raw);
+    let v: Value = serde_json::from_str(data).context("Invalid Exa response")?;
+    ensure!(
+        v.get("error").is_none() && v["result"]["isError"] != true,
+        "Exa search failed or reached its free limit. Retry later or configure a DeepSeek API key."
+    );
+    let content = v["result"]["content"]
+        .as_array()
+        .context("Missing Exa content")?;
+    let mut rows = Vec::new();
+    for block in content {
+        let Some(text) = block["text"].as_str() else {
+            continue;
+        };
+        if text.trim().starts_with("No results found") {
+            continue;
+        }
+        for entry in text.split("\n\n---\n\nTitle: ") {
+            let mut lines = entry.trim().lines();
+            let title = lines
+                .next()
+                .unwrap_or_default()
+                .trim_start_matches("Title: ");
+            let url = lines
+                .next()
+                .and_then(|l| l.strip_prefix("URL: "))
+                .context("Invalid Exa search result")?;
+            let mut date = None;
+            let mut summary = Vec::new();
+            for line in lines {
+                if summary.is_empty() {
+                    if let Some(d) = line.strip_prefix("Published: ") {
+                        date = (d != "N/A").then_some(d);
+                        continue;
+                    }
+                    if line.starts_with("Author: ") || matches!(line, "Highlights:" | "Text:") {
+                        continue;
+                    }
+                }
+                summary.push(line);
+            }
+            rows.push(json!({"title":title,"url":url,"date":date,"summary":summary.join("\n")}));
+            if rows.len() == count {
+                return Ok(json!({"results":rows}));
+            }
+        }
+    }
+    Ok(json!({"results":rows}))
+}
 pub async fn run(
     p: &Providers,
     search: bool,
@@ -99,65 +157,135 @@ pub async fn run(
     cancel: &CancellationToken,
 ) -> Result<String> {
     let body = payload(search, args)?;
-    let key = p.key()?;
-    let url = if search {
+    let request = async {
+        if let Some(key) = p.deepseek_key()
+            && let Some(result) = remote(p, search, args, &body, Some(&key)).await?
+        {
+            return Ok(result);
+        }
+        if search {
+            remote(p, true, args, &body, None)
+                .await?
+                .context("Missing Exa response")
+        } else {
+            tokio::time::timeout(Duration::from_secs(45), local::fetch(args)).await?
+        }
+    };
+    tokio::select! {_=cancel.cancelled()=>anyhow::bail!("cancelled"),r=tokio::time::timeout(Duration::from_secs(100),request)=>r?}
+}
+
+fn use_free(key: Option<&str>, status: u16) -> bool {
+    key.is_some() && matches!(status, 401 | 402 | 403 | 429)
+}
+
+// None requests a keyless retry. Never forward credentials or the authenticated request.
+async fn remote(
+    p: &Providers,
+    search: bool,
+    args: &Value,
+    body: &Value,
+    key: Option<&str>,
+) -> Result<Option<String>> {
+    let count = body["count"].as_u64().unwrap_or_default() as usize;
+    let url = if key.is_none() {
+        "https://mcp.exa.ai/mcp"
+    } else if search {
         "https://api.deepseek.com/v1/tools/search"
     } else {
         "https://api.deepseek.com/v1/tools/fetch"
     };
-    let request = async {
-        for attempt in 0..=2 {
-            let res = p
-                .http
-                .post(url)
-                .bearer_auth(&key)
-                .json(&body)
-                .timeout(Duration::from_secs(45))
-                .send()
-                .await;
-            if attempt < 2 {
-                if let Ok(r) = &res {
-                    if let Some(d) = retry_delay(r, attempt) {
-                        tokio::time::sleep(d).await;
-                        continue;
-                    }
-                } else {
-                    tokio::time::sleep(Duration::from_secs(1 << attempt)).await;
+    let body = if key.is_none() {
+        &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+            "name":"web_search_exa","arguments":{"query":body["query"],"numResults":count}
+        }})
+    } else {
+        body
+    };
+    for attempt in 0..=2 {
+        let req = p.http.post(url);
+        let req = match key {
+            Some(k) => req.bearer_auth(k),
+            None => req.header("Accept", "application/json, text/event-stream"),
+        };
+        let res = req.json(body).timeout(Duration::from_secs(45)).send().await;
+        if res
+            .as_ref()
+            .is_ok_and(|r| use_free(key, r.status().as_u16()))
+        {
+            return Ok(None);
+        }
+        if attempt < 2 {
+            if let Ok(r) = &res {
+                if let Some(d) = retry_delay(r, attempt) {
+                    tokio::time::sleep(d).await;
                     continue;
                 }
+            } else {
+                tokio::time::sleep(Duration::from_secs(1 << attempt)).await;
+                continue;
             }
-            let mut r = res?;
-            let status = r.status();
-            let mut buf = vec![];
-            while let Some(bytes) = r.chunk().await? {
-                ensure!(
-                    buf.len() + bytes.len() <= 16 * 1024 * 1024,
-                    "Web response too large"
-                );
-                buf.extend(bytes);
-            }
-            let v: Value = serde_json::from_slice(&buf)
-                .with_context(|| format!("DeepSeek Web HTTP {status}"))?;
-            ensure!(
-                status.is_success(),
-                "DeepSeek Web HTTP {status}: {}",
-                clip(
-                    &v["error"]["message"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .replace(&key, "***"),
-                    600
-                )
-            );
-            return render(search, args, v);
         }
-        unreachable!()
-    };
-    tokio::select! {_=cancel.cancelled()=>anyhow::bail!("cancelled"),r=tokio::time::timeout(Duration::from_secs(100),request)=>r?}
+        let mut r = res?;
+        let status = r.status();
+        let mut buf = vec![];
+        while let Some(bytes) = r.chunk().await? {
+            ensure!(
+                buf.len() + bytes.len() <= 16 * 1024 * 1024,
+                "Web response too large"
+            );
+            buf.extend(bytes);
+        }
+        let Some(key) = key else {
+            ensure!(status.is_success(), "Exa search HTTP {status}");
+            return render(true, args, exa_results(&buf, count)?).map(Some);
+        };
+        let v: Value =
+            serde_json::from_slice(&buf).with_context(|| format!("DeepSeek Web HTTP {status}"))?;
+        ensure!(
+            status.is_success(),
+            "DeepSeek Web HTTP {status}: {}",
+            clip(
+                &v["error"]["message"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .replace(key, "***"),
+                600
+            )
+        );
+        return render(search, args, v).map(Some);
+    }
+    unreachable!()
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fallback_only_for_deepseek_account_errors() {
+        for status in [401, 402, 403, 429] {
+            assert!(use_free(Some("test"), status));
+            assert!(!use_free(None, status));
+        }
+        for status in [200, 400, 404, 500] {
+            assert!(!use_free(Some("test"), status));
+        }
+    }
+    #[test]
+    fn keyless_results() -> Result<()> {
+        let v = json!({"result":{"content":[{"type":"text","text":"Title: A\nURL: https://a.org/\nPublished: N/A\nAuthor: N/A\nHighlights:\n中文\n\n---\n\nTitle: B\nURL: https://b.org/\nPublished: 2026-01-01\nText: example"}]}});
+        let event = format!("event: message\ndata: {v}\n\n");
+        let rows = exa_results(event.as_bytes(), 2)?;
+        assert_eq!(rows["results"][0]["summary"], "中文");
+        assert_eq!(rows["results"][1]["title"], "B");
+        assert_eq!(
+            exa_results(v.to_string().as_bytes(), 1)?["results"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(exa_results(br#"{"result":{"isError":true,"content":[]}}"#, 2).is_err());
+        Ok(())
+    }
     #[test]
     fn unicode_and_validation() -> Result<()> {
         assert!(payload(true, &json!({"query":"界".repeat(128)})).is_ok());

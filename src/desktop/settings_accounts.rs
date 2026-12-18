@@ -15,8 +15,7 @@ fn provider_groups<'a>(
     }
 }
 
-const KEY_HELP: &str =
-    "DeepSeek key for models and Web Search & Fetch. Web calls are billed separately.";
+const KEY_HELP: &str = "DeepSeek bills search and fetch separately. If the key is missing, rejected, out of credit or rate-limited, searches go to Exa for free and this host fetches pages directly.";
 
 impl Desk {
     pub(super) fn models(&self, q: &str, cx: &Context<Self>) -> Vec<Div> {

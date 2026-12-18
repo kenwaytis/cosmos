@@ -44,6 +44,7 @@ sevenz-rust2 = { version = "0.28", default-features = false }
 cfb = "0.17"
 mailparse = "0.19"
 html5ever = "0.27"
+htmd = "0.8"
 tar = { version = "0.4.46", default-features = false }
 base64 = "0.22"
 sys-locale = "0.3"
