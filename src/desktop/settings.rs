@@ -1149,6 +1149,7 @@ fn update_hosts(
     use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
     const CONFLICT: &str = "Configuration changed on disk; reopen to avoid overwriting changes";
     const INVALID: &str = "Could not update hosts";
+    let _lock = Config::edit_lock(path)?;
     // Persist to the actual file, not over a symlink used for shared dotfiles.
     let target = path.canonicalize().context(INVALID)?;
     let path = target.as_path();

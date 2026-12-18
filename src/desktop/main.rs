@@ -67,6 +67,7 @@ enum Menu {
 }
 #[derive(Clone)]
 enum Do {
+    Directory(usize, Request),
     Temporary(temporary::Action),
     Project(view::ProjectAction),
     Upgrade(updates::Action),
@@ -1393,6 +1394,11 @@ impl Desk {
                 self.save_prefs();
                 if self.id.is_empty() {
                     self.focus.focus(win, cx);
+                }
+            }
+            Do::Directory(n, req) => {
+                if self.machines[n].online {
+                    let _ = self.links[n].try_send(Intent::Call(req));
                 }
             }
             Do::Question(node, action) => self.question_action(node, action, win, cx),

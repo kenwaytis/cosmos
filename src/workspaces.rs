@@ -16,8 +16,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) mod directories;
+
+// Keep Personal additions separate so a restart or a changed root cannot
+// silently promote them to operator-selected paths. Both use the same writer.
 #[derive(Default, Clone)]
-pub(crate) struct Registry(BTreeSet<String>);
+pub(crate) struct Registry(BTreeSet<String>, BTreeSet<String>);
 
 impl Registry {
     pub(crate) fn load() -> Result<Self> {
@@ -25,35 +29,51 @@ impl Registry {
     }
 
     fn read(dir: &Path) -> Result<Self> {
-        match fs::read(dir.join("workspaces.json")) {
-            Ok(bytes) => Ok(Self(
-                serde_json::from_slice(&bytes).context("Invalid workspaces.json")?,
-            )),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(e.into()),
+        fn load(path: &Path) -> Result<BTreeSet<String>> {
+            match fs::read(path) {
+                Ok(bytes) => {
+                    serde_json::from_slice(&bytes).with_context(|| path.display().to_string())
+                }
+                Err(e) if e.kind() == ErrorKind::NotFound => Ok(BTreeSet::new()),
+                Err(e) => Err(e.into()),
+            }
         }
+        Ok(Self(
+            load(&dir.join("workspaces.json"))?,
+            load(&dir.join("personal-workspaces.json"))?,
+        ))
     }
 
-    pub(crate) fn register(&mut self, path: &str) -> Result<()> {
-        self.insert(&home(), path)
+    pub(crate) fn guarded(&self, path: &str) -> bool {
+        self.1.contains(path)
     }
 
-    fn insert(&mut self, dir: &Path, path: &str) -> Result<()> {
-        if self.0.contains(path) {
-            return Ok(());
+    pub(crate) fn register(&mut self, path: &str, personal: bool) -> Result<bool> {
+        self.insert(&home(), path, personal)
+    }
+
+    fn insert(&mut self, dir: &Path, path: &str, personal: bool) -> Result<bool> {
+        if self.0.contains(path) || self.1.contains(path) {
+            return Ok(false);
         }
-        let mut next = self.0.clone();
+        let (set, file) = if personal {
+            (&mut self.1, "personal-workspaces.json")
+        } else {
+            (&mut self.0, "workspaces.json")
+        };
+        let mut next = set.clone();
         next.insert(path.to_owned());
         let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
         serde_json::to_writer_pretty(&mut tmp, &next)?;
         tmp.as_file().sync_all()?;
-        tmp.persist(dir.join("workspaces.json"))?;
-        self.0 = next;
-        Ok(())
+        tmp.persist(dir.join(file))?;
+        *set = next;
+        Ok(true)
     }
 
     pub(crate) fn paths(&self, sessions: &[Session]) -> Vec<String> {
         let mut paths = self.0.clone();
+        paths.extend(self.1.iter().cloned());
         paths.extend(
             sessions
                 .iter()
@@ -295,6 +315,7 @@ pub(crate) fn query(
     name: &str,
     args: &Value,
     activity: &HashMap<String, i64>,
+    scope: &directories::Scope,
 ) -> Result<Value> {
     let requested = Local::now();
     let filters: Filters = serde_json::from_value(args.clone())?;
@@ -336,7 +357,7 @@ pub(crate) fn query(
                 if let Some(p) = workspace.as_deref() {
                     groups.entry(p).or_default();
                 } else {
-                    for p in &registry.0 {
+                    for p in registry.0.iter().chain(&registry.1) {
                         groups.entry(p).or_default();
                     }
                 }
@@ -352,7 +373,8 @@ pub(crate) fn query(
             result["workspaces"] = projects.iter().skip(offset).take(limit).map(|(path,c)| {
                 let mut item = json!({"name":basename(path),"path":path,"sessions":c.sessions,"last_activity":c.last_activity,
                     "running":c.running,"waiting":c.waiting,"queued":c.queued});
-                if workspace.is_some() { item["git"] = json!(git(path)); }
+                if registry.guarded(path) && scope.project(path,false).is_err() { item["unavailable"] = json!(true); }
+                else if workspace.is_some() { item["git"] = json!(git(path)); }
                 else if let Some(branch) = branch_hint(path) { item["branch"] = json!(branch); }
                 item
             }).collect();
@@ -386,8 +408,8 @@ mod tests {
     fn registry_merges_legacy_sessions_without_granting_paths() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let mut registry = Registry::read(dir.path())?;
-        registry.insert(dir.path(), "/a/repo")?;
-        registry.insert(dir.path(), "/a/repo")?;
+        registry.insert(dir.path(), "/a/repo", false)?;
+        registry.insert(dir.path(), "/a/repo", false)?;
         let registry = Registry::read(dir.path())?;
         let sessions = [
             Session {
@@ -406,7 +428,15 @@ mod tests {
         assert!(registry.resolve(&sessions, "/a/../a/repo").is_err());
         assert_eq!(registry.resolve(&sessions, "/b/repo")?, "/b/repo");
         assert_eq!(registry.resolve(&[], "repo")?, "/a/repo");
-        let result = query(&registry, &[], &[], "discover", &json!({}), &HashMap::new())?;
+        let result = query(
+            &registry,
+            &[],
+            &[],
+            "discover",
+            &json!({}),
+            &HashMap::new(),
+            &directories::Scope::default(),
+        )?;
         assert_eq!(result["workspaces"][0]["sessions"], 0);
         Ok(())
     }
@@ -449,6 +479,7 @@ mod tests {
                 name,
                 &args,
                 &activity,
+                &directories::Scope::default(),
             )
         };
         let args = json!({"workspace":"app","since":10,"until":20,"active":true});

@@ -17,7 +17,7 @@ required-features = ["desktop"]
 
 [features]
 default = ["desktop"]
-desktop = ["dep:arboard", "dep:markdown", "dep:regex", "dep:percent-encoding", "dep:gpui", "dep:gpui_platform", "dep:gpui-component", "dep:gpui-base", "dep:gpui-kit-assets", "dep:async-channel", "dep:toml_edit", "dep:notify"]
+desktop = ["dep:arboard", "dep:markdown", "dep:regex", "dep:percent-encoding", "dep:gpui", "dep:gpui_platform", "dep:gpui-component", "dep:gpui-base", "dep:gpui-kit-assets", "dep:async-channel", "dep:notify"]
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
@@ -67,7 +67,7 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 tokio = {version="1",features=["full"]}
 tokio-util = "0.7"
 toml = "0.9"
-toml_edit = { version = "0.22", optional = true }
+toml_edit = "0.22"
 uuid = {version="1",features=["v4"]}
 chrono = "0.4"
 similar = "2"

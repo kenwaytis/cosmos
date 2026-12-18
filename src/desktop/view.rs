@@ -296,14 +296,16 @@ impl Desk {
             .child(glyph(icon, 16.))
             .when(!text.is_empty(), |d| d.child(tr(text).to_owned()))
     }
-    fn projects(&self, n: usize) -> impl Iterator<Item = &Session> {
+    fn projects(&self, n: usize) -> impl Iterator<Item = &String> {
         let mut paths = HashSet::new();
-        self.machines[n]
-            .data
-            .sessions
+        let data = &self.machines[n].data;
+        data.sessions
             .iter()
             .chain(self.blank_projects(n))
-            .filter(move |s| !s.personal && paths.insert(&s.path))
+            .filter(|s| !s.personal)
+            .map(|s| &s.path)
+            .chain(&data.workspaces)
+            .filter(move |path| paths.insert(*path))
     }
     fn status(&self, n: usize, s: &Session) -> Status {
         Status::resolve(
@@ -577,14 +579,14 @@ impl Desk {
                 ));
             }
             let blank = self.blank().filter(|_| n == self.host).map(|d| &d.session);
-            for s in self.projects(n) {
-                let project = (n, s.path.clone());
+            for path in self.projects(n) {
+                let project = (n, path.clone());
                 let folded = self.collapsed.contains(&project);
                 let sessions = m
                     .data
                     .sessions
                     .iter()
-                    .filter(|v| !v.personal && v.path == s.path);
+                    .filter(|v| !v.personal && v.path == *path);
                 let badge = if folded {
                     sessions
                         .clone()
@@ -594,9 +596,9 @@ impl Desk {
                 } else {
                     None
                 };
-                let key = format!("group-{n}-{}", s.path);
+                let key = format!("group-{n}-{}", path);
                 tree = tree.child(
-                    click(key, Do::ToggleGroup(n, s.path.clone()), cx)
+                    click(key, Do::ToggleGroup(n, path.clone()), cx)
                         .px_2()
                         .mt_1()
                         .flex_shrink_0()
@@ -611,7 +613,7 @@ impl Desk {
                             grow()
                                 .truncate()
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(leaf(&s.path)),
+                                .child(leaf(path)),
                         )
                         .when_some(badge, |d, (status, count, key)| {
                             let color = status.color(p);
@@ -624,10 +626,10 @@ impl Desk {
                             )
                         })
                         .child(self.button(
-                            format!("new-{}", s.id),
+                            format!("new-{n}-{path}"),
                             I::Plus,
                             "",
-                            Do::Create(n, s.path.clone()),
+                            Do::Create(n, path.clone()),
                             cx,
                         )),
                 );
@@ -636,7 +638,7 @@ impl Desk {
                 }
                 let mut rows = blank
                     .into_iter()
-                    .filter(|v| !v.personal && v.path == s.path)
+                    .filter(|v| !v.personal && v.path == *path)
                     .chain(sessions);
                 for item in rows.by_ref().take(self.project_pages.limit(&project)) {
                     tree = tree.child(self.session_row(n, item, clock, cx));
@@ -644,7 +646,7 @@ impl Desk {
                 if rows.next().is_some() {
                     tree = tree.child(
                         self.button(
-                            format!("more-{n}-{}", s.path),
+                            format!("more-{n}-{path}"),
                             I::ChevronDown,
                             "Show more",
                             Do::ShowMore(n, project.1),

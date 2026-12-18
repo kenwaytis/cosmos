@@ -82,6 +82,7 @@ async fn serve_one(socket: Stream, engine: Engine) -> Result<()> {
             reply.host_version = release::PACKAGE.into();
             reply.capabilities = vec![
                 "personal-v1".into(),
+                "project-directories-v2".into(),
                 "upgrade-shutdown-v1".into(),
                 attachment::instance().into(),
             ];
@@ -250,6 +251,7 @@ impl std::error::Error for Rejected {}
 
 pub struct Client {
     personal: bool,
+    pub(crate) directories: bool,
     attachment_host: Option<Host>,
     attachment_instance: Option<String>,
     attachment_cancel: CancellationToken,
@@ -270,6 +272,7 @@ impl Client {
         let (r, w) = tokio::io::split(stream);
         Self {
             personal: true,
+            directories: true,
             attachment_host: None,
             attachment_instance: None,
             attachment_cancel: CancellationToken::new(),
@@ -311,6 +314,19 @@ impl Client {
             } = req
         {
             return self.direct(*request, attachments).await;
+        }
+        if !self.directories
+            && let Request::Coordinate { request } = &req
+            && matches!(
+                request.name.as_str(),
+                "browse_directories" | "search_directories" | "add_workspace"
+            )
+        {
+            return Err(Rejected(
+                "Directory tools require a newer remote Host; use manually registered projects"
+                    .into(),
+            )
+            .into());
         }
         // Project registration is an optional Desktop index hint, not a user action.
         if !self.personal && matches!(req, Request::Register { .. }) {

@@ -108,6 +108,10 @@ impl Client {
             .iter()
             .find(|c| c.starts_with("attachment-v1:"))
             .cloned();
+        client.directories = reply
+            .capabilities
+            .iter()
+            .any(|c| c == "project-directories-v2");
         client.personal =
             reply.capabilities.iter().any(|c| c == "personal-v1") || reply.host_version == "0.8.0";
         ensure!(
@@ -151,6 +155,7 @@ impl Client {
         let diagnostic = tokio::spawn(read_prefix(child.stderr.take().unwrap()));
         let mut client = Self {
             personal: false,
+            directories: false,
             attachment_host: Some(h.clone()),
             attachment_instance: None,
             attachment_cancel: CancellationToken::new(),

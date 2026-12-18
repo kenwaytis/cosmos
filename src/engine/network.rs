@@ -144,7 +144,11 @@ impl State {
         // Operator-authorized, one-way delivery. This envelope is only minted
         // by the destination Host, never from raw Peer tool arguments.
         if env["personal"] == true {
-            ensure!(!self.store.get(id)?.personal, "Invalid target");
+            let session = self.store.get(id)?;
+            ensure!(!session.personal, "Invalid target");
+            if self.workspaces.guarded(&session.path) {
+                workspaces::directories::Scope::new(&self.config).project(&session.path, false)?;
+            }
             return Ok(());
         }
         let allowed = if let Some(host) = env["host"].as_str() {

@@ -1,9 +1,11 @@
 //! An operator already trusts IPC and configured SSH accounts. Home gets a
 //! narrowly shaped, one-hop view of them. A developer turn never inherits it.
 use super::*;
+use crate::workspaces::directories::Scope;
 use attachments::Attachment;
 use base64::Engine as _;
 use tokio::time::timeout;
+mod access;
 mod follow;
 
 use crate::delegation::endpoint;
@@ -93,9 +95,54 @@ impl Engine {
             message_id: mid,
         } = request;
         match name.as_str() {
+            "browse_directories" | "search_directories" | "add_workspace" => {
+                let (config, epoch, paths) = {
+                    let st = self.lock();
+                    if let Some(token) = token {
+                        st.sender(token)?;
+                    }
+                    (
+                        st.config.clone(),
+                        st.config_epoch,
+                        st.workspaces.paths(&st.store.all()?),
+                    )
+                };
+                if name != "add_workspace" {
+                    return Ok(reply(
+                        tokio::task::spawn_blocking(move || {
+                            Scope::new(&config).list(name == "search_directories", args, paths)
+                        })
+                        .await??,
+                    ));
+                }
+                let path = str_arg(&args, "path")?.to_owned();
+                let create = match args.get("create_if_missing") {
+                    None => false,
+                    Some(v) => v.as_bool().context("Expected boolean create_if_missing")?,
+                };
+                let (workspace, created) =
+                    tokio::task::spawn_blocking(move || Scope::new(&config).project(&path, create))
+                        .await??;
+                let mut st = self.lock();
+                if let Some(token) = token {
+                    st.sender(token)?;
+                }
+                ensure!(
+                    epoch == st.config_epoch,
+                    "Host configuration changed; retry"
+                );
+                let added = !st.workspaces.paths(&st.store.all()?).contains(&workspace)
+                    && st.workspaces.register(&workspace, true)?;
+                if added {
+                    st.rev += 1;
+                }
+                return Ok(reply(
+                    json!({"workspace":workspace,"created":created,"added":added}),
+                ));
+            }
             "discover" | "list_sessions" => {
                 let window = workspaces::window(&args)?;
-                let (registry, sessions, agents, activity) = {
+                let (registry, sessions, agents, activity, config) = {
                     let st = self.lock();
                     let mut sessions = st.store.all()?;
                     for s in &mut sessions {
@@ -111,11 +158,19 @@ impl Engine {
                         sessions,
                         st.registry.catalog(&self.providers, &st.config).2,
                         st.store.activity(window),
+                        st.config.clone(),
                     )
                 };
                 return Ok(reply(
                     tokio::task::spawn_blocking(move || {
-                        workspaces::query(&registry, &sessions, &agents, &name, &args, &activity)
+                        let scope = Scope::new(&config);
+                        let mut result = workspaces::query(
+                            &registry, &sessions, &agents, &name, &args, &activity, &scope,
+                        )?;
+                        if name == "discover" {
+                            result["directories"] = scope.locations();
+                        }
+                        Ok::<_, anyhow::Error>(result)
                     })
                     .await??,
                 ));
@@ -191,9 +246,19 @@ impl Engine {
                 (target.path, target.branch)
             }
         };
-        let instructions = self.lock().config.instructions.clone();
+        let (config, guarded, epoch) = {
+            let st = self.lock();
+            (
+                st.config.clone(),
+                st.workspaces.guarded(&path),
+                st.config_epoch,
+            )
+        };
         let project = path.clone();
         let (init, base) = tokio::task::spawn_blocking(move || -> Result<_> {
+            if guarded {
+                Scope::new(&config).project(&project, false)?;
+            }
             let init = if start {
                 let dir = project_path(&project)?;
                 ensure!(
@@ -203,7 +268,7 @@ impl Engine {
                             .unwrap_or_else(|_| home().join("personal")),
                     "Select a development workspace"
                 );
-                Some(context::Initialization::new(&project, &instructions))
+                Some(context::Initialization::new(&project, &config.instructions))
             } else {
                 None
             };
@@ -211,6 +276,10 @@ impl Engine {
         })
         .await??;
         let mut st = self.lock();
+        ensure!(
+            !guarded || epoch == st.config_epoch,
+            "Host configuration changed; retry"
+        );
         if let Some(token) = token {
             st.sender(token)?;
         }
@@ -298,6 +367,9 @@ impl Engine {
         files: Vec<Attachment>,
     ) -> Result<Reply> {
         if host.ssh.is_empty() {
+            if let Some(token) = token {
+                self.authorize_directory(host, &packet, token, None).await?;
+            }
             let refs = files
                 .iter()
                 .map(|a| attachment::local_ref(&packet.message_id, a))
@@ -314,6 +386,12 @@ impl Engine {
                 endpoint(&st.destination(&host.name)?) == endpoint(host),
                 "Host changed"
             );
+        }
+        if client.directories
+            && let Some(token) = token
+        {
+            self.authorize_directory(host, &packet, token, Some(&mut client))
+                .await?;
         }
         if files.is_empty() {
             return client.call(Request::Coordinate { request: packet }).await;
@@ -443,10 +521,14 @@ impl Engine {
             st.rev += 1;
             return Ok(reply(summary(&t)));
         }
+        ensure!(
+            args.get("host").is_none_or(Value::is_string),
+            "Expected host name"
+        );
         let host = self
             .lock()
             .destination(args["host"].as_str().unwrap_or("local"))?;
-        if matches!(name, "discover" | "list_sessions" | "read_session") {
+        if crate::peer::personal_tool(name) || matches!(name, "list_sessions" | "read_session") {
             if name == "read_session"
                 && host.ssh.is_empty()
                 && args["session"].as_str().is_none_or(|s| s == source)

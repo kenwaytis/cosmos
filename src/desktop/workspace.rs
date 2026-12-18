@@ -82,8 +82,8 @@ impl Desk {
                     .child(self.button(("new-project", n), I::Plus, "", Do::HostNew(n), cx)),
             );
             for s in self.projects(n) {
-                let selected = n == self.host && current.is_some_and(|cur| cur.path == s.path);
-                let path = s.path.clone();
+                let selected = n == self.host && current.is_some_and(|cur| cur.path == *s);
+                let path = s.clone();
                 card = card.child(
                     click(
                         format!("project-{n}-{path}"),
@@ -1425,6 +1425,12 @@ impl Render for Desk {
                         ));
                 }
                 body = body.child(messages);
+            }
+            if personal
+                && self.data().id == self.id
+                && let Some(prompt) = &self.data().live.directory_prompt
+            {
+                body = body.child(self.directory_card(prompt, cx));
             }
             body = body.child(self.composer(s, width < px(690.), cx));
             if blank && !chat && suggestions_height > 0. {

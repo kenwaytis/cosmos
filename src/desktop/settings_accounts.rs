@@ -386,6 +386,14 @@ impl Desk {
                     )),
             );
         }
+        if local.matches(&[
+            "Project directory access",
+            "Full access",
+            "On demand",
+            "Host",
+        ]) {
+            local.push(self.directory_settings(0, cx));
+        }
         if self.settings.host_error {
             if remote.matches(&["Add host", "Edit host", "Remove host"]) {
                 remote.push(label(tr("Could not update hosts"), p.status.error));
@@ -407,6 +415,9 @@ impl Desk {
                     "Edit host",
                     "Remove host",
                     "Reload host",
+                    "Project directory access",
+                    "Full access",
+                    "On demand",
                     "Remote Host updates",
                     "Automatic updates",
                     "Ask first",
@@ -461,6 +472,7 @@ impl Desk {
                         ),
                 );
                 if let Some(n) = active {
+                    remote.push(self.directory_settings(n, cx));
                     remote.push(self.remote_panel(n, cx));
                 }
                 if let Some(n) = active
@@ -686,5 +698,153 @@ impl Desk {
                     ))
                     .child(self.primary("confirm-setting", I::Check, confirm, action, cx)),
             )
+    }
+}
+
+impl Desk {
+    fn directory_settings(&self, n: usize, cx: &Context<Self>) -> Div {
+        use cosmos_agent::DirectoryChange::*;
+        let p = cx.ink();
+        let mut panel = stack()
+            .gap_2()
+            .py_2()
+            .child(heading("Project directory access", p));
+        let m = &self.machines[n];
+        if !m.online {
+            return panel.child(label(m.status(), p.foreground.muted));
+        }
+        let Some(policy) = &m.data.directory_policy else {
+            return panel.child(label(
+                tr("Update Host to manage directory access"),
+                p.foreground.muted,
+            ));
+        };
+        let change = |change| {
+            Do::Directory(
+                n,
+                Request::DirectoryUpdate {
+                    revision: policy.revision.clone(),
+                    change,
+                },
+            )
+        };
+        let mut modes = line();
+        for (id, title, on) in [
+            ("on-demand", "On demand", false),
+            ("all-projects", "Full access", true),
+        ] {
+            modes = modes.child(command((id, n), title, change(Full(on)), p, cx).when(
+                policy.full == on,
+                |d| {
+                    d.bg(p.interaction.selected)
+                        .text_color(p.interaction.selected_foreground)
+                },
+            ));
+        }
+        let explanation = tr(
+            "Full access skips directory prompts for browsing, searching, creating and connecting projects. OS and execution rules still apply.",
+        );
+        panel = panel
+            .child(modes)
+            .child(label(explanation, p.foreground.secondary));
+        if let Some(path) = &policy.default {
+            panel = panel.child(
+                line()
+                    .child(
+                        grow().child(text(format!("{}: {path}", tr("Default project directory")))),
+                    )
+                    .child(action(
+                        ("clear-default", n),
+                        "Clear",
+                        change(Default(None)),
+                        p,
+                        cx,
+                    )),
+            );
+        }
+        for (i, path) in policy.roots.iter().enumerate() {
+            let mut entry = line().child(grow().child(text(path.clone())));
+            if policy.default.as_ref() != Some(path) {
+                entry = entry.child(action(
+                    format!("prefer-{n}-{i}"),
+                    "Use as default directory",
+                    change(Default(Some(path.clone()))),
+                    p,
+                    cx,
+                ));
+            }
+            panel = panel.child(entry.child(action(
+                format!("revoke-{n}-{i}"),
+                "Revoke",
+                change(Revoke(path.clone())),
+                p,
+                cx,
+            )));
+        }
+        panel
+    }
+    pub(crate) fn directory_card(
+        &self,
+        prompt: &cosmos_agent::DirectoryPrompt,
+        cx: &Context<Self>,
+    ) -> Div {
+        use cosmos_agent::DirectoryChoice::*;
+        let p = cx.ink();
+        let mut buttons = line().flex_wrap();
+        for (id, title, choice) in [
+            ("deny-dir", "Cancel", Cancel),
+            (
+                "allow-dir-default",
+                "Allow and set as default directory",
+                AllowDefault,
+            ),
+            ("allow-dir", "Allow access", Allow),
+        ] {
+            buttons = buttons.child(command(
+                id,
+                title,
+                Do::Directory(
+                    self.host,
+                    Request::DirectoryAnswer {
+                        id: self.id.clone(),
+                        nonce: prompt.nonce.clone(),
+                        host: prompt.host.clone(),
+                        choice,
+                    },
+                ),
+                p,
+                cx,
+            ));
+        }
+        let paths = div()
+            .id(prompt.nonce.clone())
+            .max_h(px(90.))
+            .overflow_y_scroll()
+            .child(text(prompt.path.clone()))
+            .when(prompt.path != prompt.target, |d| {
+                d.child(text(format!("{}: {}", tr("Target"), prompt.target)))
+            });
+        let scope = tr(
+            "Allow browsing, searching, creating and connecting projects in this directory and its subdirectories until revoked.",
+        );
+        stack()
+            .mx_3()
+            .p_3()
+            .gap_2()
+            .rounded_lg()
+            .border_1()
+            .border_color(p.accent.text)
+            .bg(p.surface.elevated)
+            .child(
+                text(format!(
+                    "{} · Host: {}",
+                    tr("Project directory access"),
+                    prompt.host
+                ))
+                .text_color(p.accent.text),
+            )
+            .child(paths)
+            .child(label(scope, p.foreground.secondary))
+            .child(buttons)
     }
 }

@@ -96,7 +96,7 @@ pub fn scoped(cfg: &Config, personal: bool) -> Vec<Value> {
         );
     }
     for e in cfg.extensions.iter().filter(|e| {
-        e.slot == "tool" && !(personal && matches!(e.name.as_str(), "discover" | chat::NAME))
+        e.slot == "tool" && !(personal && (peer::personal_tool(&e.name) || e.name == chat::NAME))
     }) {
         add(
             &e.name,

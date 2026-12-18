@@ -1,5 +1,12 @@
 # ~/.cosmos/config.toml — each machine owns its models, keys and tools.
 # `cosmos reload` applies changes between turns. The desktop default overrides list order.
+# Manage project access per Host in Settings > Hosts & connections.
+# On demand (default) asks in chat even when no directories are approved.
+# The preferred location alone never grants access.
+# full_project_access = false
+# project_roots = ["/home/alice/src"]
+# default_project_directory = "/home/alice/src"
+
 [[models]]
 name = "DeepSeek"
 id = "deepseek-flash"

@@ -46,7 +46,10 @@ impl Lab {
         endpoint.and_then(Stream::connect).is_ok()
     }
     fn serve(dir: &tempfile::TempDir) -> Child {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_cosmos"))
+        Self::serve_with(dir, &mut Command::new(env!("CARGO_BIN_EXE_cosmos")))
+    }
+    fn serve_with(dir: &tempfile::TempDir, command: &mut Command) -> Child {
+        let mut child = command
             .arg("serve")
             .env("COSMOS_HOME", dir.path())
             .stdin(Stdio::null())
@@ -3013,4 +3016,382 @@ fn primary_rebinding_requires_fresh_consent_and_does_not_backfill() {
         assert!(b.to_string().contains("start-here"));
         json!({"content":"[]"})
     });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn personal_directory_tools_create_sync_and_delegate() {
+    let root = tempfile::Builder::new()
+        .prefix("cosmos-projects-")
+        .tempdir()
+        .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let lab = Lab::new(&format!(
+        "project_roots=[{0:?}]\ndefault_project_directory={0:?}\n[[models]]\nname='fixture'\nid='fixture'\nurl='http://{1}/chat'\n",
+        root.path(),
+        listener.local_addr().unwrap()
+    ));
+    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
+    let project = root.path().join("新项目");
+    let id = lab.run(&["run", "--personal", "--detach", "delegate"]);
+    personal_step(&listener, |b| {
+        assert!(is_personal(b));
+        assert!(b["tools"].to_string().contains("search_directories"));
+        json!({"tool_calls":[tool_call(0,"browse_directories",json!({}))]})
+    });
+    personal_step(&listener, |b| {
+        assert!(
+            b["messages"]
+                .to_string()
+                .contains(root.path().to_str().unwrap())
+        );
+        json!({"tool_calls":[tool_call(0,"add_workspace",json!({"path":project,"create_if_missing":true}))]})
+    });
+    personal_step(&listener, |b| {
+        let snap = lab.snapshot(&id);
+        assert_eq!(snap.id, id);
+        assert_eq!(snap.sessions.len(), 1);
+        assert_eq!(snap.workspaces, [project.to_str().unwrap()]);
+        let result: Value = serde_json::from_str(
+            b["messages"].as_array().unwrap().last().unwrap()["content"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            result,
+            json!({"workspace":project,"created":true,"added":true})
+        );
+        json!({"tool_calls":[tool_call(0,"start_session",json!({"workspace":result["workspace"],"agent":"cell","message":"Develop","key":"new"}))]})
+    });
+    for _ in 0..2 {
+        personal_step(&listener, |b| {
+            if !is_personal(b) {
+                assert!(!b["tools"].to_string().contains("add_workspace"));
+            }
+            json!({"content":"done"})
+        });
+    }
+    lab.run(&["watch", &id]);
+    assert_eq!(lab.snapshot(&id).tasks[0].path, project.to_str().unwrap());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn personal_directory_scope_is_target_local_and_rechecked() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::Builder::new()
+        .prefix("cosmos-scope-")
+        .tempdir()
+        .unwrap();
+    let root = tmp.path().join("projects");
+    let repo = root.join("group/Example");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    fs::write(repo.join("Cargo.toml"), "private content").unwrap();
+    for path in ["node_modules/Example", ".ssh/Example", "build/Example"] {
+        fs::create_dir_all(root.join(path).join(".git")).unwrap();
+    }
+    symlink(tmp.path(), root.join("alias")).unwrap();
+    let config = format!(
+        "project_roots=[{root:?}]\ndefault_project_directory={:?}",
+        tmp.path()
+    );
+    let model = "[[models]]\nname='fixture'\nid='fixture'\nurl='http://127.0.0.1:1/chat'";
+    let mut lab = Lab::new(&format!("{config}\n{model}"));
+    let other = Lab::new(&format!("default_project_directory={root:?}\n{model}"));
+    let call = |host: &Lab, name: &str, args: Value| {
+        host.relay(json!({"op":"coordinate","request":{"name":name,"source":"other-host","agent":"cell","message_id":"bb11aa11222233334444555566667777","args":args}}))
+    };
+    let ok = |host: &Lab, name: &str, args: Value| {
+        let r = call(host, name, args);
+        assert!(r.error.is_empty(), "{}", r.error);
+        serde_json::from_str::<Value>(&r.text).unwrap()
+    };
+    assert!(ok(&lab, "discover", json!({}))["directories"]["default_project_directory"].is_null());
+    assert!(
+        !call(&other, "add_workspace", json!({"path":repo}))
+            .error
+            .is_empty()
+    );
+    let search =
+        json!({"path":root,"name":"example","projects_only":true,"unregistered_only":true});
+    let result = ok(&lab, "search_directories", search.clone());
+    assert_eq!(result["directories"].as_array().unwrap().len(), 1);
+    assert_eq!(result["directories"][0]["git"], true);
+    assert!(!result.to_string().contains("private content"));
+    assert_eq!(
+        ok(&lab, "search_directories", json!({"path":root,"limit":1}))["truncated"],
+        true
+    );
+    assert_eq!(
+        ok(
+            &lab,
+            "browse_directories",
+            json!({"path":root.join("group")})
+        )["parent"],
+        json!(root)
+    );
+    for path in [
+        tmp.path().to_owned(),
+        root.clone(),
+        repo.clone(),
+        root.join("alias/escape"),
+        root.join("../escape"),
+        root.join(".ssh/key"),
+        root.join("new/missing"),
+    ] {
+        assert!(
+            !call(
+                &lab,
+                "add_workspace",
+                json!({"path":path,"create_if_missing":true})
+            )
+            .error
+            .is_empty(),
+            "{path:?}"
+        );
+    }
+    assert!(!tmp.path().join("escape").exists());
+    assert!(lab.snapshot("").workspaces.is_empty());
+    assert_eq!(
+        ok(&lab, "add_workspace", json!({"path":repo}))["added"],
+        true
+    );
+    assert_eq!(
+        ok(&lab, "add_workspace", json!({"path":repo.join(".")}))["added"],
+        false
+    );
+    assert_eq!(
+        ok(&lab, "search_directories", search)["directories"],
+        json!([])
+    );
+    assert!(other.snapshot("").workspaces.is_empty());
+    lab.server.kill().unwrap();
+    lab.server.wait().unwrap();
+    lab.server = Lab::serve(&lab.dir);
+    assert_eq!(lab.snapshot("").workspaces.len(), 1);
+    fs::write(lab.dir.path().join("config.toml"), model).unwrap();
+    lab.run(&["reload"]);
+    assert_eq!(
+        ok(&lab, "discover", json!({"workspace":repo}))["workspaces"][0]["unavailable"],
+        true
+    );
+    fs::write(
+        lab.dir.path().join("config.toml"),
+        format!("{config}\n{model}"),
+    )
+    .unwrap();
+    lab.run(&["reload"]);
+    assert!(ok(&lab, "discover", json!({}))["workspaces"][0]["unavailable"].is_null());
+    fs::rename(&repo, root.join("moved")).unwrap();
+    symlink(tmp.path(), &repo).unwrap();
+    let err = call(
+        &lab,
+        "start_session",
+        json!({"workspace":repo,"agent":"cell","message":"check"}),
+    )
+    .error;
+    assert!(!err.is_empty());
+    assert_eq!(
+        ok(&lab, "discover", json!({"workspace":repo}))["workspaces"][0]["unavailable"],
+        true
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn personal_directory_remote_handshake_and_registration() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::Builder::new()
+        .prefix("cosmos-remote-")
+        .tempdir()
+        .unwrap();
+    let root = tmp.path().join("projects");
+    fs::create_dir(&root).unwrap();
+    let dest = Lab::new(&format!("project_roots=[{root:?}]\ncell=false"));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut source = Lab::new(&format!(
+        "[[hosts]]\nname='remote'\nssh='fixture'\nbinary='cosmos'\n[[models]]\nname='fixture'\nid='fixture'\nurl='http://{}/chat'\n",
+        listener.local_addr().unwrap()
+    ));
+    source.server.kill().unwrap();
+    source.server.wait().unwrap();
+    // Only replace ssh for this child. Exercise the actual relay, handshake and target daemon.
+    let ssh = tmp.path().join("ssh");
+    fs::write(
+        &ssh,
+        "#!/bin/sh\nexport COSMOS_HOME=\"$TEST_DEST\"\nexec \"$TEST_BIN\" connect\n",
+    )
+    .unwrap();
+    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o700)).unwrap();
+    source.server = Lab::serve_with(
+        &source.dir,
+        Command::new(env!("CARGO_BIN_EXE_cosmos"))
+            .env("TEST_DEST", dest.dir.path())
+            .env("TEST_BIN", env!("CARGO_BIN_EXE_cosmos"))
+            .env("PATH", format!("{}:/usr/bin:/bin", tmp.path().display())),
+    );
+    source.relay(json!({"op":"provider","action":"title_route","value":"off"}));
+    let project = tmp.path().join("remote-only");
+    let id = source.run(&["run", "--personal", "--detach", "add remote"]);
+    personal_step(
+        &listener,
+        |_| json!({"tool_calls":[tool_call(0,"browse_directories",json!({"host":"remote"}))]}),
+    );
+    personal_step(&listener, |b| {
+        assert!(
+            b["messages"].to_string().contains(root.to_str().unwrap()),
+            "{}",
+            b["messages"]
+        );
+        json!({"tool_calls":[tool_call(0,"add_workspace",json!({"host":"remote","path":project,"create_if_missing":true}))]})
+    });
+    let card = directory_prompt(&source, &id);
+    assert_eq!(card.host, "remote");
+    assert_eq!(card.path, tmp.path().to_str().unwrap());
+    assert_eq!(card.target, project.to_str().unwrap());
+    assert!(source.relay(json!({"op":"directory_answer","id":id,"host":"remote","nonce":card.nonce,"choice":"Allow"})).error.is_empty());
+    personal_step(&listener, |_| json!({"content":"ok"}));
+    source.run(&["watch", &id]);
+    assert!(
+        source
+            .snapshot("")
+            .directory_policy
+            .unwrap()
+            .roots
+            .is_empty()
+    );
+    assert_eq!(dest.snapshot("").directory_policy.unwrap().roots.len(), 2);
+    assert!(source.snapshot(&id).workspaces.is_empty());
+    assert_eq!(dest.snapshot("").workspaces, [project.to_str().unwrap()]);
+}
+
+#[cfg(target_os = "linux")]
+fn directory_prompt(lab: &Lab, id: &str) -> cosmos_agent::DirectoryPrompt {
+    let start = Instant::now();
+    loop {
+        if let Some(p) = lab.snapshot(id).live.directory_prompt {
+            return p;
+        }
+        assert!(start.elapsed() < Duration::from_secs(8));
+        thread::sleep(Duration::from_millis(40));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn personal_directory_card_lifecycle() {
+    let root = tempfile::Builder::new()
+        .prefix("cosmos-approval-")
+        .tempdir()
+        .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut lab = Lab::new(&format!(
+        "# keep\n[[models]]\nname='fixture'\nid='fixture'\nurl='http://{}/chat'\n",
+        listener.local_addr().unwrap()
+    ));
+    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
+    let policy = || lab.snapshot("").directory_policy.unwrap();
+    assert!(!policy().full);
+    for choice in ["Cancel", "Expired", "AllowDefault"] {
+        let id = lab.run(&["run", "--personal", "--detach", choice]);
+        let request = json!({"tool_calls":[tool_call(0,"add_workspace",json!({"path":root.path(),"choice":"AllowDefault"}))]});
+        personal_step(&listener, |_| request.clone());
+        let card = directory_prompt(&lab, &id);
+        assert_eq!(card.path, root.path().to_str().unwrap());
+        assert!(policy().roots.is_empty());
+        let answer = |host: &str, action: &str| {
+            lab.relay(json!({"op":"directory_answer","id":id,"host":host,"nonce":card.nonce,"choice":action}))
+        };
+        assert!(!answer("remote", "Allow").error.is_empty());
+        if choice == "Expired" {
+            assert!(lab.relay(json!({"op":"reload"})).error.is_empty());
+        }
+        assert!(
+            answer("local", if choice == "Expired" { "Allow" } else { choice })
+                .error
+                .is_empty()
+        );
+        assert!(!answer("local", "Allow").error.is_empty());
+        if choice == "Cancel" {
+            personal_step(&listener, |_| request);
+        }
+        personal_step(&listener, |_| json!({"content":"done"}));
+        lab.run(&["watch", &id]);
+        assert!(lab.snapshot(&id).live.directory_prompt.is_none());
+        assert_eq!(policy().roots.is_empty(), choice != "AllowDefault");
+    }
+    let before = policy();
+    assert_eq!(before.default.as_ref(), before.roots.first());
+    assert_eq!(lab.snapshot("").workspaces, before.roots);
+    let update = |revision: &str, change: Value| {
+        lab.relay(json!({"op":"directory_update","revision":revision,"change":change}))
+    };
+    {
+        let _edit = Config::edit_lock(&lab.dir.path().join("config.toml")).unwrap();
+        assert!(
+            !update(&before.revision, json!({"Full":true}))
+                .error
+                .is_empty()
+        );
+        assert!(!policy().full);
+    }
+    assert!(
+        update(&before.revision, json!({"Full":true}))
+            .error
+            .is_empty()
+    );
+    assert!(
+        !update(&before.revision, json!({"Full":false}))
+            .error
+            .is_empty()
+    );
+    assert!(
+        update(&policy().revision, json!({"Revoke":before.roots[0]}))
+            .error
+            .is_empty()
+    );
+    lab.server.kill().unwrap();
+    lab.server.wait().unwrap();
+    lab.server = Lab::serve(&lab.dir);
+    let after = lab.snapshot("").directory_policy.unwrap();
+    assert!(after.full && after.roots.is_empty());
+    assert_eq!(after.default, before.default);
+    assert!(
+        fs::read_to_string(lab.dir.path().join("config.toml"))
+            .unwrap()
+            .contains("# keep")
+    );
+    let call = |name: &str, args: Value| {
+        lab.relay(json!({"op":"coordinate","request":{"name":name,"args":args,"source":"test","agent":"cell","message_id":""}}))
+    };
+    let project = root.path().join("new");
+    assert!(
+        call(
+            "add_workspace",
+            json!({"path":project,"create_if_missing":true})
+        )
+        .error
+        .is_empty()
+    );
+    for tool in ["search_directories", "browse_directories"] {
+        assert!(call(tool, json!({"path":root.path()})).text.contains("new"));
+    }
+    assert!(
+        !call("browse_directories", json!({"path":"/etc"}))
+            .error
+            .is_empty()
+    );
+    assert!(
+        lab.relay(
+            json!({"op":"directory_update","revision":after.revision,"change":{"Full":false}})
+        )
+        .error
+        .is_empty()
+    );
+    assert!(
+        !call("add_workspace", json!({"path":project}))
+            .error
+            .is_empty()
+    );
 }

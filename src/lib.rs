@@ -168,6 +168,12 @@ pub struct Extension {
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct Config {
+    #[serde(default)]
+    pub full_project_access: bool,
+    #[serde(default)]
+    pub project_roots: Vec<String>,
+    #[serde(default)]
+    pub default_project_directory: Option<String>,
     #[serde(default = "enabled")]
     pub cell: bool,
     #[serde(default)]
@@ -180,6 +186,18 @@ pub struct Config {
     pub instructions: String,
 }
 impl Config {
+    /// Desktop connection edits and Host directory decisions replace the same file.
+    /// Lock a stable sibling, not the inode replaced by the atomic rename.
+    pub fn edit_lock(path: &std::path::Path) -> Result<fs::File> {
+        let lock = fs::File::options()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(path.with_extension("toml.lock"))?;
+        lock.try_lock()
+            .context("Another settings change is in progress")?;
+        Ok(lock)
+    }
     pub fn load() -> Result<Self> {
         let path = home().join("config.toml");
         Self::parse(&fs::read_to_string(&path)?).with_context(|| path.display().to_string())
@@ -377,6 +395,41 @@ pub struct Entry {
     #[serde(default)]
     pub data: Value,
 }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DirectoryPolicy {
+    pub revision: String,
+    pub full: bool,
+    pub roots: Vec<String>,
+    pub default: Option<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum DirectoryChange {
+    Full(bool),
+    Revoke(String),
+    Default(Option<String>),
+    Grant { path: String, preferred: bool },
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum DirectoryChoice {
+    Cancel,
+    Allow,
+    AllowDefault,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DirectoryPrompt {
+    pub nonce: String,
+    pub host: String,
+    pub path: String,
+    pub target: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub enum DirectoryTarget {
+    Path { path: String, create: bool },
+    Workspace(String),
+    Session(String),
+}
+
 /// UTF-8 byte ranges in the portable assistant text / reasoning and indices
 /// into `calls`. Stored in the journal as well as the uncommitted tail.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -389,6 +442,8 @@ pub enum Block {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Live {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub directory_prompt: Option<DirectoryPrompt>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub question: Option<i64>,
     // Short status for CLI. Never contains tool arguments.
@@ -520,6 +575,10 @@ pub struct ContactMessage {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Snapshot {
     #[serde(default)]
+    pub directory_policy: Option<DirectoryPolicy>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspaces: Vec<String>,
+    #[serde(default)]
     pub routed_starts: bool,
     #[serde(default)]
     pub route_defaults: Option<std::collections::BTreeMap<String, delegation::Choice>>,
@@ -558,6 +617,19 @@ pub enum ImageRef {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
+    DirectoryProbe {
+        target: DirectoryTarget,
+    },
+    DirectoryUpdate {
+        revision: String,
+        change: DirectoryChange,
+    },
+    DirectoryAnswer {
+        id: String,
+        nonce: String,
+        host: String,
+        choice: DirectoryChoice,
+    },
     Attached {
         request: Box<Request>,
         attachments: Vec<attachments::Attachment>,

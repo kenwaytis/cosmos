@@ -46,6 +46,8 @@ struct Waiting {
     resume: tokio::sync::oneshot::Sender<()>,
 }
 struct Run {
+    directory_answer: Option<tokio::sync::oneshot::Sender<DirectoryChoice>>,
+    declined: std::collections::HashSet<String>,
     depth: u8,
     steering_route: Option<String>,
     active_model: String,
@@ -70,6 +72,7 @@ struct ProjectionKey {
     config_epoch: u64,
 }
 struct State {
+    directory_revision: String,
     registry: runtime::Registry,
     transfers: HashMap<String, managed::Transfer>,
     proxy_jobs: std::collections::HashSet<String>,
@@ -261,6 +264,8 @@ impl Engine {
                 chain: vec![],
                 meter: st.store.meter(id).expect("published session"),
                 waiting: None,
+                directory_answer: None,
+                declined: Default::default(),
                 cancel: cancel.clone(),
                 live: Live::default(),
             },
@@ -287,6 +292,7 @@ impl Engine {
                 workspaces: workspaces::Registry::load()?,
                 projections: HashMap::new(),
                 config_epoch: 0,
+                directory_revision: uuid::Uuid::new_v4().to_string(),
                 store: Store::open()?,
                 config,
                 runs: HashMap::new(),
@@ -462,9 +468,10 @@ impl Engine {
                     path.display().to_string() != personal_path()?,
                     "Personal workspace is not a project"
                 );
-                self.lock()
-                    .workspaces
-                    .register(&path.display().to_string())?;
+                let mut st = self.lock();
+                if st.workspaces.register(&path.display().to_string(), false)? {
+                    st.rev += 1;
+                }
                 return Ok(Reply::default());
             }
             Request::UndoMemory { id, key } => {
@@ -715,7 +722,14 @@ impl Engine {
                         }
                     }
                     let mut snap = Snapshot {
+                        directory_policy: Some(DirectoryPolicy {
+                            revision: st.directory_revision.clone(),
+                            full: st.config.full_project_access,
+                            roots: st.config.project_roots.clone(),
+                            default: st.config.default_project_directory.clone(),
+                        }),
                         routed_starts: true,
+                        workspaces: st.workspaces.paths(&[]),
                         route_defaults: Some(st.store.defaults.clone()),
                         catalog,
                         id: id.clone(),
@@ -908,7 +922,10 @@ impl Engine {
         let mut st = self.lock();
         let mut r = Reply::default();
         ensure!(!self.shutdown.is_cancelled(), "host stopping");
-        if !matches!(req, Request::Tree { .. } | Request::Preview { .. }) {
+        if !matches!(
+            req,
+            Request::Tree { .. } | Request::Preview { .. } | Request::DirectoryProbe { .. }
+        ) {
             st.rev += 1;
         }
         match req {
@@ -927,6 +944,35 @@ impl Engine {
             | Request::Peer { .. }
             | Request::Mailbox { .. }
             | Request::Relay { .. } => unreachable!(),
+            Request::DirectoryProbe { target } => return st.directory_probe(target),
+            Request::DirectoryUpdate { revision, change } => {
+                st.directory_update(&revision, change)?
+            }
+            Request::DirectoryAnswer {
+                id,
+                nonce,
+                host,
+                choice,
+            } => {
+                let run = st
+                    .runs
+                    .get_mut(&id)
+                    .filter(|run| {
+                        !run.cancel.is_cancelled()
+                            && run
+                                .live
+                                .directory_prompt
+                                .as_ref()
+                                .is_some_and(|p| p.nonce == nonce && p.host == host)
+                    })
+                    .context("Expired directory request")?;
+                run.directory_answer
+                    .take()
+                    .context("Already answered")?
+                    .send(choice)
+                    .map_err(|_| anyhow::anyhow!("Expired directory request"))?;
+                run.live.directory_prompt = None;
+            }
             Request::Link {
                 id,
                 peer,
@@ -1388,6 +1434,7 @@ impl Engine {
                     config.cell == st.config.cell,
                     "Restart the Host to enable or disable Cosmos Cell"
                 );
+                st.directory_revision = uuid::Uuid::new_v4().to_string();
                 st.config = config;
                 st.config_epoch += 1;
             }
@@ -1478,6 +1525,11 @@ impl Engine {
                             0
                         };
                         run.active_model.clone_from(&selection.session.model);
+                        run.directory_answer = None;
+                        run.live.directory_prompt = None;
+                        if item.mode != "wake" {
+                            run.declined.clear();
+                        }
                         run.token = selection.token.clone();
                         run.agent = selection.agent().into();
                         run.chain = network::chain(&item);
@@ -1995,7 +2047,7 @@ impl Engine {
             match serde_json::from_str::<Value>(&call.arguments) {
                 Ok(args)
                     if crate::peer::is_tool(&call.name)
-                        || (s.personal && call.name == "discover") =>
+                        || (s.personal && crate::peer::personal_tool(&call.name)) =>
                 {
                     let token = self.lock().runs[id].token.clone();
                     self.peer(&token, &call.name, args).await.map(|r| r.text)

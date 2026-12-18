@@ -14,6 +14,7 @@ enum Target {
     Projects,
     Engineering,
     Session(usize, String),
+    Project(usize, String),
     Folder,
     Hosts,
     Agents,
@@ -26,6 +27,7 @@ impl Target {
             Self::Projects => Do::Open(Menu::AllProjects),
             Self::Engineering => Do::Engineering,
             Self::Session(n, id) => Do::Select(*n, id.clone()),
+            Self::Project(n, path) => Do::Create(*n, path.clone()),
             Self::Folder => Do::Pick,
             Self::Hosts => Do::Open(Menu::Settings(Page::Hosts)),
             Self::Agents => Do::Open(Menu::Agents),
@@ -43,6 +45,37 @@ struct Item {
     state: Status,
 }
 
+impl Item {
+    fn target(&self) -> Target {
+        if self.count == 0 {
+            Target::Project(self.host, self.path.clone())
+        } else {
+            Target::Session(self.host, self.session.clone())
+        }
+    }
+}
+fn include_registered<'a>(
+    rows: &mut Vec<Item>,
+    paths: impl Iterator<Item = (usize, &'a String, bool)>,
+) {
+    let mut seen: HashSet<_> = rows.iter().map(|i| (i.host, i.path.clone())).collect();
+    for (host, path, online) in paths {
+        if seen.insert((host, path.clone())) {
+            rows.push(Item {
+                host,
+                session: String::new(),
+                title: leaf(path),
+                path: path.clone(),
+                count: 0,
+                state: if online {
+                    Status::Idle
+                } else {
+                    Status::Offline
+                },
+            });
+        }
+    }
+}
 fn items<'a>(
     sessions: impl Iterator<Item = (usize, &'a Session, Status)>,
     projects: bool,
@@ -98,7 +131,7 @@ impl Desk {
     }
 
     fn bench_items(&self) -> Vec<Item> {
-        items(
+        let mut rows = items(
             self.machines.iter().enumerate().flat_map(|(n, m)| {
                 m.data
                     .sessions
@@ -107,7 +140,17 @@ impl Desk {
                     .map(move |s| (n, s, self.status(n, s)))
             }),
             self.menu == Menu::AllProjects,
-        )
+        );
+        if self.menu == Menu::AllProjects {
+            include_registered(
+                &mut rows,
+                self.machines
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(n, m)| m.data.workspaces.iter().map(move |p| (n, p, m.online))),
+            );
+        }
+        rows
     }
 
     pub(super) fn workbench_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> Option<Do> {
@@ -129,11 +172,7 @@ impl Desk {
             choices.extend([Target::Projects, Target::Engineering]);
         }
         let start = choices.len();
-        choices.extend(
-            self.bench_items()
-                .into_iter()
-                .map(|i| Target::Session(i.host, i.session)),
-        );
+        choices.extend(self.bench_items().into_iter().map(|i| i.target()));
         let end = choices.len();
         choices.extend(if projects {
             [Target::Folder, Target::Hosts]
@@ -357,9 +396,9 @@ impl Desk {
         let tip = format!("{}\n{} / {}", item.title, host, item.path);
         let state = item.state;
         let color = state.color(p);
-        let target = Target::Session(item.host, item.session.clone());
+        let target = item.target();
         let selected = Some(&target) == self.bench.cursor.as_ref();
-        let id = format!("bench-{}-{}", item.host, item.session);
+        let id = format!("bench-{}-{}-{}", item.host, item.session, item.path);
         click(id, target.action(), cx)
             .w_full()
             .h(px(56.))
@@ -419,7 +458,7 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
-    use super::{Do, Session, Status, Target, items};
+    use super::{Do, Session, Status, Target, include_registered, items};
 
     fn session(id: &str, updated: i64) -> Session {
         Session {
@@ -428,6 +467,23 @@ mod tests {
             updated,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn registered_paths_merge_without_inventing_sessions() {
+        let mut rows = items(
+            [(0, &session("real", 1), Status::Running)].into_iter(),
+            true,
+        );
+        let path = "same".to_string();
+        include_registered(
+            &mut rows,
+            [(0, &path, true), (1, &path, true), (1, &path, true)].into_iter(),
+        );
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].target(), Target::Session(0, "real".into()));
+        assert_eq!(rows[1].count, 0);
+        assert!(matches!(rows[1].target().action(),Do::Create(1,p) if p==path));
     }
 
     #[test]
