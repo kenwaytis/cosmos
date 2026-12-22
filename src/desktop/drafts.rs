@@ -328,11 +328,14 @@ impl Desk {
         if m.online
             && !path.is_empty()
             && path != m.data.personal_path
-            && m.registered.insert(path.to_owned())
+            && !m.registered.contains(path)
+            && self.links[n]
+                .try_send(Intent::Call(Request::Register {
+                    path: path.to_owned(),
+                }))
+                .is_ok()
         {
-            let _ = self.links[n].try_send(Intent::Call(Request::Register {
-                path: path.to_owned(),
-            }));
+            m.registered.insert(path.to_owned());
         }
     }
     pub fn blank(&self) -> Option<&Draft> {

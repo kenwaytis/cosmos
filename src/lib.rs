@@ -25,6 +25,8 @@ pub use providers::{
 };
 mod agent_packages;
 mod engine;
+mod live_sync;
+pub use live_sync::{LivePatch, StreamCursor};
 pub mod metrics;
 mod model;
 mod skills;
@@ -704,6 +706,8 @@ pub enum Request {
         query: String,
     },
     Sync {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stream: Option<Box<StreamCursor>>,
         #[serde(default, skip_serializing_if = "is_false")]
         contact: bool,
         id: String,
@@ -830,6 +834,7 @@ impl Request {
     }
     pub fn sync(id: &str) -> Self {
         Self::Sync {
+            stream: None,
             contact: false,
             id: id.into(),
             after: 0,
@@ -840,6 +845,10 @@ impl Request {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Reply {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<Box<StreamCursor>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub patch: Option<Box<LivePatch>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub entries: Vec<Entry>,
     #[serde(skip_serializing_if = "String::is_empty")]

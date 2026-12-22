@@ -37,7 +37,9 @@ fn endpoint() -> Result<Name<'static>> {
     }
 }
 async fn send(out: &mut (impl AsyncWrite + Unpin), msg: &impl Serialize) -> Result<()> {
-    let mut b = serde_json::to_vec(msg)?;
+    send_frame(out, serde_json::to_vec(msg)?).await
+}
+async fn send_frame(out: &mut (impl AsyncWrite + Unpin), mut b: Vec<u8>) -> Result<()> {
     b.push(b'\n');
     out.write_all(&b).await?;
     out.flush().await?;
@@ -51,6 +53,7 @@ async fn serve_one(socket: Stream, engine: Engine) -> Result<()> {
             Ok((VERSION, req)) if !channel.active() => engine.handle(req).await,
             _ => channel.receive(&engine, &line).await,
         };
+        drop(line);
         let mut reply = result.unwrap_or_else(|e| Reply {
             error: format!("{e:#}"),
             ..Default::default()
@@ -61,12 +64,24 @@ async fn serve_one(socket: Stream, engine: Engine) -> Result<()> {
                 concat!("build:", env!("COSMOS_BUILD_ID")).into(),
                 format!("protocol:{VERSION}"),
                 "personal-v1".into(),
+                "live-sync-v1".into(),
                 "project-directories-v2".into(),
                 "upgrade-shutdown-v1".into(),
                 attachment::instance().into(),
             ];
         }
-        send(&mut &socket, &reply).await?;
+        // serve runs on a current-thread executor. A reconnect can carry the
+        // entire path; do not stall other clients or hold the projection as
+        // well as the encoded frame while waiting for a slow socket.
+        let encode_off_thread =
+            reply.snapshot.is_some() || reply.patch.as_ref().is_some_and(|p| p.large());
+        let encode = move || serde_json::to_vec(&reply);
+        let bytes = if encode_off_thread {
+            tokio::task::spawn_blocking(encode).await??
+        } else {
+            encode()?
+        };
+        send_frame(&mut &socket, bytes).await?;
         if engine.shutdown.is_cancelled() {
             break;
         }
@@ -436,8 +451,14 @@ impl Client {
             if self.input.read_line(&mut line).await? == 0 {
                 anyhow::bail!("connection closed. {}", self.ssh_error().await)
             }
-            serde_json::from_str::<Reply>(&line)
-                .context("invalid reply; check remote login banner and protocol version")
+            let large = line.len() >= 256 * 1024;
+            let decode = move || serde_json::from_str::<Reply>(&line);
+            if large {
+                tokio::task::spawn_blocking(decode).await?
+            } else {
+                decode()
+            }
+            .context("invalid reply; check remote login banner and protocol version")
         })
         .await??;
         if !reply.error.is_empty() {

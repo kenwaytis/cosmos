@@ -262,7 +262,7 @@ impl Turn {
             usage: Value::Null,
             awaiting_usage: false,
         };
-        stream.show();
+        stream.show(false);
         let result = tokio::select! {
             r=stream.run(&mut rpc,&prompt,resume,item.mode=="compact")=>r,
             _=cancel.cancelled()=>{
@@ -337,31 +337,36 @@ impl Stream<'_> {
         &self.turn.session.id
     }
     fn entry(&self) -> Entry {
+        Entry {
+            text: self.answer.clone(),
+            ..self.frame()
+        }
+    }
+    fn frame(&self) -> Entry {
         let mut data = self.turn.metadata();
         data["actual_model"] = json!(self.actual);
         data["blocks"] = json!([Block::Text(0..self.answer.len())]);
         Entry {
             kind: "assistant".into(),
             at: now(),
-            text: self.answer.clone(),
             data,
             ..Default::default()
         }
     }
-    fn show(&self) {
+    fn show(&self, append: bool) {
         self.engine.publish(
             self.id(),
-            Live {
-                action: self.turn.driver.kind.name().into(),
-                draft: Some(self.entry()),
-                ..Default::default()
-            },
+            self.turn.driver.kind.name(),
+            self.frame(),
+            &self.answer,
+            None,
+            append,
         )
     }
     fn delta(&mut self, s: &str) {
         if !s.is_empty() {
             self.answer.push_str(s);
-            self.show();
+            self.show(true);
         }
     }
     fn call(&mut self, key: &str, name: &str, args: &str) -> Result<i64> {
@@ -946,7 +951,7 @@ impl Stream<'_> {
                         self.confirm_input(Some(key))?;
                         if let Some(partial) = partial {
                             self.answer = partial;
-                            self.show();
+                            self.show(false);
                         }
                         replay_deadline = None;
                     }

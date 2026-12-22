@@ -1159,6 +1159,12 @@ fn title_bar(win: &Window, p: &Ink, leading: Div, caption: Div, trailing: Div) -
 
 impl Render for Desk {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        for (n, link) in self.links.iter().enumerate() {
+            if link.overloaded.replace(false) {
+                self.error = format!("{} · Busy · request not sent", self.hosts[n].name);
+                self.tree.busy = false;
+            }
+        }
         self.sync_model_editor(win, cx);
         self.sync_tools(win, cx);
         let personal = self.personal();

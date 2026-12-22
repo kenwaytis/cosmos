@@ -299,15 +299,25 @@ async fn watch(client: &mut Client, id: String, json: bool) -> Result<()> {
     let mut after = 0;
     let mut revision = 0;
     let mut shown = None;
+    // Plain watch prints commits and questions, not the transient draft.
+    // --json promises the original stream of Snapshot objects.
+    let mut cursor = (!json).then(Box::<StreamCursor>::default);
     loop {
         let r = client
             .call(Request::Sync {
+                stream: cursor.clone(),
                 contact: false,
                 id: id.clone(),
                 after,
                 revision,
             })
             .await?;
+        if let Some(next) = r.cursor {
+            revision = next.revision;
+            cursor = Some(next);
+        } else if r.snapshot.is_some() {
+            cursor = None;
+        }
         if let Some(s) = r.snapshot {
             revision = s.revision;
             if json {

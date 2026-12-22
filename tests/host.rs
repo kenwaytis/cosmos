@@ -3042,3 +3042,93 @@ fn personal_directory_card_lifecycle() {
             .is_empty()
     );
 }
+
+#[test]
+fn live_cursor_converges_across_skipped_frames_commit_and_restart() {
+    let (mut lab, listener) = ask_lab();
+    let id = lab.run(&["run", "stream", "--detach"]);
+    let (mut stream, _) = listener.accept().unwrap();
+    provider_request(&stream);
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let sync = |cursor: &cosmos_agent::StreamCursor| {
+        let value = serde_json::to_value(cursor).unwrap();
+        json!({"op":"sync","id":id,"after":value["after"],"revision":cursor.revision,"stream":value})
+    };
+    let initial = lab.relay(sync(&Default::default()));
+    assert!(initial.capabilities.iter().any(|s| s == "live-sync-v1"));
+    let mut state = initial.snapshot.unwrap();
+    assert!(state.reset && state.live.draft.is_some());
+    let slow = state.clone();
+    let mut cursor = initial.cursor.unwrap();
+    let old = cursor.clone();
+    let mut expected = String::new();
+    for word in ["你好", " · ", "🌏"] {
+        let delta = json!({"choices":[{"delta":{"content":word,"reasoning_content":"思"}}]});
+        write!(stream, "data: {delta}\n\n").unwrap();
+        expected.push_str(word);
+        let start = Instant::now();
+        loop {
+            let reply = lab.relay(sync(&cursor));
+            assert!(reply.error.is_empty() && reply.snapshot.is_none());
+            if let Some(next) = reply.cursor {
+                cursor = next;
+            }
+            if let Some(p) = reply.patch {
+                let payload = serde_json::to_string(&p).unwrap();
+                assert!(!payload.contains("sessions") && !payload.contains("catalog"));
+                assert!(p.clone().apply(&mut state));
+                assert!(!p.apply(&mut state)); // duplicate delivery
+                if state.live.draft.as_ref().unwrap().text == expected {
+                    break;
+                }
+            }
+            assert!(start.elapsed() < Duration::from_secs(5));
+            thread::sleep(Duration::from_millis(10));
+        }
+        let full = lab.snapshot(&id);
+        assert_eq!(json!(state.live), json!(full.live));
+        assert_eq!(json!(state.sessions), json!(full.sessions));
+    }
+    // A client that did not poll during the entire stream needs only one suffix.
+    let mut behind = slow;
+    let patch = lab.relay(sync(&old)).patch.unwrap();
+    let mut wrong = behind.clone();
+    wrong.id = "other".into();
+    assert!(!patch.clone().apply(&mut wrong));
+    behind.live.draft.as_mut().unwrap().text.push('?');
+    assert!(!patch.clone().apply(&mut behind));
+    behind.live.draft.as_mut().unwrap().text.clear();
+    assert!(patch.apply(&mut behind));
+    assert_eq!(json!(behind), json!(state));
+    let mut gap = sync(&old);
+    gap["revision"] = json!(cursor.revision);
+    assert!(lab.relay(gap).snapshot.unwrap().reset);
+    lab.run(&["stop", &id]);
+    let start = Instant::now();
+    while lab.snapshot(&id).sessions[0].state == "running" {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(10));
+    }
+    let committed = lab.relay(sync(&cursor));
+    let snap = committed.snapshot.unwrap();
+    assert!(!snap.reset && snap.live.draft.is_none());
+    state.entries.extend(snap.entries);
+    assert_eq!(json!(state.entries), json!(lab.snapshot(&id).entries));
+    let request = sync(&committed.cursor.unwrap());
+    lab.server.kill().unwrap();
+    lab.server.wait().unwrap();
+    lab.server = Lab::serve(&lab.dir);
+    let restarted = lab.relay(request);
+    let restored = restarted.snapshot.unwrap();
+    assert!(restored.reset);
+    assert_eq!(json!(state.entries), json!(restored.entries));
+    let before_jump = sync(&restarted.cursor.unwrap());
+    lab.run(&["jump", &id, "0"]);
+    let head = lab.relay(before_jump).snapshot.unwrap();
+    assert!(head.reset && head.entries.is_empty());
+    assert_eq!(head.sessions[0].head, 0);
+}

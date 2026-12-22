@@ -131,6 +131,7 @@ struct Machine {
     remote: remote::State,
     image_connection: media::Connection,
     data: Snapshot,
+    focused: Option<usize>,
     sidebar_order: view::SidebarOrder,
     error: String,
     stage: &'static str,
@@ -258,13 +259,14 @@ struct Desk {
     updates: updates::State,
     bar: Entity<view::Bar>,
     sidebar_view: Entity<view::Sidebar>,
+    live_only: bool,
     project_scroll: ScrollHandle,
     sidebar_resize: Option<view::SidebarResize>,
     tools: view::Tools,
     hosts: Vec<Host>,
     machines: Vec<Machine>,
     pool: link::Pool,
-    links: Vec<async_channel::Sender<Intent>>,
+    links: Vec<link::Link>,
     host: usize,
     id: String,
     prefs: Prefs,
@@ -474,8 +476,12 @@ impl Desk {
         focus.focus(win, cx);
         let desk = cx.weak_entity();
         let sidebar_view = cx.new(|cx| {
-            cx.observe(&desk.upgrade().unwrap(), |_, _, cx| cx.notify())
-                .detach();
+            cx.observe(&desk.upgrade().unwrap(), |_, desk, cx| {
+                if !desk.read(cx).live_only {
+                    cx.notify()
+                }
+            })
+            .detach();
             view::Sidebar(desk, Default::default())
         });
         remote::watch(cx);
@@ -493,6 +499,7 @@ impl Desk {
             copied: None,
             bar: cx.new(|_| view::Bar::default()),
             sidebar_view,
+            live_only: false,
             project_scroll: Default::default(),
             sidebar_resize: None,
             tools: Default::default(),
@@ -572,6 +579,12 @@ impl Desk {
     fn current(&self) -> Option<&Session> {
         self.blank()
             .map(|d| &d.session)
+            .or_else(|| {
+                self.machines[self.host]
+                    .focused
+                    .and_then(|ix| self.data().sessions.get(ix))
+                    .filter(|s| s.id == self.id)
+            })
             .or_else(|| self.data().sessions.iter().find(|s| s.id == self.id))
     }
     fn restore_input(
@@ -662,7 +675,7 @@ impl Desk {
         }
         .with_attachments(self.files().to_vec());
         if let Err(e) = self.links[self.host].try_send(Intent::Call(req)) {
-            if let Intent::Call(req) = e.into_inner() {
+            if let Intent::Call(req) = *e {
                 let inner = match req {
                     Request::Attached { request, .. } => *request,
                     r => r,
@@ -695,8 +708,9 @@ impl Desk {
             && self.machines[n].remote.initial();
         match change {
             Update::Remote(result) => self.remote_result(n, result),
-            Update::Metrics(id, data) => {
-                if self.host == n && self.id == id {
+            Update::Metrics(frame, id, data) => {
+                if self.links[n].generation() == frame.generation && self.host == n && self.id == id
+                {
                     self.bar.update(cx, |bar, cx| bar.set(n, id, data, cx));
                 }
                 return;
@@ -706,7 +720,45 @@ impl Desk {
                 m.stage = stage;
                 m.error.clear();
             }
-            Update::Sync(d, runtime) => {
+            Update::Patch(frame, patch) => {
+                if frame.generation != self.links[n].generation() {
+                    return;
+                }
+                let activity = !patch.activities.is_empty();
+                let live = patch.changes_live() && self.host == n && self.id == patch.id;
+                let data = &mut self.machines[n].data;
+                if !patch.apply(data) {
+                    self.links[n].resync();
+                    return;
+                }
+                if live {
+                    let first = self.timeline.update_live(data);
+                    let old = self.list.item_count();
+                    let len = self.timeline.rows.len();
+                    let common = len.min(old);
+                    if old != len {
+                        self.list.splice(common..old, len - common);
+                    }
+                    if first < common {
+                        self.list.remeasure_items(first..common);
+                    }
+                }
+                if !activity && !live {
+                    return;
+                }
+                if !activity {
+                    // The cached sidebar observes Desk notifications. A body-only
+                    // update changes neither activity nor the session ordering.
+                    self.live_only = true;
+                    cx.notify();
+                    cx.defer_in(win, |desk, _, _| desk.live_only = false);
+                    return;
+                }
+            }
+            Update::Sync(frame, d, runtime) => {
+                if frame.generation != self.links[n].generation() {
+                    return;
+                }
                 self.machines[n].runtime = runtime;
                 let mut d = *d;
                 let prev = &mut self.machines[n];
@@ -861,6 +913,7 @@ impl Desk {
                         .find(|s| s.id == d.id)
                         .is_some_and(|s| Some(s.last) != self.tree.cursor);
                 prev.sidebar_order.refresh(&d.sessions);
+                prev.focused = d.sessions.iter().position(|v| v.id == d.id);
                 prev.data = d;
                 if active {
                     self.sync_branch(win, cx);
@@ -885,7 +938,8 @@ impl Desk {
                     }
                 }
             }
-            Update::Result(reply, req) => {
+            Update::Result(reply, receipt) => {
+                let req = receipt.request;
                 let reply = *reply;
                 if let Some(dir) = reply.directory
                     && n == self.host
@@ -1020,7 +1074,8 @@ impl Desk {
                 self.machines[n].registered.clear();
                 self.machines[n].error = e;
             }
-            Update::Error(e, req) => {
+            Update::Error(e, receipt) => {
+                let req = Some(receipt.request);
                 let (req, files) = match req {
                     Some(Request::Attached {
                         request,
@@ -1129,7 +1184,7 @@ impl Desk {
                     cx.notify();
                     return;
                 }
-                for (n, path) in self.marked.drain() {
+                for (n, path) in std::mem::take(&mut self.marked) {
                     let model = self.machines[n]
                         .data
                         .sessions
@@ -1138,17 +1193,26 @@ impl Desk {
                         .filter(|s| self.machines[n].data.models.contains(&s.model))
                         .map(|s| s.model.clone())
                         .unwrap_or_default();
-                    let _ = self.links[n].try_send(Intent::Call(Request::Start {
-                        personal: false,
-                        id: uuid::Uuid::new_v4().simple().to_string(),
-                        effort: None,
-                        fast: None,
-                        mode: "follow".into(),
-                        images: vec![],
-                        path,
-                        model,
-                        text: text.clone(),
-                    }));
+                    if self.links[n]
+                        .try_send(Intent::Call(Request::Start {
+                            personal: false,
+                            id: uuid::Uuid::new_v4().simple().to_string(),
+                            effort: None,
+                            fast: None,
+                            mode: "follow".into(),
+                            images: vec![],
+                            path: path.clone(),
+                            model,
+                            text: text.clone(),
+                        }))
+                        .is_err()
+                    {
+                        self.marked.insert((n, path));
+                    }
+                }
+                if !self.marked.is_empty() {
+                    cx.notify();
+                    return;
                 }
                 self.error.clear();
                 self.task.update(cx, |i, cx| i.set_value("", win, cx));
@@ -1331,8 +1395,13 @@ impl Desk {
                     i.set_value(draft, win, cx);
                     i.focus(win, cx);
                 });
-                self.machines[n].data.entries.clear();
-                self.machines[n].data.id.clear();
+                let data = &mut self.machines[n].data;
+                data.entries.clear();
+                data.id.clear();
+                data.live = Default::default();
+                data.queue.clear();
+                data.links.clear();
+                data.can_steer = false;
                 self.rail_active.set(None);
                 self.rail_jump = None;
                 self.timeline = Default::default();

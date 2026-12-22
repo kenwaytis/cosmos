@@ -75,11 +75,16 @@ impl Answer {
         self.call_order.iter().map(|i| &self.calls[i]).collect()
     }
     pub(crate) fn draft(&self, model: &str, compact: bool, at: i64) -> Entry {
+        let mut e = self.frame(model, compact, at);
+        e.text = self.text.clone();
+        e.data["reasoning"] = Value::String(self.reasoning.clone());
+        e
+    }
+    pub(crate) fn frame(&self, model: &str, compact: bool, at: i64) -> Entry {
         Entry {
             at,
             kind: if compact { "summary" } else { "assistant" }.into(),
-            text: self.text.clone(),
-            data: json!({"model":model, "reasoning":self.reasoning, "blocks":self.blocks, "calls":self.calls_in_order()}),
+            data: json!({"model":model, "blocks":self.blocks, "calls":self.calls_in_order()}),
             ..Default::default()
         }
     }

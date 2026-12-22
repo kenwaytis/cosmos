@@ -44,13 +44,14 @@ cosmos agent codex uninstall
 
 ```text
 GPUI / CLI ──协议 4── 本机 IPC 或 SSH relay ── Host Engine
-  Snapshot / Live / Entry      │  admission → Turn → completion
+  Snapshot / LivePatch / Entry │  admission → Turn → completion
                                ├─ Registry / Adapter → Cell | Pi | Codex | Claude
                                ├─ Store → JSONL v2 树、队列、原生游标、收件凭据
                                └─ Network → direct links / SSH grant / reverse mailbox
 ```
 
 - `src/lib.rs` 暴露 AgentInfo、能力目录、请求和通用快照；Desktop 不处理具体 CLI 协议。`src/engine.rs` 负责排他 Worker、队列、审批与停止；`src/engine/runtime.rs` 负责发现、能力、冻结 Turn 和统一分派。Cell 是进程内路径，原有模型、缓存、工具、压缩和提问由 `cell_turn` 调用。`src/engine/runtime/drivers.rs` 的结构化事件归一为 draft、assistant/call、tool、question、notice、error 等，不采集终端、ANSI 或私有思维链。新增执行器需要扩展静态注册表和适配器，不提供动态加载任意驱动的 ABI。
+- [同步协议与背压](architecture.md#optional-live-sync-v1-v4)：可选 `live-sync-v1` 在原有本机 IPC / SSH 请求应答上运行。Desktop 首次获取权威快照；稳定结构内用 UTF-8 字节后缀、工具窗口替换和后台活动标签更新本地投影，不再反复拉取累计正文和目录。每台 Host 最多一帧待消费；恢复后按最后游标追赶。提交、失败、提问、切换分支或配置变化仍走快照及历史游标。断线、换焦点、Host 实例变化或补丁校验失败时重取路径。同步游标不是 Agent 原生恢复点，也不是执行或投递回执。用户操作不会随重连重放；操作结果不明确时先查看历史。`watch --json` 保留原有快照语义。见[本地复测方法](sync-performance.md)。
 - `src/store.rs` 保留原有 JSONL 树、分支游标、原子助手/工具组及增量投影。选择模型使用独立路由 `agent:pi/`、`agent:codex/`、`agent:claude/`，斜杠之后可以是发现的模型 ID；Cell 路由沿用原名。每轮输入在出队的同一条 Append 中记录 `executor/model/effort/fast`，外部回复保留已报告的 `actual_model`、用量及成功完成时的私有原生标识。不可用数据不推算。原始 native 标识和用量包不发往 Desktop。
 - 成功回复建立一次性 `(executor → native, seq)` 恢复点；同执行器下次出队即消费它，崩溃或停止后不会错误重用可能已有副作用的会话。其他执行器的游标独立。切回时只交接游标后新增可见历史；Pi 文件缺失直接新建，其他恢复异常会报告失败，下次输入重新交接，不自动重试可能已有副作用的执行。**跳转、编辑和分叉清除全部原生游标**，包括跳回旧分支：宁可重建上下文，也不从另一条路径延续。Host 重启按日志重建相同规则。失败的部分输出不进入交接。
 - 交接仅选择当前祖先路径的公开文本和工具结果，不创建历史原生工具调用。预算参考发现的上下文容量和当前输入字节量；未知窗口采用保守的 32 KiB 启发式基数而非声称知道真实剩余 token。短历史完整，超长历史保留首个需求和近期片段，按索引跳过旧正文并提示可用 `read_session`。非语义总结，不自动生成 Git 状态、迁移附件或恢复未提交文件。Cell 使用自己的分支上下文与摘要机制。分叉不会回滚文件；并行写入请自行准备独立 worktree。

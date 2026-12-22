@@ -3,6 +3,7 @@ pub(crate) mod managed;
 mod network;
 mod routes;
 mod runtime;
+mod sync;
 mod title;
 use crate::{store::Store, tools::Progress, *};
 
@@ -44,6 +45,7 @@ struct Waiting {
     resume: tokio::sync::oneshot::Sender<()>,
 }
 struct Run {
+    changes: sync::Changes,
     directory_answer: Option<tokio::sync::oneshot::Sender<DirectoryChoice>>,
     declined: std::collections::HashSet<String>,
     depth: u8,
@@ -86,6 +88,8 @@ struct State {
     config: Config,
     runs: HashMap<String, Run>,
     rev: u64,
+    streams: u64,
+    instance: String,
 }
 impl State {
     // Serialize admission, durable result and wake-up with Stop, Sync and
@@ -252,6 +256,7 @@ impl Engine {
         st.runs.insert(
             id.into(),
             Run {
+                changes: Default::default(),
                 depth: 0,
                 steering_route: None,
                 active_model: String::new(),
@@ -294,6 +299,8 @@ impl Engine {
                 store: Store::open()?,
                 config,
                 runs: HashMap::new(),
+                streams: 0,
+                instance: uuid::Uuid::new_v4().to_string(),
                 rev: now() as u64,
             })),
             providers,
@@ -678,6 +685,7 @@ impl Engine {
             });
         }
         if let Request::Sync {
+            stream,
             contact,
             id,
             after,
@@ -689,6 +697,14 @@ impl Engine {
             let mut projection = None;
             {
                 let mut st = self.lock();
+                let cursor = stream
+                    .as_deref()
+                    .filter(|c| st.accepts(c, &id, contact, after, revision));
+                if let Some(reply) = cursor.and_then(|c| st.incremental(c)) {
+                    return Ok(reply);
+                }
+                let reset = stream.is_some() && cursor.is_none();
+                let (after, revision) = if reset { (0, 0) } else { (after, revision) };
                 if !id.is_empty()
                     && (revision != st.rev || st.runs.contains_key(&id))
                     && !st.store.get(&id)?.model.starts_with("agent:")
@@ -829,6 +845,14 @@ impl Engine {
                         if let Some(run) = st.runs.get(&id) {
                             snap.live = run.live.clone();
                         }
+                    }
+                    if stream.is_some() {
+                        let last = snap
+                            .sessions
+                            .iter()
+                            .find(|v| v.id == id)
+                            .map_or(0, |v| v.last);
+                        r.cursor = Some(st.cursor(&id, contact, last, &r));
                     }
                     r.snapshot = Some(snap);
                 }
@@ -1454,10 +1478,55 @@ impl Engine {
         }
         Ok(r)
     }
-    fn publish(&self, id: &str, live: Live) {
+    // Both adapters explicitly publish a replacement at stream start/reset.
+    // Between replacements only append to the two potentially large strings.
+    fn publish(
+        &self,
+        id: &str,
+        action: &str,
+        mut frame: Entry,
+        text: &str,
+        thought: Option<&str>,
+        append: bool,
+    ) {
         let mut st = self.lock();
-        if let Some(run) = st.runs.get_mut(id) {
-            run.live = live;
+        let stamp = st.rev + 1;
+        let Some(run) = st.runs.get_mut(id) else {
+            return;
+        };
+        let old = run.live.draft.take();
+        let append = append
+            && run.live.tools.is_empty()
+            && run.live.text.is_empty()
+            && run.live.question.is_none()
+            && run.live.directory_prompt.is_none()
+            && old.as_ref().is_some_and(|e| {
+                let [body, reasoning] = live_sync::lengths(e);
+                text.get(body..).is_some() && thought.unwrap_or_default().get(reasoning..).is_some()
+            });
+        let mut prior = old.filter(|_| append).unwrap_or_default();
+        prior.text.push_str(&text[prior.text.len()..]);
+        frame.text = prior.text;
+        if let Some(t) = thought {
+            let mut reasoning = match prior.data.get_mut("reasoning").map(Value::take) {
+                Some(Value::String(s)) => s,
+                _ => String::new(),
+            };
+            reasoning.push_str(&t[reasoning.len()..]);
+            frame.data["reasoning"] = Value::String(reasoning);
+        }
+        if run.live.action != action {
+            run.changes.action = stamp;
+        }
+        run.live = Live {
+            action: action.into(),
+            draft: Some(frame),
+            ..Default::default()
+        };
+        run.changes.draft = stamp;
+        if append {
+            st.streamed();
+        } else {
             st.rev += 1;
         }
     }
@@ -1466,14 +1535,20 @@ impl Engine {
         let call = call.map(str::to_owned);
         let progress = move |out: String| {
             let mut st = engine.lock();
+            let stamp = st.rev + 1;
             if let Some(run) = st.runs.get_mut(&id) {
-                run.live.action.clone_from(&label);
+                if run.live.action != label {
+                    run.changes.action = stamp;
+                    run.live.action.clone_from(&label);
+                }
                 if let Some(key) = &call {
+                    run.changes.tools.insert(key.clone(), stamp);
                     run.live.tools.insert(key.clone(), out);
                 } else {
+                    run.changes.text = stamp;
                     run.live.text = out;
                 }
-                st.rev += 1;
+                st.streamed();
             }
         };
         progress(String::new());
@@ -1849,11 +1924,11 @@ impl Engine {
             let update = |a: &model::Answer| {
                 self.publish(
                     id,
-                    Live {
-                        action: if compact { "Summarizing" } else { a.action() }.into(),
-                        draft: Some(a.draft(&m.name, compact, at)),
-                        ..Default::default()
-                    },
+                    if compact { "Summarizing" } else { a.action() },
+                    a.frame(&m.name, compact, at),
+                    &a.text,
+                    Some(&a.reasoning),
+                    !a.text.is_empty() || !a.reasoning.is_empty() || !a.calls.is_empty(),
                 );
             };
             update(&answer);
@@ -2084,6 +2159,7 @@ impl Engine {
         )?;
         if let Some(r) = st.runs.get_mut(id) {
             r.live.tools.remove(&call.id);
+            r.changes.tools.remove(&call.id);
             if r.live.tools.is_empty() {
                 r.live.action.clear();
             }

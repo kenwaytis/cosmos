@@ -388,6 +388,13 @@ impl Timeline {
     /// Returns the first row whose measured height may have changed.
     pub fn update_for_host(&mut self, s: &Snapshot, local: bool) -> usize {
         let chat = local && s.sessions.iter().any(|v| v.id == s.id && v.personal);
+        self.update_tail(s, chat, true)
+    }
+    // Stream patches cannot change session identity or personal routing.
+    pub fn update_live(&mut self, s: &Snapshot) -> usize {
+        self.update_tail(s, self.personal, false)
+    }
+    fn update_tail(&mut self, s: &Snapshot, chat: bool, structural: bool) -> usize {
         if self.personal != chat {
             self.personal = chat;
             self.messages.clear();
@@ -616,7 +623,11 @@ impl Timeline {
         if self.rows.len() != old_len {
             first = first.min(dirty.saturating_sub(1));
         }
-        let first = self.update_cards(s, first);
+        let first = if structural {
+            self.update_cards(s, first)
+        } else {
+            first
+        };
         if !s.live.tools.is_empty()
             && let Some(tail) = self.tail
         {
