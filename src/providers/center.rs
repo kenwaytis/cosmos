@@ -101,6 +101,53 @@ fn route(m: &Model) -> String {
         .map(|b| format!("{b:02x}"))
         .collect()
 }
+// Normalize only known catalog formats. Never take request destinations from metadata.
+fn channel_catalog(mut raw: Value, base: &str) -> Result<Vec<Capability>> {
+    if matches!(base, GO | OPENROUTER)
+        && let Some(rows) = raw.get_mut("data").and_then(Value::as_array_mut)
+    {
+        rows.retain(|row| match base {
+            GO => row["type"].as_str().is_none_or(|kind| kind == "chat"),
+            _ => row["architecture"]["output_modalities"]
+                .as_array()
+                .is_none_or(|items| items.iter().any(|v| v == "text")),
+        });
+        for row in rows.iter_mut().filter(|row| row.is_object()) {
+            let (context, output, input) = if base == GO {
+                (
+                    &row["limit"]["context"],
+                    &row["limit"]["output"],
+                    &row["modalities"]["input"],
+                )
+            } else {
+                (
+                    &row["context_length"],
+                    &row["top_provider"]["max_completion_tokens"],
+                    &row["architecture"]["input_modalities"],
+                )
+            };
+            let vision = input.as_array().is_some_and(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|s| s == "image" || s.starts_with("image/"))
+            });
+            let (context, output) = (context.as_u64(), output.as_u64());
+            if let Some(n) = context {
+                row["context_window"] = n.into();
+                row["max_context_window"] = n.into();
+            }
+            if let Some(n) = output {
+                row["max_output_tokens"] = n.into();
+            }
+            if vision {
+                row["input_modalities"] = serde_json::json!(["image"]);
+            }
+        }
+    }
+    parse(raw, false)
+}
+
 impl Channel {
     fn ensure_unused(&self, v: &Vault) -> Result<()> {
         ensure!(
@@ -182,6 +229,9 @@ pub(super) fn populate(cat: &mut Catalog, models: &mut Vec<Model>, v: &Vault) {
     for m in models.iter_mut() {
         let key = route(m);
         let mimo = m.mimo();
+        let preset = CHANNEL_PRESETS
+            .iter()
+            .find(|&&(_, url)| m.chat_base() == Some(url));
         let c = &mut m.capabilities;
         if c.id.is_empty() {
             c.id = m.id.clone();
@@ -189,6 +239,8 @@ pub(super) fn populate(cat: &mut Catalog, models: &mut Vec<Model>, v: &Vault) {
             c.vision = m.vision;
             c.provider = if mimo {
                 "Xiaomi MiMo"
+            } else if let Some(&(name, _)) = preset {
+                name
             } else if m.api == "deepseek" {
                 "DeepSeek"
             } else {
@@ -429,7 +481,7 @@ impl Providers {
         }
         let raw =
             serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("Invalid model catalog"))?;
-        let mut rows = parse(raw, false)?;
+        let mut rows = channel_catalog(raw, &ch.info.url)?;
         ensure!(!rows.is_empty(), "No models found");
         for row in &mut rows {
             // Never publish credentials reflected by an endpoint in a name or ID.
@@ -555,11 +607,11 @@ impl Providers {
             self.change(|v| v.channels.retain(|c| c.info.id != value))?;
             return Ok(Reply::default());
         }
-        if mimo::endpoint(&ch.info.url) {
+        if CHANNEL_PRESETS.iter().any(|&(_, url)| ch.info.url == url) {
             ensure!(!ch.key.is_empty(), "Invalid API key");
-            if action == "save_channel" && ch.models.is_empty() {
-                ch.models = mimo::directory();
-            }
+        }
+        if mimo::endpoint(&ch.info.url) && action == "save_channel" && ch.models.is_empty() {
+            ch.models = mimo::directory();
         }
         if action != "save_channel" {
             ch.models = self.directory(&ch).await?;
@@ -581,5 +633,62 @@ impl Providers {
             id,
             ..Default::default()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn gateway_catalogs_preserve_ids_and_only_offer_chat() -> Result<()> {
+        let providers = Providers::new(false)?;
+        for (base, id, raw) in [
+            (
+                GO,
+                "deepseek-v4-pro",
+                json!({"data":[
+                    {"id":"deepseek-v4-pro","type":"chat","limit":{"context":100000,"output":4000},"modalities":{"input":["image/png"]}},
+                    {"id":"embedding","type":"embedding"}
+                ]}),
+            ),
+            (
+                OPENROUTER,
+                "vendor/name:free",
+                json!({"data":[
+                    {"id":"vendor/name:free","context_length":100000,"top_provider":{"max_completion_tokens":4000},"architecture":{"input_modalities":["image"],"output_modalities":["text"]}},
+                    {"id":"vendor/image","architecture":{"output_modalities":["image"]}}
+                ]}),
+            ),
+        ] {
+            let input = json!({"name":"Gateway","url":base}).to_string();
+            assert!(
+                providers
+                    .manage_channel("save_channel", &input)
+                    .await
+                    .is_err()
+            );
+            let rows = channel_catalog(raw, base)?;
+            assert_eq!(rows.len(), 1);
+            let c = &rows[0];
+            assert_eq!(c.id, id);
+            assert!(c.vision && !c.valid_window(100001));
+            assert_eq!(c.window(), Some(100000));
+            assert_eq!(c.output, Some(4000));
+            let channel = Channel {
+                info: ChannelInfo {
+                    url: base.into(),
+                    ..Default::default()
+                },
+                key: "fixture-key".into(),
+                models: rows,
+            };
+            let m = channel.model(id);
+            assert_eq!(m.url, format!("{base}/chat/completions"));
+            assert_eq!(m.channel_key.as_deref(), Some("fixture-key"));
+            assert_eq!(model::body(&m, "test", vec![], vec![])["model"], id);
+        }
+        Ok(())
     }
 }

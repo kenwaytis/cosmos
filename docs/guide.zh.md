@@ -88,6 +88,8 @@ Cosmos 把会话留在项目所在的机器上。窗口与 CLI 都只是客户�
 ### 模型、推理与工具
 
 - **模型中心 → 渠道与模型 → 连接供应商**：按主机管理账号、兼容 API 和本地服务。只连接可信地址，远程服务应使用 HTTPS。连接测试与目录刷新不执行推理；没有 `/models` 时可手动添加准确的模型 ID。测试模型会发起真实请求，可能收费。修改服务地址时请重新核对密钥和目标站点。
+- **[OpenCode Go 订阅](https://opencode.ai/docs/go/)**：在「连接供应商」中选择 OpenCode Go，填入已开通订阅的工作区 API Key。保存后刷新目录，再添加模型。手动添加时使用[目录](https://opencode.ai/inference/go/openai/v1/models)中的原始 ID（如 `deepseek-v4-pro`），不加 `opencode-go/`。如果在 OpenCode 开启了 Use balance，超出订阅额度后可能扣除余额。
+- **[OpenRouter](https://openrouter.ai/docs/quickstart)**：选择 OpenRouter，填入 API Key，保存后刷新[模型目录](https://openrouter.ai/api/v1/models)。手动添加时保留完整 ID（如 `openai/gpt-4.1`）。建议选择支持工具调用的文本模型。
 - **小米 MiMo**：在「连接供应商」中选择按量付费或 Token Plan，核对[专属地址和密钥](https://mimo.mi.com/docs/zh-CN/quick-start/summary/first-api-call)，保存新渠道后从目录添加模型。两种渠道可以共存，不能混用密钥。内置 MiMo V2.6 Pro、Flash 和 Pro UltraSpeed 供选择，不代表账号已开通。默认开启[深度思考](https://mimo.mi.com/docs/zh-CN/quick-start/usage-guide/text-generation/deep-thinking)，选择 Off 可关闭。相同模型配置会回传历史 `reasoning_content`；若要切换渠道或模型，建议新建会话。
 - **模型中心 → 渠道与模型**：按名称、ID 或渠道搜索，点击渠道名展开或收起模型，点击星标收藏。同一供应商、同一模型 ID 可以建多份配置，分别选择上下文、输出上限和支持的推理参数。点击保存后再切换编辑对象。隐藏只移出选择器，停用还会阻止已有会话继续推理。删除前先处理使用该配置的会话、默认项和其他机器上的委派策略。
 - **独立默认项**：在 Cosmos 设置中选择个人对话默认模型，在 Agent 管理中选择各执行器默认项，在**模型中心 → 默认与行为**选择主机兜底。当前会话手动选择模型或强度后会固定选择，可恢复继承。旧会话和旧草稿不自动改用新模型。显式会话或委派参数优先。

@@ -92,7 +92,13 @@ pub fn history(entries: &[Entry], model: &Model) -> Vec<Value> {
                     .unwrap_or_default();
                 if !calls.is_empty() {
                     msg["tool_calls"]=Value::Array(calls.iter().map(|c|json!({"type":"function","id":c.id,"function":{"name":c.name,"arguments":c.arguments}})).collect());
-                    if !mimo && same
+                    if same && model.chat_base() == Some(providers::OPENROUTER) {
+                        if e.data["output"].as_array().is_some_and(|a| !a.is_empty()) {
+                            msg["reasoning_details"] = e.data["output"].clone();
+                        } else if !s(&e.data["reasoning"]).is_empty() {
+                            msg["reasoning"] = e.data["reasoning"].clone();
+                        }
+                    } else if !mimo && same
                         && matches!(model.api.as_str(), "" | "openai")
                         && !s(&e.data["reasoning"]).is_empty()
                     {
@@ -298,23 +304,37 @@ fn retryable(e: &anyhow::Error) -> bool {
         .iter()
         .any(|x| e.to_string().contains(x))
 }
-fn payload(mut req: reqwest::RequestBuilder, m: &Model, body: &Value) -> reqwest::RequestBuilder {
+fn payload(
+    mut req: reqwest::RequestBuilder,
+    m: &Model,
+    body: &Value,
+    session: &str,
+) -> reqwest::RequestBuilder {
     // ChatGPT subscription routing needs session affinity in addition to the body key.
     if m.api == "chatgpt"
         && let Some(id) = body["prompt_cache_key"].as_str()
     {
         req = req.header("session_id", id);
     }
+    if m.chat_base() == Some(providers::GO)
+        && !m
+            .headers
+            .keys()
+            .any(|k| k.eq_ignore_ascii_case("x-opencode-session"))
+    {
+        req = req.header("x-opencode-session", format!("cosmos-{session}"));
+    }
     req.json(body)
 }
 pub(crate) enum Origin<'a> {
     Chat {
-        primary: Option<&'a str>,
+        id: &'a str,
+        primary: bool,
         personal: bool,
         compact: bool,
     },
-    Title(bool),
-    Test,
+    Title(bool, &'a str),
+    Test(&'a str),
 }
 
 pub(crate) async fn complete(
@@ -327,8 +347,9 @@ pub(crate) async fn complete(
     origin: Origin<'_>,
 ) -> Result<()> {
     let workspace = |personal| if personal { "cosmos" } else { "coding" };
-    let (source, kind, diagnostic) = match origin {
+    let (source, kind, diagnostic, session) = match origin {
         Origin::Chat {
+            id,
             primary,
             personal,
             compact,
@@ -341,10 +362,11 @@ pub(crate) async fn complete(
             } else {
                 "coding"
             },
-            primary.map(|id| metrics::Probe::new(id, compact, m, &b)),
+            primary.then(|| metrics::Probe::new(id, compact, m, &b)),
+            id,
         ),
-        Origin::Title(personal) => (workspace(personal), "title", None),
-        Origin::Test => ("cosmos", "test", None),
+        Origin::Title(personal, id) => (workspace(personal), "title", None, id),
+        Origin::Test(id) => ("cosmos", "test", None, id),
     };
     let mut rejected = None;
     let last = 3;
@@ -381,7 +403,7 @@ pub(crate) async fn complete(
             req = req.header(k, v);
         }
         let result = async {
-            let req = payload(req, m, &b);
+            let req = payload(req, m, &b, session);
             let mut timing = meter.request(diagnostic.clone());
             timing.row = Some(metrics::UsageRow::model(
                 m,
@@ -523,7 +545,13 @@ async fn decode(
             }
             if !data.is_empty() {
                 let v: Value = serde_json::from_str(data)?;
-                let parsed = if resp { a.response(&v) } else { a.accept(v) };
+                let parsed = if resp {
+                    a.response(&v)
+                } else if m.chat_base() == Some(providers::OPENROUTER) {
+                    a.openrouter(v)
+                } else {
+                    a.accept(v)
+                };
                 let visible = a.visible_tokens(&m.api);
                 timing.observe(received, a.output_weight(), &a.usage, visible);
                 parsed?;
@@ -618,7 +646,7 @@ mod tests {
         let mut m = Config::parse(TEMPLATE)?.models.remove(0);
         m.api = "chatgpt".into();
         let build = |m: &Model, id: &str, messages| {
-            payload(http.post(&m.url), m, &body(m, id, messages, vec![])).build()
+            payload(http.post(&m.url), m, &body(m, id, messages, vec![]), id).build()
         };
         let mut messages = vec![];
         for next in [
@@ -641,6 +669,43 @@ mod tests {
             let req = build(&m, "abc", vec![])?;
             assert!(!req.headers().contains_key("session_id"));
         }
+        for (name, base) in CHANNEL_PRESETS {
+            m.url = format!("{base}/chat/completions");
+            for id in ["abc", "abc", "def"] {
+                let req = build(&m, id, vec![])?;
+                if name == "OpenCode Go" {
+                    assert_eq!(req.headers()["x-opencode-session"], format!("cosmos-{id}"));
+                } else {
+                    assert!(!req.headers().contains_key("x-opencode-session"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn openrouter_tool_reasoning_stays_with_its_profile() -> Result<()> {
+        let mut m = Config::parse(TEMPLATE)?.models.remove(0);
+        m.api = "openai".into();
+        m.url = format!("{}/chat/completions", providers::OPENROUTER);
+        let mut a = Answer::default();
+        for text in ["one", "two"] {
+            a.openrouter(json!({"choices":[{"delta":{"reasoning":text,"reasoning_details":[{"type":"reasoning.text","index":0,"text":text}]}}]}))?;
+        }
+        a.openrouter(json!({"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","index":0,"signature":"signed"}],"tool_calls":[{"index":0,"id":"t","function":{"name":"read","arguments":"{}"}}]}}]}))?;
+        assert_eq!(a.reasoning, "onetwo");
+        let mut e = a.draft(&m.name, false, 0);
+        e.data["output"] = json!(a.items.values().collect::<Vec<_>>());
+        e.data["account"] = json!(m.account);
+        e.data["provider"] = json!(m.api);
+        e.data["model_id"] = json!(m.id);
+        let entries = [e];
+        let msg = &history(&entries, &m)[0];
+        assert_eq!(msg["reasoning_details"][0]["text"], "onetwo");
+        assert_eq!(msg["reasoning_details"][0]["signature"], "signed");
+        assert!(msg.get("reasoning_content").is_none());
+        m.name.push_str("-other");
+        assert!(history(&entries, &m)[0].get("reasoning_details").is_none());
         Ok(())
     }
 

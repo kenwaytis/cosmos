@@ -1934,7 +1934,7 @@ impl Engine {
             update(&answer);
             let result = tokio::select! {
                 _=cancel.cancelled()=>Err(anyhow::anyhow!("cancelled")),
-                result = model::complete(&self.providers, m, request, &mut answer, meter, update,model::Origin::Chat { primary: primary.then_some(id), personal: s.personal, compact }) => result,
+                result = model::complete(&self.providers, m, request, &mut answer, meter, update,model::Origin::Chat { id, primary, personal: s.personal, compact }) => result,
             };
             if result.is_err() {
                 update(&answer);

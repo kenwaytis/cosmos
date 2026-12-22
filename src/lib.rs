@@ -21,7 +21,7 @@ mod providers;
 mod web;
 mod workspaces;
 pub use providers::{
-    AccountInfo, Capability, Catalog, ChannelInfo, MIMO_PRESETS, ModelPreferences,
+    AccountInfo, CHANNEL_PRESETS, Capability, Catalog, ChannelInfo, MIMO_PRESETS, ModelPreferences,
 };
 mod agent_packages;
 mod engine;

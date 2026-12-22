@@ -349,7 +349,7 @@ impl Settings {
         self.channel_key = cx.new(|cx| {
             InputState::new(w, cx)
                 .masked(true)
-                .placeholder(tr("Optional API key"))
+                .placeholder(tr("API Key"))
         });
     }
     pub fn reset_model_inputs(&mut self, w: &mut Window, cx: &mut Context<Desk>) {

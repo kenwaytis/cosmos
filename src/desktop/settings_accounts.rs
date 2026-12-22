@@ -69,15 +69,16 @@ impl Desk {
         let channels_match = channels.matches(&[
             "Connect provider",
             "Add channel",
-            "Xiaomi MiMo API",
-            "Xiaomi MiMo Token Plan",
             "Add provider",
             "Test connection",
             "Fetch catalog",
             "Add models",
             "Base URL",
             "API Key",
-        ]) || cat.channels.iter().any(|c| channels.matches(&[&c.name]));
+        ]) || cosmos_agent::CHANNEL_PRESETS
+            .iter()
+            .any(|&(name, _)| channels.matches(&[name]))
+            || cat.channels.iter().any(|c| channels.matches(&[&c.name]));
         let chat_match = chat.matches(&[
             "Continue with OpenAI",
             "Switch",
@@ -717,7 +718,7 @@ impl Desk {
                     .child(label(
                         tr(if !id.is_empty() {
                             "Leave blank to keep the key for the same URL"
-                        } else if cosmos_agent::MIMO_PRESETS.iter().any(|&(_, url)| {
+                        } else if cosmos_agent::CHANNEL_PRESETS.iter().any(|&(_, url)| {
                             self.settings
                                 .base
                                 .read(cx)

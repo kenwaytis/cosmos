@@ -34,7 +34,7 @@ pub(super) async fn generate(
         &mut answer,
         &meter,
         |_| {},
-        model::Origin::Title(personal),
+        model::Origin::Title(personal, &id),
     );
     if !matches!(
         timeout(Duration::from_secs(30), completion).await,

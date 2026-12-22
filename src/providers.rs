@@ -13,6 +13,21 @@ use std::{
 mod center;
 mod mimo;
 pub use mimo::MIMO_PRESETS;
+pub(crate) const GO: &str = "https://opencode.ai/inference/go/openai/v1";
+pub(crate) const OPENROUTER: &str = "https://openrouter.ai/api/v1";
+pub const CHANNEL_PRESETS: [(&str, &str); 4] = [
+    MIMO_PRESETS[0],
+    MIMO_PRESETS[1],
+    ("OpenCode Go", GO),
+    ("OpenRouter", OPENROUTER),
+];
+impl Model {
+    pub(crate) fn chat_base(&self) -> Option<&str> {
+        self.url
+            .strip_suffix("/chat/completions")
+            .filter(|_| matches!(self.api.as_str(), "" | "openai"))
+    }
+}
 mod profiles;
 pub(crate) use center::Channel;
 pub use center::{ChannelInfo, ModelPreferences};

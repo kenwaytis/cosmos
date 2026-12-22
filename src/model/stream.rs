@@ -154,6 +154,42 @@ impl Answer {
         self.tokens = total.unwrap_or_default();
         self.usage = json!({"input":input,"output":output,"total":total,"cached":cached,"raw":u,"limits":self.limits});
     }
+    // Preserve signed reasoning blocks in the same private journal field as Responses items.
+    pub(super) fn openrouter(&mut self, v: Value) -> Result<()> {
+        let c = &v["choices"][0];
+        let d = if c["message"].is_null() {
+            &c["delta"]
+        } else {
+            &c["message"]
+        };
+        if d["reasoning_content"].is_null() {
+            self.append(true, s(&d["reasoning"]));
+        }
+        for (i, detail) in d["reasoning_details"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let Some(fields) = detail.as_object() else {
+                continue;
+            };
+            let index = detail["index"].as_u64().unwrap_or(i as u64);
+            let item = self.items.entry(index).or_insert_with(|| json!({}));
+            for (key, value) in fields {
+                match (&mut item[key], value) {
+                    (Value::String(buf), Value::String(part))
+                        if matches!(key.as_str(), "text" | "summary" | "data") =>
+                    {
+                        buf.push_str(part)
+                    }
+                    (slot, v) if !v.is_null() => *slot = v.clone(),
+                    _ => {}
+                }
+            }
+        }
+        self.accept(v)
+    }
     pub(super) fn accept(&mut self, v: Value) -> Result<()> {
         if let Some(id) = [&v["model"], &v["message"]["model"]]
             .into_iter()

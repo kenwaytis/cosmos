@@ -672,7 +672,7 @@ impl Desk {
                         Do::Setting(Setting::Sheet(Sheet::Channel(String::new()))),
                         cx,
                     ))
-                    .children(cosmos_agent::MIMO_PRESETS.into_iter().enumerate().map(
+                    .children(cosmos_agent::CHANNEL_PRESETS.into_iter().enumerate().map(
                         |(i, (name, url))| {
                             action(
                                 ("mimo-preset", i),

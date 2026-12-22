@@ -16,6 +16,18 @@ key_env = "DEEPSEEK_API_KEY"
 
 # Optional examples: uncomment only the model you use.
 # [[models]]
+# name = "OpenCode Go"
+# id = "deepseek-v4-pro"
+# url = "https://opencode.ai/inference/go/openai/v1/chat/completions"
+# key_env = "OPENCODE_API_KEY"
+
+# [[models]]
+# name = "OpenRouter"
+# id = "openai/gpt-4.1"
+# url = "https://openrouter.ai/api/v1/chat/completions"
+# key_env = "OPENROUTER_API_KEY"
+
+# [[models]]
 # name = "Xiaomi MiMo API"
 # id = "mimo-v2.6-pro"
 # url = "https://api.xiaomimimo.com/v1/chat/completions"

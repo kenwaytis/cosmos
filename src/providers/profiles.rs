@@ -253,9 +253,10 @@ async fn probe(providers: &Providers, mut m: Model) -> Result<()> {
             )
         });
     }
+    let id = uuid::Uuid::new_v4().to_string();
     let request = model::body(
         &m,
-        &uuid::Uuid::new_v4().to_string(),
+        &id,
         vec![serde_json::json!({"role":"user","content":"Reply with OK."})],
         vec![],
     );
@@ -268,7 +269,7 @@ async fn probe(providers: &Providers, mut m: Model) -> Result<()> {
         &mut answer,
         &meter,
         |_| {},
-        model::Origin::Test,
+        model::Origin::Test(&id),
     );
     ensure!(
         matches!(
