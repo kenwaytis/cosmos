@@ -130,7 +130,7 @@ enum Cmd {
         prompt: Option<String>,
         #[command(flatten)]
         files: FileArgs,
-        /// Start a local Home conversation in this profile's Personal Workspace.
+        /// Message this profile's local Personal Agent.
         #[arg(long, conflicts_with = "path")]
         personal: bool,
         #[arg(long)]
@@ -592,27 +592,64 @@ async fn execute(args: Args) -> Result<()> {
                 "Personal conversations belong to the local profile"
             );
             let images = attach(image)?;
-            let id = client
-                .call(
-                    Request::Start {
-                        personal,
-                        id: uuid::Uuid::new_v4().simple().to_string(),
-                        path: if personal {
-                            String::new()
-                        } else {
-                            path(p, remote)?
-                        },
-                        model,
-                        effort: None,
-                        fast: None,
-                        images,
-                        text: prompt.unwrap_or_default(),
-                        mode: "follow".into(),
-                    }
-                    .with_attachments(files),
-                )
-                .await?
-                .id;
+            let existing = if personal {
+                client
+                    .call(Request::sync(""))
+                    .await?
+                    .snapshot
+                    .context("missing local sessions")?
+                    .sessions
+                    .into_iter()
+                    .find(|s| s.personal)
+            } else {
+                None
+            };
+            let text = prompt.unwrap_or_default();
+            let mode = "follow".to_owned();
+            let id = if let Some(session) = existing {
+                ensure!(
+                    model.is_empty() || session.model == model,
+                    "Change the Personal Agent model before sending"
+                );
+                client
+                    .call(
+                        Request::Submit {
+                            branch: None,
+                            images,
+                            id: session.id.clone(),
+                            text,
+                            mode,
+                        }
+                        .with_attachments(files),
+                    )
+                    .await?;
+                session.id
+            } else {
+                client
+                    .call(
+                        Request::Start {
+                            personal,
+                            id: personal
+                                .then(continuity::main_id)
+                                .flatten()
+                                .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string()),
+                            path: if personal {
+                                String::new()
+                            } else {
+                                path(p, remote)?
+                            },
+                            model,
+                            effort: None,
+                            fast: None,
+                            images,
+                            text,
+                            mode,
+                        }
+                        .with_attachments(files),
+                    )
+                    .await?
+                    .id
+            };
             if !args.json {
                 eprintln!("{} / {id}", h.name);
             }

@@ -492,19 +492,9 @@ impl Desk {
 
     fn work_avatar(&self, active: bool, cx: &Context<Self>) -> AnyElement {
         use crate::blobatar::{self, State};
-        let seed = if self.personal() {
-            &self.identity.seed
-        } else {
-            &self.id
-        };
-        let preset = if self.personal() {
-            self.identity.preset as u8
-        } else {
-            0
-        };
         blobatar::avatar(
-            seed,
-            preset,
+            &self.identity.seed,
+            self.identity.preset as u8,
             18.,
             if active { State::Working } else { State::Idle },
             active && self.identity.motion,

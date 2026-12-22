@@ -71,7 +71,7 @@ impl Panel {
             }
         })
         .detach();
-        let query = cx.new(|cx| InputState::new(win, cx).placeholder(tr("Search global chat")));
+        let query = cx.new(|cx| InputState::new(win, cx).placeholder(tr("Search messages")));
         cx.subscribe(&query, |desk, _, event, cx| {
             if matches!(event, InputEvent::Change) {
                 desk.pa_panel.history.reset();
@@ -361,7 +361,7 @@ impl Desk {
         )
         .into_any_element();
         let body = match tab {
-            0 => self.chat_threads(width, cx),
+            0 => self.chat_history(cx),
             1 => self.personal_activity(cx),
             // An InputState cannot be mounted twice while settings are open.
             2 if self.menu == Menu::Settings(Page::Memory) => col(),

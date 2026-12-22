@@ -31,11 +31,9 @@ pub(super) struct History {
     pages: Vec<i64>,
     failed: bool,
     generation: u64,
-    topics: bool,
 }
 #[derive(Clone)]
 pub(crate) enum Operation {
-    Topics,
     Retry,
     Newer,
     Older,
@@ -115,7 +113,6 @@ impl Desk {
         let s = self.current()?;
         if !self.personal()
             || self.prefs.personal_tab != 0
-            || !self.pa_panel.history.topics
             || !self.hosts[0].ssh.is_empty()
             || self.id != self.identity.main_id
             || self.id != self.data().id
@@ -193,16 +190,10 @@ impl Desk {
         if generation != h.generation {
             return;
         }
-        if matches!(op, Op::Topics) {
-            h.topics = !h.topics;
-            h.invalidate();
-            return;
-        }
         if current.is_none() || h.scope != current {
             return;
         }
         match op {
-            Op::Topics => unreachable!(),
             Op::Newer => {
                 h.pages.pop();
             }
@@ -403,111 +394,25 @@ impl Desk {
         }
         body
     }
-    pub(super) fn chat_threads(&self, width: Pixels, cx: &mut Context<Self>) -> Div {
-        let panel = &self.pa_panel;
-        let h = &panel.history;
-        let main =
-            self.personal() && self.id == self.identity.main_id && !self.identity.needs_review();
+    pub(super) fn chat_history(&self, cx: &mut Context<Self>) -> Div {
+        let h = &self.pa_panel.history;
         if h.scope != self.history_scope(cx) {
             let desk = cx.weak_entity();
             cx.defer(move |cx| {
                 let _ = desk.update(cx, |desk, cx| desk.fetch_history(cx));
             });
         }
-        let p = cx.ink();
-        let mut body = col().mt_3();
-        if main {
-            body = body.child(
-                self.button(
-                    "pa-topics",
-                    if h.topics { I::ChevronLeft } else { I::Search },
-                    if h.topics {
-                        "Personal chats"
-                    } else {
-                        "Search global chat"
-                    },
-                    h.action(Op::Topics),
-                    cx,
-                )
-                .justify_start(),
-            );
-            if h.topics {
-                return body.child(self.topic_index(cx));
-            }
+        if self.main_chat() {
+            self.topic_index(cx)
+        } else {
+            col().mt_3().child(self.button(
+                "pa-history",
+                I::MessageSquare,
+                &self.identity.name,
+                Do::Home,
+                cx,
+            ))
         }
-        // Navigation, unsent drafts and editing live in the left column. The
-        // inspector shows only committed local history, even from an SSH chat.
-        let data = &self.machines[0].data;
-        let today = Local::now().date_naive();
-        let previews: HashMap<_, _> = data
-            .contact
-            .iter()
-            .map(|m| (m.session.as_str(), m.text.as_str()))
-            .collect();
-        let mut sessions = data
-            .sessions
-            .iter()
-            .filter(|s| s.personal && s.head > 0)
-            .collect::<Vec<_>>();
-        sessions.sort_by_key(|s| std::cmp::Reverse(s.updated));
-        if sessions.is_empty() {
-            return body.child(hint("No messages yet", p));
-        }
-        let mut previous = "";
-        for session in sessions {
-            let (heading, time) = group(session.updated, today);
-            if previous != heading {
-                body = body.child(header(heading, p));
-                previous = heading;
-            }
-            let selected = self.host == 0 && self.id == session.id;
-            let preview = previews
-                .get(session.id.as_str())
-                .map(|s| timeline::single_line(s))
-                .unwrap_or_default();
-            let title = self.personal_session_title(session);
-            let state = self.status(0, session);
-            body = body.child(
-                click(
-                    format!("pa-thread-{}", session.id),
-                    PA(Action::OpenChat(session.id.clone())),
-                    cx,
-                )
-                .rounded_lg()
-                .px_2()
-                .py_2()
-                .gap_2()
-                .when(selected, |d| {
-                    d.bg(p.interaction.selected)
-                        .text_color(p.interaction.selected_foreground)
-                })
-                .when(!selected, |d| d.hover(|d| d.bg(p.interaction.hover)))
-                .when(state.tinted(), |d| d.child(dot(state.color(p))))
-                .child(
-                    col()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_1()
-                        .child(
-                            row()
-                                .gap_1()
-                                .child(
-                                    grow()
-                                        .truncate()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(title),
-                                )
-                                .when(width > px(215.), |d| {
-                                    d.child(label(time, p.foreground.muted).text_size(px(11.)))
-                                }),
-                        )
-                        .when(!preview.is_empty(), |d| {
-                            d.child(label(preview, p.foreground.secondary).truncate())
-                        }),
-                ),
-            );
-        }
-        body
     }
     pub(super) fn personal_activity(&self, cx: &Context<Self>) -> Div {
         let p = cx.ink();

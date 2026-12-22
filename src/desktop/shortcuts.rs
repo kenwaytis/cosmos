@@ -8,7 +8,6 @@ pub(crate) enum Shortcut {
     New,
     Find,
     Model,
-    Personal,
     Sidebar,
     Home,
     Tree,
@@ -84,8 +83,8 @@ impl Chord {
 
 impl Shortcut {
     pub const ALL: &[Self] = &[
-        New, Find, Model, Personal, Sidebar, Home, Tree, Settings, Search, Next, Previous, Send,
-        Newline, Alternate, Recall,
+        New, Find, Model, Sidebar, Home, Tree, Settings, Search, Next, Previous, Send, Newline,
+        Alternate, Recall,
     ];
     pub fn scope(self) -> Scope {
         match self {
@@ -100,9 +99,8 @@ impl Shortcut {
             New => ("new", "New session", "ctrl-n"),
             Find => ("find", "Find session", "ctrl-k"),
             Model => ("model", "Choose a model", "ctrl-m"),
-            Personal => ("personal", "New personal chat", "ctrl-shift-n"),
             Sidebar => ("sidebar", "Toggle sidebar", "ctrl-b"),
-            Home => ("home", "Global chat", "ctrl-shift-e"),
+            Home => ("home", "Personal Agent", "ctrl-shift-e"),
             Tree => ("tree", "Conversation Tree", "ctrl-t"),
             Settings => ("settings", "Settings", "ctrl-,"),
             Search => ("search_settings", "Search all settings…", "ctrl-f"),

@@ -5,9 +5,12 @@ use serde_json::json;
 pub(crate) fn main(id: &str) -> bool {
     main_id().as_deref() == Some(id)
 }
-pub(crate) fn main_id() -> Option<String> {
+pub fn main_id() -> Option<String> {
+    main_id_at(&home())
+}
+pub(crate) fn main_id_at(root: &std::path::Path) -> Option<String> {
     // Never infer the main conversation from recency, path or model.
-    let path = home().join("personal-identity.json");
+    let path = root.join("personal-identity.json");
     let meta = path.symlink_metadata().ok()?;
     if !meta.is_file() || meta.len() > 8192 {
         return None;

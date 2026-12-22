@@ -103,6 +103,8 @@ m|分钟|分鐘|分
 h|小时|小時|時間
 d|天|天|日
 online|在线|上線|オンライン
+Online · Local|在线 · 本地|上線 · 本機|オンライン · ローカル
+Offline · Local|离线 · 本地|離線 · 本機|オフライン · ローカル
 Awaiting reply|待回答|待回答|回答待ち
 Completed · unread|已完成 · 未读|已完成 · 未讀|完了 · 未読
 Completed|已完成|已完成|完了
@@ -604,7 +606,6 @@ Open authorization page|打开授权页|開啟授權頁|認証ページを開く
 Remove quota access on this host? Chat sign-in won’t change.|断开当前主机的额度授权？不会影响聊天登录。|中斷目前主機的額度授權？不會影響聊天登入。|このホストの残量の認証を解除しますか？チャットのログインには影響しません。
 Home|首页|首頁|ホーム
 Personal chats|个人对话|個人對話|個人チャット
-New personal chat|新建个人对话|新增個人對話|新しい個人チャット
 Back to personal chat|返回个人对话|返回個人對話|個人チャットに戻る
 Last page|上次的页面|上次的頁面|前回のページ
 Ask anything or plan a task…|问个问题，或一起规划任务…|問個問題，或一起規劃工作…|質問したり、タスクを計画したりしましょう…
@@ -681,7 +682,6 @@ Memory|记忆|記憶|メモリ
 Name and avatar|名字与形象|名字與形象|名前とアバター
 Search chats|搜索对话|搜尋對話|チャットを検索
 Earlier|更早|更早|それ以前
-New chat|新建对话|新增對話|新しいチャット
 No matching chats|没有匹配的对话|沒有符合的對話|該当するチャットはありません
 No messages yet|暂无消息|暫無訊息|まだメッセージはありません
 No project activity yet|还没有项目活动|尚無專案活動|プロジェクトの活動はまだありません
@@ -845,8 +845,7 @@ Forget|忘记|忘記|忘れる
 On|开|開|オン
 Deleting restarts main work context. Messages and backups remain.|删除会重新开始主工作上下文。历史消息和备份仍会保留。|刪除會重新開始主工作上下文。歷史訊息和備份仍會保留。|削除すると作業コンテキストがリセットされます。履歴とバックアップは残ります。
 Timeline|历史|歷史|履歴
-Search global chat|搜索全局会话|搜尋全域對話|グローバルチャットを検索
-Other chats|其他对话|其他對話|ほかのチャット
+Search messages|搜索消息|搜尋訊息|メッセージを検索
 Temporary chat|临时对话|臨時對話|一時チャット
 Topics|话题|話題|トピック
 Topic|话题|話題|トピック
@@ -1115,14 +1114,9 @@ Work rules|工作规范|工作規範|作業ルール
 About me|关于我|關於我|私について
 History|历史|歷史|履歴
 Source conversation|来源会话|來源對話|元のチャット
-Global chat|全局会话|全域對話|グローバルチャット
-My Cosmos Agent|我的 Cosmos Agent|我的 Cosmos Agent|マイ Cosmos Agent
-Chat anytime|随时聊聊|隨時聊聊|いつでも相談
-Pin personal project|固定个人项目|固定個人專案|個人プロジェクトを固定
-Unpin personal project|取消固定个人项目|取消固定個人專案|個人プロジェクトの固定を解除
 Automatically expand work in progress|自动展开正在进行的工作|自動展開進行中的工作|実行中の作業を自動展開
 Fold intermediate replies into work|折叠工作过程中的回复|摺疊工作過程中的回覆|作業途中の返信を折りたたむ
-We can start right away. I can work with files, run commands as your local account and delegate project work. Topics have separate conversations but share memory. This is not a sandbox.|你可以直接告诉我想做什么。我能处理文件、以你的本机账号执行命令，也能委派项目任务。各话题独立对话、共享记忆。当前环境不是沙箱。|你可以直接告訴我想做什麼。我能處理檔案、以你的本機帳號執行命令，也能委派專案工作。各話題獨立對話、共享記憶。目前環境不是沙箱。|すぐに始められます。ファイルの操作、ローカルアカウントでのコマンド実行、プロジェクト作業の委任が可能です。話題ごとの会話は別々ですが、記憶は共有されます。サンドボックスではありません。
+We can start right away. I can work with files, run commands as your local account and delegate project work. This is not a sandbox.|你可以直接告诉我想做什么。我能处理文件、以你的本机账号执行命令，也能委派项目任务。当前环境不是沙箱。|你可以直接告訴我想做什麼。我能處理檔案、以你的本機帳號執行命令，也能委派專案工作。目前環境不是沙箱。|すぐに始められます。ファイルの操作、ローカルアカウントでのコマンド実行、プロジェクト作業の委任が可能です。サンドボックスではありません。
 Channels & models|渠道与模型|管道與模型|チャンネルとモデル
 Defaults & behavior|默认与行为|預設與行為|既定と動作
 Connect provider|连接供应商|連接供應商|プロバイダーに接続

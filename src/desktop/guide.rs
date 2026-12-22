@@ -53,7 +53,7 @@ impl Desk {
             )
             .child(self.button("skip-guide", I::X, skip, Do::Guide(false), cx));
         let intro = tr(
-            "We can start right away. I can work with files, run commands as your local account and delegate project work. Topics have separate conversations but share memory. This is not a sandbox.",
+            "We can start right away. I can work with files, run commands as your local account and delegate project work. This is not a sandbox.",
         );
         let mut guide = conversation::column()
             .flex_shrink_0()

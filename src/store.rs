@@ -16,6 +16,10 @@ type Parameters = BTreeMap<String, (Option<String>, Option<bool>)>;
 #[derive(Serialize, Deserialize)]
 struct Header {
     version: u32,
+    // A CLI-only profile may not yet have a desktop identity. Never adopt
+    // an unbound personal topic from before the single-PA format.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    personal_main: bool,
     session: Session,
     initialization: Initialization,
     start_hash: Option<String>,
@@ -147,6 +151,7 @@ impl Journal {
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
         file.write_all(&encode(&Header {
             version: FORMAT,
+            personal_main: session.personal,
             session,
             initialization,
             start_hash: first.as_ref().map(|(hash, _)| hash.clone()),
@@ -165,14 +170,15 @@ impl Journal {
         file.as_file().sync_all()?;
         file.persist_noclobber(&path)?;
         publish_dir(dir)?;
-        Self::load(path)
+        Self::load(path, |_, _| true)?.context("missing published session")
     }
-    fn load(path: PathBuf) -> Result<Self> {
+    fn load(path: PathBuf, accept: impl FnOnce(&Session, bool) -> bool) -> Result<Option<Self>> {
         let mut reader = BufReader::new(File::open(&path)?);
         let mut line = Vec::new();
         reader.read_until(b'\n', &mut line)?;
         let Header {
             version,
+            personal_main,
             session,
             initialization,
             start_hash,
@@ -190,6 +196,9 @@ impl Journal {
                 && session.branch == 0,
             "invalid or unsupported session header"
         );
+        if !accept(&session, personal_main) {
+            return Ok(None);
+        }
         let mut log = Self {
             tracking: Default::default(),
             meter: Default::default(),
@@ -246,7 +255,7 @@ impl Journal {
                 .with_context(|| format!("invalid transition at byte {offset}"))?;
             log.end += line.len() as u64;
         }
-        Ok(log)
+        Ok(Some(log))
     }
     fn commit(&mut self, event: Event) -> Result<()> {
         ensure!(
@@ -830,6 +839,9 @@ impl Store {
             publish_dir(root)?;
         }
         let mut logs = BTreeMap::new();
+        let bound = root.join("personal-identity.json").try_exists()?;
+        let main = continuity::main_id_at(root);
+        let mut personal_loaded = false;
         for item in fs::read_dir(&dir)? {
             let item = item?;
             let path = item.path();
@@ -837,8 +849,23 @@ impl Store {
                 continue;
             }
             ensure!(item.file_type()?.is_file(), "not a session file");
-            let mut log =
-                Journal::load(path.clone()).with_context(|| path.display().to_string())?;
+            // Reject old topics before replay, tail recovery, or task scheduling.
+            let Some(mut log) = Journal::load(path.clone(), |s, personal_main| {
+                !s.personal
+                    || if bound {
+                        main.as_deref() == Some(&s.id)
+                    } else {
+                        personal_main
+                    }
+            })
+            .with_context(|| path.display().to_string())?
+            else {
+                continue;
+            };
+            if log.session.personal {
+                ensure!(!personal_loaded, "Multiple Personal Agent journals");
+                personal_loaded = true;
+            }
             if log.session.state == "running" {
                 let mut t = log.meter.snapshot();
                 t.partial = true;
@@ -970,26 +997,10 @@ impl Store {
             log.session.last == expected,
             "Session changed. Review it before deleting"
         );
-        if log.session.personal {
-            // Enforce the permanent binding even for old or non-desktop
-            // clients, including the interval before publication is observed.
-            let identity = self.defaults_file.with_file_name("personal-identity.json");
-            if identity.try_exists()? {
-                let binding: Value = serde_json::from_reader(File::open(identity)?)?;
-                ensure!(
-                    binding["schema"] == 1
-                        && binding["main_id"]
-                            .as_str()
-                            .is_some_and(|v| !v.is_empty() && v != id),
-                    "The global conversation is permanent"
-                );
-            }
-            metrics::clear_prefix(id)?;
-            let path = continuity::file(id);
-            if path.try_exists()? {
-                fs::remove_file(path)?;
-            }
-        }
+        ensure!(
+            !log.session.personal,
+            "The global conversation is permanent"
+        );
         fs::remove_file(&log.path)?;
         self.logs.remove(id);
         publish_dir(&self.dir)
@@ -1013,6 +1024,17 @@ impl Store {
         item: Pending,
         images: Vec<String>,
     ) -> Result<()> {
+        if session.personal {
+            // Serialized with publication by the Host admission lock. A desktop
+            // can reserve its ID after the Host has already started.
+            let root = self.defaults_file.parent().unwrap();
+            ensure!(
+                self.personal_sessions().next().is_none()
+                    && (!root.join("personal-identity.json").try_exists()?
+                        || continuity::main_id_at(root).as_deref() == Some(&session.id)),
+                "Only the designated Personal Agent conversation can be started"
+            );
+        }
         let event = Event::Enqueue {
             item,
             images,

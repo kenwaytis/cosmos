@@ -111,15 +111,10 @@ impl Turn {
         let path = self.session.path.clone();
         let instructions = engine.lock().config.instructions.clone();
         let input = input.to_owned();
-        let mut prompt = tokio::task::spawn_blocking(move || {
+        let prompt = tokio::task::spawn_blocking(move || {
             crate::context::personal_prompt(&path, &instructions, &input)
         })
         .await?;
-        if continuity::main(&self.session.id) {
-            let messages = engine.lock().store.contact();
-            prompt.push_str(&history::recent(messages, &self.session.id));
-            prompt.push_str("\n\n");
-        }
         Ok(prompt)
     }
 

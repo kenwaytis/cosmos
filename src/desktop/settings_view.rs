@@ -531,7 +531,7 @@ impl Desk {
         );
         workspace.setting(
             "On launch",
-            &["Last session", "Global chat", "New personal chat"],
+            &["Last session", "Personal Agent"],
             picker(Picker::Startup, tr(prefs.startup.label()), p, cx),
         );
         workspace.setting(
@@ -1108,7 +1108,7 @@ impl Desk {
                     )
                 })
                 .collect(),
-            Picker::Startup => [Startup::Resume, Startup::Global, Startup::NewPersonal]
+            Picker::Startup => [Startup::Resume, Startup::Global]
                 .into_iter()
                 .map(|b| {
                     (

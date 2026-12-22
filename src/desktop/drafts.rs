@@ -16,8 +16,6 @@ pub(super) struct Draft {
     pub fast: Option<bool>,
     // Survives loss of the acknowledgement, even across a Desktop restart.
     pub sent: Option<String>,
-    #[serde(default)]
-    renamed: bool,
     #[serde(skip)]
     pub sending: bool,
 }
@@ -41,7 +39,6 @@ impl Draft {
             effort: None,
             fast: None,
             sent: None,
-            renamed: false,
             sending: false,
         };
         if let Some(c) = data.route_defaults.as_ref().and_then(|m| m.get("cell")) {
@@ -161,6 +158,7 @@ impl Drafts {
             ..Default::default()
         })
     }
+    #[cfg(test)]
     pub fn personal(&self, host: &Host) -> impl Iterator<Item = &Draft> {
         let host = identity(host);
         self.items
@@ -270,59 +268,6 @@ impl Desk {
             .filter(move |d| !d.session.personal && d.host == host)
             .map(|d| &d.session)
     }
-    pub fn personal_drafts(&self) -> impl Iterator<Item = &Session> {
-        let host = identity(&self.hosts[0]);
-        self.blanks
-            .items
-            .iter()
-            .rev()
-            .filter(move |d| d.session.personal && d.host == host)
-            .map(|d| &d.session)
-    }
-    pub fn new_personal(&mut self, win: &mut Window, cx: &mut Context<Self>) {
-        let data = &self.machines[0].data;
-        if !self.machines[0].online || data.personal_path.is_empty() {
-            self.error = tr("Connection lost · reconnecting automatically").into();
-            return;
-        }
-        if self.blanks.read_only {
-            self.error = tr("Could not load drafts.json").into();
-            return;
-        }
-        // Repeated startup or Ctrl+N must not create a trail of empty topics.
-        // Never reuse the global reservation, a named draft, a customized route,
-        // an in-flight publication or an attachment-only draft.
-        let reusable = self
-            .blanks
-            .personal(&self.hosts[0])
-            .find(|d| {
-                d.session.id != self.identity.main_id
-                    && d.text.is_empty()
-                    && d.images.is_empty()
-                    && d.files.is_empty()
-                    && !d.sending
-                    && d.sent.is_none()
-                    && !d.renamed
-                    && d.session.title == "New session"
-                    && d.session.follow_personal == data.route_defaults.is_some()
-                    && !data.sessions.iter().any(|s| s.id == d.session.id)
-                    && (d.session.id != self.id || self.editor.read(cx).value().is_empty())
-            })
-            .map(|d| d.session.id.clone());
-        if let Some(id) = reusable {
-            self.act(Do::Select(0, id), win, cx);
-            return;
-        }
-        let mut d = Draft::new(&self.hosts[0], data.personal_path.clone(), data);
-        d.inherit(data);
-        let id = d.session.id.clone();
-        self.blanks.items.push(d);
-        if !self.persist_blanks() {
-            self.blanks.items.pop();
-            return;
-        }
-        self.act(Do::Select(0, id), win, cx);
-    }
     pub fn register_project(&mut self, n: usize, path: &str) {
         let m = &mut self.machines[n];
         if m.online
@@ -340,7 +285,9 @@ impl Desk {
     }
     pub fn blank(&self) -> Option<&Draft> {
         self.blanks.find(&self.id).filter(|d| {
-            d.host == identity(&self.hosts[self.host]) && (!d.session.personal || self.host == 0)
+            d.host == identity(&self.hosts[self.host])
+                && (!d.session.personal
+                    || (self.host == 0 && d.session.id == self.identity.main_id))
         })
     }
     pub fn sending(&self) -> bool {
@@ -376,77 +323,6 @@ impl Desk {
         } else {
             self.act(Do::Select(n, id), win, cx)
         }
-    }
-    // Draft IDs are not Host sessions yet. Never send a rename or deletion
-    // for one, even if it races another window publishing the same ID.
-    pub fn change_chat_draft(
-        &mut self,
-        id: &str,
-        title: Option<String>,
-        win: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(index) = self
-            .blanks
-            .items
-            .iter()
-            .position(|d| d.session.id == id && d.personal_on(&self.hosts[0]))
-        else {
-            return false;
-        };
-        let deleting = title.is_none();
-        let change = (|| -> anyhow::Result<()> {
-            let dir = home();
-            let _guard = identity::lock(&dir)?;
-            let d = &self.blanks.items[index];
-            anyhow::ensure!(
-                !self.blanks.read_only
-                    && !d.sending
-                    && !self.machines[0].data.sessions.iter().any(|s| s.id == id),
-                "{}",
-                tr("Draft changed in another window")
-            );
-            let i = identity::Identity::load(&dir)?
-                .ok_or_else(|| anyhow::anyhow!("missing identity"))?;
-            anyhow::ensure!(
-                i.main_id != id,
-                "{}",
-                tr("The global conversation is permanent")
-            );
-            let mut disk = Drafts::load(&dir)?;
-            anyhow::ensure!(
-                disk.versions.get(id) == self.blanks.versions.get(id),
-                "{}",
-                tr("Draft changed in another window")
-            );
-            if let Some(title) = title {
-                let mut next = d.clone();
-                next.session.title = title;
-                next.renamed = true;
-                *disk
-                    .get_mut(id)
-                    .ok_or_else(|| anyhow::anyhow!("missing draft"))? = next.clone();
-                disk.write(&dir)?;
-                self.blanks.versions.insert(id.to_owned(), next.version());
-                self.blanks.items[index] = next;
-            } else {
-                disk.items.retain(|d| d.session.id != id);
-                disk.write(&dir)?;
-                self.blanks.versions.remove(id);
-                self.blanks.items.remove(index);
-            }
-            Ok(())
-        })();
-        if let Err(e) = change {
-            self.error = e.to_string();
-        } else if deleting && self.host == 0 && self.id == id {
-            self.act(Do::Select(0, self.identity.main_id.clone()), win, cx);
-            self.drafts.remove(&(0, id.to_owned()));
-            self.images.remove(&(0, id.to_owned()));
-            self.attachments.forget(&(0, id.to_owned()));
-        }
-        self.act(Do::Open(Menu::Closed), win, cx);
-        true
     }
     pub fn set_blank(&mut self, field: &str, value: String) {
         let d = self.blanks.get_mut(&self.id).unwrap();
@@ -578,18 +454,6 @@ impl Desk {
                 self.images
                     .insert((n, id.clone()), std::mem::take(&mut d.images));
             }
-            if d.session.personal
-                && d.sent.is_some()
-                && d.renamed
-                && !d.session.title.is_empty()
-                && session.title != d.session.title
-            {
-                let _ = self.links[n].try_send(Intent::Call(Request::Change {
-                    id: id.clone(),
-                    field: "title".into(),
-                    value: d.session.title.clone(),
-                }));
-            }
             dirty = true;
             if self.host == n && self.id == *id {
                 promote = Some((id.clone(), d.sending));
@@ -612,9 +476,10 @@ impl Desk {
         }
     }
     pub fn resume_blank(&self, n: usize) -> bool {
-        self.blanks
-            .find(&self.prefs.session)
-            .is_some_and(|d| d.host == identity(&self.hosts[n]))
+        self.blanks.find(&self.prefs.session).is_some_and(|d| {
+            d.host == identity(&self.hosts[n])
+                && (!d.session.personal || (n == 0 && d.session.id == self.identity.main_id))
+        })
     }
 }
 

@@ -1812,13 +1812,6 @@ impl Engine {
                         }
                     })
                     .await?;
-                    if primary {
-                        let messages = self.lock().store.contact();
-                        sources.insert(
-                            "Recent personal topics".into(),
-                            history::recent(messages, id),
-                        );
-                    }
                     for e in cfg.extensions.iter().filter(|e| e.slot == "context") {
                         let _timer = meter.tool();
                         let output = tools::shell(

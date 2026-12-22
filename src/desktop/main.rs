@@ -85,8 +85,6 @@ enum Do {
     InspectHit(String, i64),
     Tree(tree::Action),
     Home,
-    PinPersonal,
-    NewPersonal,
     ChatTiming,
     Personal(personal_panel::Action),
     Overview,
@@ -193,7 +191,6 @@ impl SendTiming {
 #[serde(default)]
 struct Prefs {
     shortcuts: shortcuts::Bindings,
-    personal_pinned: bool,
     auto_expand_work: bool,
     work_expansion_migrated: bool,
     fold_intermediate: bool,
@@ -202,7 +199,6 @@ struct Prefs {
     last_update_check: Option<i64>,
     pending_version: Option<String>,
     startup: Startup,
-    personal_session: String,
     #[serde(default = "activity_tab")]
     personal_tab: usize,
     // Immutable receipt id -> terminal timestamp. No private task content.
@@ -954,18 +950,14 @@ impl Desk {
                         cx.open_with_system(std::path::Path::new(&reply.text));
                     }
                     Request::DeleteSession { id, .. } => {
-                        let was_personal = n == 0 && self.prefs.personal_session == id;
                         self.machines[n].data.sessions.retain(|s| s.id != id);
                         self.prefs.seen.remove(&id);
                         self.prefs.seen_heads.remove(&id);
                         if n == 0 {
                             self.forget_reply(&id);
-                            if self.prefs.personal_session == id {
-                                self.prefs.personal_session.clear();
-                            }
                         }
                         if self.host == n && self.id == id {
-                            self.act(if was_personal { Do::Home } else { Do::Overview }, win, cx);
+                            self.act(Do::Overview, win, cx);
                         } else {
                             self.save_prefs();
                         }
@@ -1414,9 +1406,6 @@ impl Desk {
                 } else {
                     self.id.clone()
                 }));
-                if self.personal() {
-                    self.prefs.personal_session = self.id.clone();
-                }
                 self.prefs.host = self.hosts[n].name.clone();
                 self.prefs.session = self.id.clone();
                 self.save_prefs();
@@ -1477,7 +1466,7 @@ impl Desk {
                 if let Some(s) = self.current().filter(|s| !s.personal) {
                     self.open_blank(self.host, s.path.clone(), win, cx);
                 } else {
-                    self.new_personal(win, cx);
+                    self.act(Do::HostNew(self.host), win, cx);
                 }
             }
             Do::HostNew(n) => {
@@ -1485,11 +1474,6 @@ impl Desk {
                 self.act(Do::Open(Menu::New), win, cx);
             }
             Do::Home => self.open_main(win, cx),
-            Do::PinPersonal => {
-                self.prefs.personal_pinned = !self.prefs.personal_pinned;
-                self.save_prefs();
-            }
-            Do::NewPersonal => self.new_personal(win, cx),
             Do::Personal(action) => {
                 let rename = matches!(action, personal_panel::Action::Save);
                 self.personal_action(action, win, cx);
@@ -1629,13 +1613,6 @@ impl Desk {
             }
             Do::ConfirmDelete => {
                 if let Menu::Delete(n, id, expected) = self.menu.clone() {
-                    if n == 0 && !self.allow_delete(&id) {
-                        self.act(Do::Open(Menu::Closed), win, cx);
-                        return;
-                    }
-                    if n == 0 && self.change_chat_draft(&id, None, win, cx) {
-                        return;
-                    }
                     let _ = self.links[n].try_send(Intent::Call(Request::DeleteSession {
                         id: id.clone(),
                         expected,
@@ -1653,9 +1630,6 @@ impl Desk {
                     Menu::Find => self.request(Request::Search { query: v }),
                     Menu::Rename(n, ref id) => {
                         let id = id.clone();
-                        if n == 0 && self.change_chat_draft(&id, Some(v.clone()), win, cx) {
-                            return;
-                        }
                         let _ = self.links[n].try_send(Intent::Call(Request::Change {
                             id: id.clone(),
                             field: "title".into(),
@@ -1949,7 +1923,7 @@ mod layout_tests {
         assert_eq!(p.left_width, Some(266.));
         assert!(p.right_open);
         assert_eq!(p.personal_tab, 1);
-        assert!(!p.personal_pinned && !p.fold_intermediate && !p.auto_expand_work);
+        assert!(!p.fold_intermediate && !p.auto_expand_work);
         let json = serde_json::to_value(&p).unwrap();
         assert!(json.get("other_layout").is_none() && json.get("showing_cosmos").is_none());
     }

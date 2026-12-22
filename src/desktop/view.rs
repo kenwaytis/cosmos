@@ -255,7 +255,6 @@ impl Desk {
         let p = cx.ink();
         let tip = match icon {
             I::House => "Cosmos",
-            I::Plus | I::HousePlus if matches!(action, Do::NewPersonal) => "New chat",
             I::Undo2 if matches!(action, Do::Select(..)) => "Source chat",
             I::Plus if matches!(action, Do::File(_)) => "Delegation access",
             I::Plus if matches!(action, Do::Attach) => tr("Attach files by reference"),
@@ -272,13 +271,6 @@ impl Desk {
             I::Copy if matches!(action, Do::Project(_)) => "Copy path",
             I::FolderOpen if matches!(action, Do::Project(_)) => "Reveal in file manager",
             I::Minus if matches!(action, Do::Project(_)) => "Unstage",
-            I::Pin if matches!(action, Do::PinPersonal) => {
-                if self.prefs.personal_pinned {
-                    "Unpin personal project"
-                } else {
-                    "Pin personal project"
-                }
-            }
             I::PanelLeft => "Toggle sidebar",
             I::Search => "Find session",
             I::LayoutGrid => "All workspaces",
@@ -345,26 +337,11 @@ impl Desk {
     fn find_sessions(&self, value: &str) -> Vec<(I, String, Do)> {
         let mut matches = Vec::new();
         let query = value.to_lowercase();
-        let project = self.personal_project_name();
-        for s in self
-            .global_session()
-            .into_iter()
-            .chain(self.personal_topics())
+        if format!("{} {}", self.identity.name, tr("Personal Agent"))
+            .to_lowercase()
+            .contains(&query)
         {
-            let title = self.personal_session_title(s);
-            if format!("{project} {title} {}", s.title)
-                .to_lowercase()
-                .contains(&query)
-            {
-                matches.push((
-                    I::MessageSquare,
-                    format!("{project}   /   {title}"),
-                    Do::Select(0, s.id.clone()),
-                ));
-                if matches.len() == 30 {
-                    break;
-                }
-            }
+            matches.push((I::MessageSquare, self.identity.name.clone(), Do::Home));
         }
         for (n, m) in self.machines.iter().enumerate() {
             let mut seen = HashSet::new();
@@ -422,17 +399,8 @@ impl Desk {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let p = cx.ink();
-        let blank = if item.personal {
-            self.blanks.find(&item.id)
-        } else {
-            self.blank().filter(|d| d.session.id == item.id)
-        };
-        let global = n == 0 && item.personal && self.identity.main_id == item.id;
-        let editable = !global
-            && match blank {
-                Some(d) => item.personal && !d.sending && !self.blanks.read_only,
-                None => self.machines[n].online,
-            };
+        let blank = self.blank().filter(|d| d.session.id == item.id);
+        let editable = blank.is_none() && self.machines[n].online;
         let selected = self.host == n && self.id == item.id;
         let state = self.status(n, item);
         let tint = state.color(p);
@@ -446,11 +414,7 @@ impl Desk {
         } else {
             state.icon()
         };
-        let title = if item.personal {
-            self.personal_session_title(item)
-        } else {
-            session_title(&item.title)
-        };
+        let title = session_title(&item.title);
         click(
             format!("session-{n}-{}", item.id),
             Do::Select(n, item.id.clone()),
@@ -459,26 +423,13 @@ impl Desk {
         .group("session-row")
         .flex_shrink_0()
         .h(px(35.))
-        .pl(px(if item.personal { 16. } else { 32. }))
+        .pl(px(32.))
         .pr(px(10.))
         .rounded_md()
         .gap_2()
         .text_size(px(14.))
         .text_color(color)
         .relative()
-        .when(global, |d| {
-            d.h(px(46.))
-                .my(px(7.))
-                .rounded(px(12.))
-                .border_1()
-                .border_color(if selected {
-                    p.accent.text
-                } else {
-                    p.border.default
-                })
-                .bg(p.surface.elevated)
-                .font_weight(FontWeight::SEMIBOLD)
-        })
         .when(selected, |d| {
             d.bg(p.interaction.selected)
                 .font_weight(FontWeight::SEMIBOLD)
@@ -490,13 +441,6 @@ impl Desk {
                 gpui_component::tooltip::Tooltip::new(tr(state.title())).build(w, cx)
             })
         })
-        .when(global, |d| {
-            d.child(
-                row()
-                    .text_color(p.accent.text)
-                    .child(glyph(I::Sparkles, 17.)),
-            )
-        })
         .child(grow().truncate().child(title))
         .child(
             row()
@@ -505,7 +449,7 @@ impl Desk {
                 .when(editable, |d| {
                     d.group_hover("session-row", |d| d.invisible())
                 })
-                .when(state != Status::Idle || (item.pinned && !global), |d| {
+                .when(state != Status::Idle || item.pinned, |d| {
                     d.text_color(tint).child(if state == Status::Running {
                         gpui::svg()
                             .path(icon.path())
@@ -522,12 +466,10 @@ impl Desk {
                     })
                 })
                 .when(
-                    item.queued > 0 || (state == Status::Idle && (global || blank.is_none())),
+                    item.queued > 0 || (state == Status::Idle && blank.is_none()),
                     |d| {
                         let text = if item.queued > 0 {
                             format!("+{}", item.queued)
-                        } else if global {
-                            tr("Chat anytime").to_owned()
                         } else {
                             sidebar_time(item.updated)
                         };
@@ -536,14 +478,7 @@ impl Desk {
                                 .text_size(px(11.)),
                         )
                     },
-                )
-                .when(global, |d| {
-                    d.child(
-                        row()
-                            .text_color(p.accent.text)
-                            .child(glyph(I::ChevronRight, 13.)),
-                    )
-                }),
+                ),
         )
         .when(editable, |d| {
             d.child(
@@ -585,29 +520,11 @@ impl Desk {
     // Only explicit navigation should reopen a group. Snapshot refreshes and
     // status animations must respect a manual collapse of the current project.
     pub(super) fn reveal_sidebar_group(&mut self) {
-        if let Some(s) = self.current() {
-            let group = if s.personal {
-                cosmos_view::personal_group_key()
-            } else {
-                (self.host, s.path.clone())
-            };
-            self.collapsed.remove(&group);
+        if let Some(s) = self.current().filter(|s| !s.personal) {
+            self.collapsed.remove(&(self.host, s.path.clone()));
         }
     }
     fn sidebar(&mut self, clock: &Sweep, cx: &mut Context<Self>) -> AnyElement {
-        if self.personal() && !self.main_chat() {
-            let active = self.personal_topics().position(|s| s.id == self.id);
-            if let Some(index) = active {
-                self.project_pages
-                    .reveal(cosmos_view::personal_group_key(), index);
-            }
-        }
-        let mut personal = Some(self.personal_group(clock, cx));
-        let fixed = if self.prefs.personal_pinned {
-            personal.take()
-        } else {
-            None
-        };
         let p = cx.ink();
         let mut tree = col()
             .id("tree")
@@ -615,8 +532,7 @@ impl Desk {
             .overflow_y_scroll()
             .min_h_0()
             .flex_1()
-            .px(px(14.))
-            .children(personal);
+            .px(px(14.));
         for (n, m) in self.machines.iter().enumerate() {
             let host = &self.hosts[n];
             let counts: Summary = m
@@ -854,9 +770,7 @@ impl Desk {
                     p.foreground.muted,
                 )),
             )
-            .when_some(fixed, |d, panel| {
-                d.child(panel.mx(px(14.)).max_h(relative(0.55)))
-            })
+            .child(self.personal_card(cx))
             .child(tree)
             .child(
                 row()

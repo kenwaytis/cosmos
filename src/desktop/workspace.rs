@@ -59,7 +59,6 @@ impl Desk {
             match shortcut {
                 Some(Shortcut::Settings) => Do::Open(Menu::Settings(Page::Cosmos)),
                 Some(Shortcut::Home) if self.menu == Menu::Closed => Do::Home,
-                Some(Shortcut::Personal) => Do::NewPersonal,
                 Some(Shortcut::New) => Do::NewHere,
                 Some(Shortcut::Sidebar) => Do::ToggleBar,
                 Some(Shortcut::Find) => Do::Open(Menu::Find),
@@ -675,33 +674,18 @@ impl Desk {
                     .data
                     .sessions
                     .iter()
-                    .find(|s| s.id == *id)
-                    .or_else(|| {
-                        self.blanks
-                            .find(id)
-                            .filter(|d| n == 0 && d.session.personal && d.on(&self.hosts[n]))
-                            .map(|d| &d.session)
-                    })
+                    .find(|s| !s.personal && s.id == *id)
                 {
                     content = content
-                        .child(div().truncate().font_weight(FontWeight::MEDIUM).child(
-                            if session.personal && session.title == "New session" {
-                                tr("New chat").to_owned()
-                            } else {
-                                session_title(&session.title)
-                            },
-                        ))
+                        .child(
+                            div()
+                                .truncate()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(session_title(&session.title)),
+                        )
                         .child(
                             label(
-                                format!(
-                                    "{} · {}",
-                                    self.hosts[n].name,
-                                    if session.personal {
-                                        tr("Cosmos")
-                                    } else {
-                                        &session.path
-                                    }
-                                ),
+                                format!("{} · {}", self.hosts[n].name, session.path),
                                 p.foreground.muted,
                             )
                             .truncate(),
@@ -1254,19 +1238,15 @@ impl Render for Desk {
         } else if let Some(s) = self.current() {
             let blank = self.blank().is_some();
             let display = if s.personal {
-                self.personal_session_title(s)
+                self.identity.name.clone()
             } else {
                 session_title(&s.title)
             };
             if blank && !s.personal {
                 actions = actions.child(self.project_button(s, cx).max_w(px(162.)));
             } else {
-                if !narrow {
-                    let project = if s.personal {
-                        self.personal_project_name()
-                    } else {
-                        leaf(&s.path).to_string()
-                    };
+                if !narrow && !s.personal {
+                    let project = leaf(&s.path).to_string();
                     caption = caption
                         .child(
                             label(project, p.foreground.secondary)

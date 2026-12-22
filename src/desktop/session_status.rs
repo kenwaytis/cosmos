@@ -72,10 +72,6 @@ impl Status {
         matches!(self, Self::Running | Self::Waiting)
     }
 
-    pub(super) fn tinted(self) -> bool {
-        self.active() || matches!(self, Self::Completed | Self::Failed | Self::Interrupted)
-    }
-
     // Keep dots fixed; move the light through them. Only visible rows arm the
     // sidebar's shared clock, independent of the conversation's sweep clock.
     pub(super) fn tide(self, clock: Sweep) -> impl IntoElement {
@@ -193,8 +189,6 @@ mod tests {
             s.state = state.into();
             assert_eq!(status(&s), expected);
         }
-        assert!(!Stopped.tinted());
-        assert!(Failed.tinted() && Interrupted.tinted());
     }
 
     #[test]

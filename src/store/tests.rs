@@ -501,6 +501,43 @@ fn observer_distinguishes_interruption_drop_and_subsequent_work() -> Result<()> 
 }
 
 #[test]
+fn only_bound_personal_history_replays_alongside_projects() -> Result<()> {
+    let (dir, store, project) = session()?;
+    for id in ["main", "legacy"] {
+        let journal = Journal::create(
+            &store.dir,
+            Session {
+                id: id.into(),
+                personal: true,
+                ..Default::default()
+            },
+            context::Initialization::personal(".", ""),
+            Parameters::new(),
+            None,
+        )?;
+        let mut header: Value = serde_json::from_slice(&fs::read(&journal.path)?)?;
+        header.as_object_mut().unwrap().remove("personal_main");
+        let mut bytes = encode(&header)?;
+        if id == "legacy" {
+            bytes.extend_from_slice(b"not replayable\n");
+        }
+        fs::write(journal.path, bytes)?;
+    }
+    drop(store);
+    assert_eq!(Store::at(dir.path())?.personal_sessions().count(), 0);
+    fs::write(
+        dir.path().join("personal-identity.json"),
+        json!({"schema":1,"phase":"published","main_id":"main"}).to_string(),
+    )?;
+    let store = Store::at(dir.path())?;
+    assert!(store.get("main")?.personal);
+    assert!(!store.get(&project)?.personal);
+    assert!(store.get("legacy").is_err());
+    assert!(store.personal_messages("legacy", 0).is_err());
+    Ok(())
+}
+
+#[test]
 fn contact_preview_follows_visible_branch_not_internal_activity() -> Result<()> {
     let (dir, mut store, project) = session()?;
     store.push(&project, "assistant", "project only", Value::Null)?;

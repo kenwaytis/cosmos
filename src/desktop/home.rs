@@ -9,16 +9,14 @@ pub(crate) enum Startup {
     #[serde(alias = "home", alias = "overview")]
     Resume,
     // In 0.9 `new` meant open the designated main conversation.
-    #[serde(alias = "new")]
+    #[serde(alias = "new", alias = "new_personal")]
     Global,
-    NewPersonal,
 }
 impl Startup {
     pub fn label(self) -> &'static str {
         match self {
             Self::Resume => "Last session",
-            Self::Global => "Global chat",
-            Self::NewPersonal => "New personal chat",
+            Self::Global => "Personal Agent",
         }
     }
 }
@@ -222,11 +220,7 @@ impl Desk {
             return;
         }
         self.resume = false;
-        if self.prefs.startup == Startup::NewPersonal {
-            self.new_personal(win, cx);
-        } else {
-            self.open_main(win, cx);
-        }
+        self.open_main(win, cx);
     }
     pub fn open_main(&mut self, win: &mut Window, cx: &mut Context<Self>) {
         let id = &self.identity.main_id;
@@ -246,7 +240,7 @@ impl Desk {
             &self.machines[0].data,
             &self.hosts[self.host].name,
             &self.id,
-            &self.prefs.personal_session,
+            &self.identity.main_id,
         )
     }
     pub fn capture_reply(&mut self, cx: &App) {
@@ -375,22 +369,21 @@ impl Desk {
     }
 }
 
-// One development session can serve more than one personal chat. Prefer
-// the chat that opened the task card, then the latest surviving delegation.
-fn task_source(data: &Snapshot, host: &str, id: &str, visited: &str) -> Option<String> {
-    data.tasks
-        .iter()
-        .filter(|t| t.host == host && t.session == id && !id.is_empty())
-        .filter(|t| data.sessions.iter().any(|s| s.personal && s.id == t.source))
-        .max_by_key(|t| (t.source == visited, t.started, &t.id))
-        .map(|t| t.source.clone())
+fn task_source(data: &Snapshot, host: &str, id: &str, main: &str) -> Option<String> {
+    (!id.is_empty()
+        && !main.is_empty()
+        && data
+            .tasks
+            .iter()
+            .any(|t| t.host == host && t.session == id && t.source == main))
+    .then(|| main.to_owned())
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Host, Prefs, Replies, Reply, Session, Snapshot, Startup, px, task_source};
     #[test]
-    fn delegated_work_returns_to_the_visited_origin_not_a_background_update() {
+    fn delegated_work_returns_only_to_the_bound_personal_agent() {
         let mut data = Snapshot::default();
         for (host, source, started) in [("remote", "a", 1), ("remote", "b", 2), ("local", "c", 3)] {
             data.sessions.push(Session {
@@ -410,10 +403,7 @@ mod tests {
             task_source(&data, "remote", "work", "a").as_deref(),
             Some("a")
         );
-        assert_eq!(
-            task_source(&data, "remote", "work", "c").as_deref(),
-            Some("b")
-        );
+        assert!(task_source(&data, "remote", "work", "c").is_none());
         assert!(task_source(&data, "local", "unknown", "a").is_none());
     }
     #[test]
@@ -435,6 +425,7 @@ mod tests {
         assert_eq!(p.initial_host(&hosts), 1);
         for (old, expected) in [
             ("new", Startup::Global),
+            ("new_personal", Startup::Global),
             ("overview", Startup::Resume),
             ("home", Startup::Resume),
             ("resume", Startup::Resume),
@@ -443,12 +434,10 @@ mod tests {
                 serde_json::from_value(serde_json::json!({"startup": old})).unwrap();
             assert_eq!(migrated.startup, expected);
         }
-        for mode in [Startup::Global, Startup::NewPersonal] {
-            p.startup = mode;
-            assert_eq!(p.initial_host(&hosts), 0);
-            let reloaded: Prefs = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
-            assert_eq!(reloaded.startup, mode);
-        }
+        p.startup = Startup::Global;
+        assert_eq!(p.initial_host(&hosts), 0);
+        let reloaded: Prefs = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+        assert_eq!(reloaded.startup, Startup::Global);
     }
     #[test]
     fn anchors_stay_scoped_and_ignore_truncated_history() {

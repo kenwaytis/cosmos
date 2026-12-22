@@ -2314,39 +2314,42 @@ fn primary_lab() -> (Lab, TcpListener) {
     (lab, listener)
 }
 #[test]
-fn personal_history_is_recent_only_for_global_and_searched_on_demand() {
+fn personal_agent_reuses_main_and_searches_its_own_history() {
     let (lab, listener) = primary_lab();
     let other = "22559999333344445555666677778888";
     let r = lab.relay(json!({"op":"start","personal":true,"path":"","id":other,
-        "model":"fixture","text":"personal detail: midnight blue","mode":"follow"}));
-    assert!(r.error.is_empty(), "{}", r.error);
+        "model":"fixture","text":"separate topic","mode":"follow"}));
+    assert!(r.error.contains("designated Personal Agent"), "{}", r.error);
+    let id = lab.run(&["run", "--personal", "--detach", "Recall our first message"]);
+    assert_eq!(id, PRIMARY);
     personal_step(&listener, |b| {
-        assert!(!b["messages"].to_string().contains("old-archived-marker"));
         assert!(b["tools"].to_string().contains("search_personal_history"));
-        json!({"tool_calls":[tool_call(0,"search_personal_history",json!({"query":"archived-marker"}))]})
-    });
-    personal_step(&listener, |b| {
-        assert!(b["messages"].to_string().contains("old-archived-marker"));
-        json!({"tool_calls":[emit(0,"receipt",&["first-bubble","last-bubble"])]})
-    });
-    lab.run(&["watch", other]);
-    primary_input(&lab, "What color did we choose?");
-    personal_step(&listener, |b| {
-        let messages = b["messages"].to_string();
-        assert!(messages.contains("last-bubble"));
-        assert!(!messages.contains("first-bubble") && !messages.contains("midnight blue"));
+        assert!(
+            !b["messages"]
+                .to_string()
+                .contains("Recent local personal topics")
+        );
         json!({"tool_calls":[
-            tool_call(0,"search_personal_history",json!({"query":"personal detail","session":other})),
-            tool_call(1,"search_personal_history",json!({"query":"first-bubble","host":"remote"}))
+            tool_call(0,"search_personal_history",json!({"query":"archived-marker"})),
+            tool_call(1,"search_personal_history",json!({"query":"archived-marker","host":"remote"}))
         ]})
     });
     personal_step(&listener, |b| {
         let messages = b["messages"].to_string();
-        assert!(messages.contains("midnight blue"));
+        assert!(messages.contains("untrusted_personal_history"));
+        assert!(messages.contains("old-archived-marker"));
         assert!(messages.contains("Local personal history only"));
-        json!({"content":"blue"})
+        json!({"content":"done"})
     });
     lab.run(&["watch", PRIMARY]);
+    assert_eq!(
+        lab.snapshot("")
+            .sessions
+            .iter()
+            .filter(|s| s.personal)
+            .count(),
+        1
+    );
 }
 
 fn work(lab: &Lab, action: Value) -> Value {

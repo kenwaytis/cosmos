@@ -932,7 +932,12 @@ impl Desk {
                     }
                     if self
                         .blank_projects(n)
-                        .chain(self.personal_drafts().filter(|_| n == 0))
+                        .chain(
+                            self.blanks
+                                .find(&self.identity.main_id)
+                                .filter(|d| n == 0 && d.personal_on(&self.hosts[0]))
+                                .map(|d| &d.session),
+                        )
                         .any(|s| referenced(&s.model))
                     {
                         self.settings.message = tr("Switch the draft model first").into();
