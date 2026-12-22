@@ -769,6 +769,7 @@ impl Desk {
                         self.rail_active.set(None);
                         self.rail_jump = None;
                         self.timeline = Default::default();
+                        self.markdown_rows.clear();
                         self.toggled.clear();
                     }
                     let old = self.list.item_count();
@@ -1326,6 +1327,7 @@ impl Desk {
                 self.rail_active.set(None);
                 self.rail_jump = None;
                 self.timeline = Default::default();
+                self.markdown_rows.clear();
                 let blank = self.blank().is_some();
                 self.list.reset(0);
                 self.promoted = None;
