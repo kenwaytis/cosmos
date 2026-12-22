@@ -129,6 +129,7 @@ struct Machine {
     remote: remote::State,
     image_connection: media::Connection,
     data: Snapshot,
+    sidebar_order: view::SidebarOrder,
     error: String,
     stage: &'static str,
     online: bool,
@@ -855,6 +856,7 @@ impl Desk {
                         .iter()
                         .find(|s| s.id == d.id)
                         .is_some_and(|s| Some(s.last) != self.tree.cursor);
+                prev.sidebar_order.refresh(&d.sessions);
                 prev.data = d;
                 if active {
                     self.sync_branch(win, cx);

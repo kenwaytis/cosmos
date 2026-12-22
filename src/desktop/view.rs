@@ -14,6 +14,40 @@ pub(super) use metrics_bar::Bar;
 pub(super) use right_bar::{ProjectAction, Tools};
 pub(super) use sidebars::{SidebarResize, drawer_needed};
 
+// Host snapshots sort by updated, which advances on every streamed event.
+// Remember the first timestamp seen for each running turn, not its latest output.
+#[derive(Default)]
+pub(super) struct SidebarOrder(HashMap<String, (Option<i64>, i64)>);
+
+impl SidebarOrder {
+    pub(super) fn refresh(&mut self, sessions: &[Session]) {
+        let mut running = HashMap::new();
+        for s in sessions
+            .iter()
+            .filter(|s| !s.personal && s.state == "running")
+        {
+            let start = self
+                .0
+                .get(&s.id)
+                .filter(|(worker, _)| *worker == s.worker)
+                .map_or(s.updated, |(_, at)| *at);
+            running.insert(s.id.clone(), (s.worker, start));
+        }
+        self.0 = running;
+    }
+
+    fn rows<'a>(&self, sessions: &'a [Session]) -> Vec<&'a Session> {
+        let mut rows: Vec<_> = sessions.iter().filter(|s| !s.personal).collect();
+        if !self.0.is_empty() {
+            rows.sort_by_key(|s| {
+                let at = self.0.get(&s.id).map_or(s.updated, |(_, at)| *at);
+                (std::cmp::Reverse((s.pinned, at)), &s.id)
+            });
+        }
+        rows
+    }
+}
+
 const PROJECT_PAGE: usize = 5;
 
 #[derive(Default)]
@@ -358,14 +392,19 @@ impl Desk {
         matches
     }
     fn projects(&self, n: usize) -> impl Iterator<Item = &String> {
+        self.project_paths(n, self.machines[n].data.sessions.iter())
+    }
+    fn project_paths<'a>(
+        &'a self,
+        n: usize,
+        sessions: impl Iterator<Item = &'a Session>,
+    ) -> impl Iterator<Item = &'a String> {
         let mut paths = HashSet::new();
-        let data = &self.machines[n].data;
-        data.sessions
-            .iter()
+        sessions
             .chain(self.blank_projects(n))
             .filter(|s| !s.personal)
             .map(|s| &s.path)
-            .chain(&data.workspaces)
+            .chain(&self.machines[n].data.workspaces)
             .filter(move |path| paths.insert(*path))
     }
     fn status(&self, n: usize, s: &Session) -> Status {
@@ -556,19 +595,6 @@ impl Desk {
         }
     }
     fn sidebar(&mut self, clock: &Sweep, cx: &mut Context<Self>) -> AnyElement {
-        // Search, resume and snapshot reordering can select a row beyond the
-        // current page. Only grow the prefix; never undo a manual expansion.
-        if let Some(active) = self.current().filter(|s| !s.personal)
-            && let Some(index) = self
-                .data()
-                .sessions
-                .iter()
-                .filter(|s| !s.personal && s.path == active.path)
-                .position(|s| s.id == active.id)
-        {
-            self.project_pages
-                .reveal((self.host, active.path.clone()), index);
-        }
         if self.personal() && !self.main_chat() {
             let active = self.personal_topics().position(|s| s.id == self.id);
             if let Some(index) = active {
@@ -685,15 +711,23 @@ impl Desk {
                     cx,
                 ));
             }
+            let ordered = m.sidebar_order.rows(&m.data.sessions);
+            // Reveal selections using the same order as the paginated rows.
+            if n == self.host
+                && let Some(active) = ordered.iter().find(|s| s.id == self.id)
+            {
+                let index = ordered
+                    .iter()
+                    .take_while(|s| s.id != self.id)
+                    .filter(|s| s.path == active.path)
+                    .count();
+                self.project_pages.reveal((n, active.path.clone()), index);
+            }
             let blank = self.blank().filter(|_| n == self.host).map(|d| &d.session);
-            for path in self.projects(n) {
+            for path in self.project_paths(n, ordered.iter().copied()) {
                 let project = (n, path.clone());
                 let folded = self.collapsed.contains(&project);
-                let sessions = m
-                    .data
-                    .sessions
-                    .iter()
-                    .filter(|v| !v.personal && v.path == *path);
+                let sessions = ordered.iter().copied().filter(|v| v.path == *path);
                 let badge = if folded {
                     sessions
                         .clone()
@@ -830,8 +864,7 @@ impl Desk {
                     .flex_shrink_0()
                     .px_4()
                     .py_2()
-                    .child(grow().child(self.settings_button(false, cx)))
-                    .child(self.button("index", I::LayoutGrid, "", Do::Overview, cx)),
+                    .child(self.settings_button(false, cx)),
             )
             .into_any_element()
     }
@@ -1025,6 +1058,59 @@ fn agent_icon(id: &str) -> I {
         "codex" => I::Boxes,
         "claude" => I::Star,
         _ => I::Orbit,
+    }
+}
+
+#[cfg(test)]
+mod sidebar_order_tests {
+    use super::{Session, SidebarOrder};
+
+    fn running(id: &str, path: &str, updated: i64) -> Session {
+        Session {
+            id: id.into(),
+            path: path.into(),
+            state: "running".into(),
+            worker: Some(1),
+            updated,
+            ..Default::default()
+        }
+    }
+
+    fn ids(order: &mut SidebarOrder, sessions: &[Session]) -> Vec<String> {
+        order.refresh(sessions);
+        order.rows(sessions).iter().map(|s| s.id.clone()).collect()
+    }
+
+    #[test]
+    fn interleaved_output_keeps_projects_and_sibling_rows_stable() {
+        let mut order = SidebarOrder::default();
+        let mut sessions = [
+            running("a", "app", 2),
+            running("b", "lib", 2),
+            running("c", "app", 1),
+        ];
+        assert_eq!(ids(&mut order, &sessions), ["a", "b", "c"]);
+        for time in 3..9 {
+            sessions.rotate_right(1);
+            sessions[0].updated = time;
+            assert_eq!(ids(&mut order, &sessions), ["a", "b", "c"]);
+        }
+    }
+
+    #[test]
+    fn new_turns_pins_and_completion_still_change_order() {
+        let mut order = SidebarOrder::default();
+        let mut sessions = [running("a", "app", 2), running("b", "lib", 1)];
+        order.refresh(&sessions);
+        sessions[1].worker = Some(2);
+        sessions[1].updated = 3;
+        assert_eq!(ids(&mut order, &sessions), ["b", "a"]);
+        sessions[0].pinned = true;
+        assert_eq!(ids(&mut order, &sessions), ["a", "b"]);
+        sessions[0].pinned = false;
+        sessions[0].state = "idle".into();
+        sessions[0].updated = 4;
+        assert_eq!(ids(&mut order, &sessions), ["a", "b"]);
     }
 }
 
