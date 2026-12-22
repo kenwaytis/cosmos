@@ -29,6 +29,8 @@ mod project_tools;
 mod questions;
 mod targets;
 use cosmos_agent::i18n::{self, diagnostic, tr};
+mod shortcuts;
+use shortcuts::Shortcut;
 mod settings;
 use settings::{Page, Picker, Setting, Settings, Sheet};
 mod timeline;
@@ -189,6 +191,7 @@ impl SendTiming {
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Prefs {
+    shortcuts: shortcuts::Bindings,
     personal_pinned: bool,
     auto_expand_work: bool,
     work_expansion_migrated: bool,
@@ -322,6 +325,7 @@ impl Desk {
             }
         })
         .detach();
+        Self::install_shortcuts(win, cx);
         let (blanks, error) = match drafts::Drafts::load(&home()) {
             Ok(d) => (d, error),
             Err(e) => (
@@ -1093,6 +1097,9 @@ impl Desk {
             for machine in &mut self.machines {
                 machine.remote.confirm = false;
             }
+        }
+        if !matches!(action, Do::Setting(Setting::Shortcut(_))) {
+            self.settings.recorder = Default::default();
         }
         if !matches!(action, Do::Setting(Setting::Escape)) {
             self.settings.picker = None;

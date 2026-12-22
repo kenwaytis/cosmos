@@ -3,6 +3,137 @@ use super::*;
 use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 
 impl Desk {
+    // GPUI resolves input actions (including Enter and MoveUp) before key-down
+    // listeners. Intercept only registered chords, in this Desk's own window.
+    pub(crate) fn install_shortcuts(win: &Window, cx: &mut Context<Self>) {
+        let window = win.window_handle().window_id();
+        let desk = cx.weak_entity();
+        let subscription = cx.intercept_keystrokes(move |event, w, cx| {
+            if w.window_handle().window_id() != window
+                || event.input_preference == InputPreference::CharacterInput
+            {
+                return;
+            }
+            let k = &event.keystroke;
+            let _ = desk.update(cx, |s, cx| {
+                if s.shortcut_key(k, w, cx) {
+                    w.prevent_default();
+                    cx.stop_propagation();
+                }
+            });
+        });
+        cx.on_release(move |_, _| drop(subscription)).detach();
+    }
+    fn shortcut_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        use shortcuts::Scope;
+        if let Some(s) = self.settings.recorder.active {
+            if matches!(self.menu, Menu::Settings(_)) && self.settings.modal.is_focused(w) {
+                self.record_shortcut(s, k, cx);
+                return true;
+            }
+            self.settings.recorder = Default::default();
+            cx.notify();
+        }
+        let bindings = &self.prefs.shortcuts;
+        let composer = self.menu == Menu::Closed && self.editor.focus_handle(cx).is_focused(w);
+        let action = if let Menu::Settings(page) = self.menu {
+            if self.settings.sheet.is_some() || theme::current_preview(cx).is_some() {
+                return false;
+            }
+            match bindings.resolve(k, Scope::Preferences) {
+                Some(Shortcut::Search) => Do::Setting(Setting::Search),
+                Some(Shortcut::Next) => Do::Open(Menu::Settings(page.adjacent(false))),
+                Some(Shortcut::Previous) => Do::Open(Menu::Settings(page.adjacent(true))),
+                _ => return false,
+            }
+        } else if matches!(self.menu, Menu::Agents | Menu::Model | Menu::Effort) {
+            return false;
+        } else {
+            let shortcut = bindings.resolve(k, Scope::Workspace).or_else(|| {
+                if composer {
+                    bindings.resolve(k, Scope::Composer)
+                } else {
+                    None
+                }
+            });
+            match shortcut {
+                Some(Shortcut::Settings) => Do::Open(Menu::Settings(Page::Cosmos)),
+                Some(Shortcut::Home) if self.menu == Menu::Closed => Do::Home,
+                Some(Shortcut::Personal) => Do::NewPersonal,
+                Some(Shortcut::New) => Do::NewHere,
+                Some(Shortcut::Sidebar) => Do::ToggleBar,
+                Some(Shortcut::Find) => Do::Open(Menu::Find),
+                Some(Shortcut::Tree)
+                    if !self.personal() && self.blank().is_none() && self.current().is_some() =>
+                {
+                    Do::Open(if self.menu == Menu::Tree {
+                        Menu::Closed
+                    } else {
+                        Menu::Tree
+                    })
+                }
+                Some(Shortcut::Model) if self.current().is_some() => Do::Open(Menu::Model),
+                Some(Shortcut::Recall)
+                    if self.data().id == self.id && self.editor.read(cx).value().is_empty() =>
+                {
+                    let Some(id) = self
+                        .data()
+                        .queue
+                        .iter()
+                        .filter(|p| p.editable())
+                        .map(|p| p.id)
+                        .max()
+                    else {
+                        return false;
+                    };
+                    Do::Recall(id)
+                }
+                Some(s @ (Shortcut::Send | Shortcut::Alternate | Shortcut::Newline)) => {
+                    if self.key_composing(cx) || self.media.zoom.is_some() {
+                        return false;
+                    }
+                    // Reuse the textarea's submit and newline behavior, including selection and undo.
+                    w.dispatch_action(
+                        Box::new(gpui_component::input::Enter {
+                            secondary: s == Shortcut::Alternate,
+                            shift: s == Shortcut::Newline,
+                        }),
+                        cx,
+                    );
+                    return true;
+                }
+                // Do not let a cleared/reassigned Enter chord invoke the built-in textarea action.
+                _ if composer && k.key == "enter" => return !self.key_composing(cx),
+                _ => return false,
+            }
+        };
+        if self.key_composing(cx) || self.media.zoom.is_some() {
+            return false;
+        }
+        if !self.modal_key(k, w, cx) {
+            self.act(action, w, cx);
+        }
+        true
+    }
+    fn key_composing(&self, cx: &App) -> bool {
+        self.question()
+            .is_some_and(|e| e.drafts[e.index].text.read(cx).is_composing())
+            || ((matches!(self.menu, Menu::Settings(_)) || self.prefs.right_open)
+                && self.pa_panel.is_composing(cx))
+            || self.composing_commit(cx)
+            || self.editor.read(cx).is_composing()
+            || self.field.read(cx).is_composing()
+            || self.key.read(cx).is_composing()
+            || self.task.read(cx).is_composing()
+            || self.edit.read(cx).is_composing()
+            || self.settings.composing(cx)
+    }
+    fn modal_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.memory_modal_key(k, w, cx)
+            || self.usage_modal_key(k, w, cx)
+            || self.work_modal_key(k, w, cx)
+    }
+
     fn project_button(&self, s: &Session, cx: &Context<Self>) -> Div {
         let p = cx.ink();
         let anchor = self.project_anchor.clone();
@@ -337,26 +468,6 @@ impl Desk {
         }
         let input = col()
             .capture_action(cx.listener(Self::paste_image))
-            // Textarea consumes ↑ as MoveUp before key-down bubbles to the desk.
-            .capture_action(cx.listener(|s, _: &gpui_component::input::MoveUp, w, cx| {
-                if s.menu == Menu::Closed
-                    && s.media.zoom.is_none()
-                    && s.data().id == s.id
-                    && s.editor.focus_handle(cx).is_focused(w)
-                    && !s.editor.read(cx).is_composing()
-                    && s.editor.read(cx).value().is_empty()
-                    && let Some(key) = s
-                        .data()
-                        .queue
-                        .iter()
-                        .filter(|p| p.editable())
-                        .map(|p| p.id)
-                        .max()
-                {
-                    cx.stop_propagation();
-                    s.act(Do::Recall(key), w, cx);
-                }
-            }))
             .w_full();
         let input = input
             .rounded(px(22.))
@@ -447,18 +558,23 @@ impl Desk {
                 .text_color(p.foreground.disabled)
                 .child(glyph(I::ArrowUp, 16.))
         } else {
-            let mut tip = format!("{} · Enter", tr("Send"));
+            let hint = |title: &str, shortcut| {
+                let mut tip = tr(title).to_owned();
+                if let Some(key) = self.prefs.shortcuts.label(shortcut) {
+                    tip.push_str(&format!(" · {key}"));
+                }
+                tip
+            };
+            let mut tip = hint("Send", Shortcut::Send);
             if !text.starts_with('!')
                 && let Some(mode) = self.running_timing(s, false)
             {
-                tip = format!("{} · Enter", tr(mode.label()));
-                if let Some(other) = self.running_timing(s, true).filter(|m| *m != mode) {
-                    let key = if cfg!(target_os = "macos") {
-                        "⌘"
-                    } else {
-                        "Ctrl"
-                    };
-                    tip.push_str(&format!("\n{} · {key} + Enter", tr(other.label())));
+                tip = hint(mode.label(), Shortcut::Send);
+                if let Some(other) = self.running_timing(s, true).filter(|m| *m != mode)
+                    && self.prefs.shortcuts.label(Shortcut::Alternate).is_some()
+                {
+                    tip.push('\n');
+                    tip.push_str(&hint(other.label(), Shortcut::Alternate));
                 }
             }
             self.primary("send", I::ArrowUp, "", Do::Send(false), cx)
@@ -1403,18 +1519,7 @@ impl Render for Desk {
             .line_height(px(22.))
             .font_family(cx.global::<Theme>().font_family.clone())
             .capture_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| {
-                if s.question()
-                    .is_some_and(|e| e.drafts[e.index].text.read(cx).is_composing())
-                    || ((matches!(s.menu, Menu::Settings(_)) || s.prefs.right_open)
-                        && s.pa_panel.is_composing(cx))
-                    || s.composing_commit(cx)
-                    || s.editor.read(cx).is_composing()
-                    || s.field.read(cx).is_composing()
-                    || s.key.read(cx).is_composing()
-                    || s.task.read(cx).is_composing()
-                    || s.edit.read(cx).is_composing()
-                    || s.settings.composing(cx)
-                {
+                if w.default_prevented() || s.key_composing(cx) {
                     return;
                 }
                 let k = &e.keystroke;
@@ -1426,10 +1531,7 @@ impl Render for Desk {
                     w.prevent_default();
                     return;
                 }
-                if s.memory_modal_key(k, w, cx)
-                    || s.usage_modal_key(k, w, cx)
-                    || s.work_modal_key(k, w, cx)
-                {
+                if s.modal_key(k, w, cx) {
                     cx.stop_propagation();
                     w.prevent_default();
                     return;
@@ -1439,7 +1541,7 @@ impl Render for Desk {
                     w.prevent_default();
                     return;
                 }
-                let action = if let Menu::Settings(page) = s.menu {
+                let action = if let Menu::Settings(_) = s.menu {
                     if k.key == "tab" && !k.modifiers.control {
                         // A modal must never tab into the hidden composer or another pane.
                         cx.stop_propagation();
@@ -1482,13 +1584,6 @@ impl Render for Desk {
                         }
                     } else if k.key == "escape" {
                         Some(Do::Setting(Setting::Escape))
-                    } else if k.modifiers.control && k.key == "tab" && s.settings.sheet.is_none() {
-                        Some(Do::Open(Menu::Settings(page.adjacent(k.modifiers.shift))))
-                    } else if (k.modifiers.control || k.modifiers.platform)
-                        && k.key == "f"
-                        && s.settings.sheet.is_none()
-                    {
-                        Some(Do::Setting(Setting::Search))
                     } else {
                         None
                     }
@@ -1511,24 +1606,6 @@ impl Render for Desk {
                         .is_some_and(|session| session.state == "running")
                 {
                     Some(Do::Call(Request::Stop { id: s.id.clone() }))
-                } else if k.modifiers.control || k.modifiers.platform {
-                    match k.key.as_str() {
-                        "," => Some(Do::Open(Menu::Settings(Page::Cosmos))),
-                        "e" if k.modifiers.shift && s.menu == Menu::Closed => Some(Do::Home),
-                        "n" if k.modifiers.shift => Some(Do::NewPersonal),
-                        "n" => Some(Do::NewHere),
-                        "b" => Some(Do::ToggleBar),
-                        "k" => Some(Do::Open(Menu::Find)),
-                        "t" if !s.personal() && s.blank().is_none() && s.current().is_some() => {
-                            Some(Do::Open(if s.menu == Menu::Tree {
-                                Menu::Closed
-                            } else {
-                                Menu::Tree
-                            }))
-                        }
-                        "m" if s.current().is_some() => Some(Do::Open(Menu::Model)),
-                        _ => None,
-                    }
                 } else {
                     None
                 };

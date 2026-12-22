@@ -594,55 +594,124 @@ impl Desk {
             .filter_map(|g| g.render(p))
             .collect()
     }
-    fn shortcuts(&self, q: &str, cx: &App) -> Vec<Div> {
+    fn shortcuts(&self, q: &str, cx: &Context<Self>) -> Vec<Div> {
+        use shortcuts::{Edit, Scope};
         let p = cx.ink();
-        let mut workspace = Group::new(Page::Keys, "Workspace", q);
-        let mut composer = Group::new(Page::Keys, "Conversations", q);
-        for (key, chord) in [
-            ("New session", "Ctrl N"),
-            ("Find session", "Ctrl K"),
-            ("Choose a model", "Ctrl M"),
-            ("New personal chat", "Ctrl Shift N"),
-            ("Toggle sidebar", "Ctrl B"),
-            ("Global chat", "Ctrl Shift E"),
-            ("Settings", "Ctrl ,"),
-            ("Search all settings…", "Ctrl F"),
-            ("Next settings category", "Ctrl Tab"),
-            ("Dismiss", "Esc"),
-            ("Send", "Enter"),
-            ("New line", "Shift Enter"),
-            ("Use alternate send timing while running", "Ctrl Enter"),
-            ("Recall latest queued message", "↑"),
-        ] {
-            let group = if chord.ends_with("Enter") || chord == "↑" {
-                &mut composer
-            } else {
-                &mut workspace
-            };
-            if group.matches(&[key, chord, &chord.replace(' ', "+")]) {
-                group.push(line().min_h(px(44.)).child(text(tr(key)).flex_1()).child(
-                    row().gap_1().children(chord.split_whitespace().map(|part| {
+        let bindings = &self.prefs.shortcuts;
+        let recorder = &self.settings.recorder;
+        let edit = |a| Do::Setting(Setting::Shortcut(a));
+        let mut groups = Vec::new();
+        if q.is_empty() {
+            groups.push(
+                line()
+                    .child(
                         label(
-                            if cfg!(target_os = "macos") && part == "Ctrl" && chord != "Ctrl Tab" {
-                                "⌘"
-                            } else {
-                                part
-                            },
-                            p.foreground.primary,
+                            tr("Click a shortcut to change it. Esc cancels recording."),
+                            p.foreground.secondary,
                         )
-                        .rounded_md()
-                        .border_1()
-                        .border_color(p.border.default)
-                        .bg(p.surface.canvas)
-                        .px_2()
-                    })),
-                ));
-            }
+                        .flex_1(),
+                    )
+                    .when(Shortcut::ALL.iter().any(|&s| bindings.changed(s)), |d| {
+                        d.child(action(
+                            "reset-shortcuts",
+                            "Reset all shortcuts",
+                            edit(Edit::ResetAll),
+                            p,
+                            cx,
+                        ))
+                    }),
+            );
         }
-        [workspace, composer]
-            .into_iter()
-            .filter_map(|g| g.render(p))
-            .collect()
+        for (scope, title) in [
+            (Scope::Workspace, "Workspace"),
+            (Scope::Preferences, "Settings"),
+            (Scope::Composer, "Conversations"),
+        ] {
+            let mut group = Group::new(Page::Keys, title, q);
+            for &s in Shortcut::ALL.iter().filter(|s| s.scope() == scope) {
+                let key = bindings.label(s);
+                let value = key.as_deref().unwrap_or(tr("Unbound"));
+                if !group.matches(&[
+                    s.title(),
+                    value,
+                    &value.replace(' ', ""),
+                    &value.replace(" + ", " "),
+                ]) {
+                    continue;
+                }
+                let active = recorder.active == Some(s);
+                let icon = |id: &'static str, i, title: &'static str, a| {
+                    click((id, s as usize), edit(a), cx)
+                        .size(px(28.))
+                        .flex_shrink_0()
+                        .justify_center()
+                        .rounded_md()
+                        .text_color(p.foreground.secondary)
+                        .hover(|d| d.bg(p.interaction.hover).text_color(p.accent.text))
+                        .child(glyph(i, 15.))
+                        .tooltip(move |w, cx| {
+                            gpui_component::tooltip::Tooltip::new(tr(title)).build(w, cx)
+                        })
+                };
+                let controls = if active {
+                    row()
+                        .gap_2()
+                        .child(label(tr("Press a shortcut…"), p.accent.text))
+                        .child(command(
+                            ("cancel-shortcut", s as usize),
+                            "Cancel",
+                            edit(Edit::Cancel),
+                            p,
+                            cx,
+                        ))
+                } else {
+                    row()
+                        .gap_1()
+                        .max_w_full()
+                        .flex_wrap()
+                        .child(
+                            command(
+                                ("shortcut", s as usize),
+                                value,
+                                edit(Edit::Record(s)),
+                                p,
+                                cx,
+                            )
+                            .bg(p.surface.canvas)
+                            .when(bindings.changed(s), |d| d.text_color(p.accent.text)),
+                        )
+                        .when(key.is_some(), |d| {
+                            d.child(icon("clear-shortcut", I::X, "Clear", Edit::Clear(s)))
+                        })
+                        .when(bindings.changed(s), |d| {
+                            d.child(icon("reset-shortcut", I::Undo2, "Reset", Edit::Reset(s)))
+                        })
+                };
+                let mut item = stack().py_2().child(
+                    line()
+                        .min_h(px(36.))
+                        .flex_wrap()
+                        .child(text(tr(s.title())).flex_1().min_w(px(100.)))
+                        .child(controls),
+                );
+                if let Some((target, error)) = &recorder.error
+                    && *target == s
+                {
+                    item = item.child(label(error.clone(), p.status.error));
+                }
+                group.push(item);
+            }
+            if scope == Scope::Workspace && group.matches(&["Dismiss", "Esc"]) {
+                group.push(
+                    line()
+                        .min_h(px(44.))
+                        .child(text(tr("Dismiss")).flex_1())
+                        .child(label("Esc", p.foreground.secondary)),
+                );
+            }
+            groups.extend(group.render(p));
+        }
+        groups
     }
     fn settings_nav(&self, page: Page, selected: bool, cx: &Context<Self>) -> impl IntoElement {
         let p = cx.ink();

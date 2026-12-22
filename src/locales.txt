@@ -1150,3 +1150,11 @@ Hosts target the current desktop version. Updating restarts that Host and discon
 Check on startup and every hour. Never restart the desktop automatically.|启动时及每小时检查，不自动重启桌面端。|啟動時及每小時檢查，不自動重新啟動桌面端。|起動時と 1 時間ごとに確認します。デスクトップは自動で再起動しません。
 The desktop and local Host will restart. Other clients connected to this Host will disconnect.|桌面端与本机 Host 将重启，连接此 Host 的其他客户端将断开。|桌面端與本機 Host 將重新啟動，連接此 Host 的其他用戶端將中斷連線。|デスクトップとローカル Host が再起動し、他のクライアントとの接続が切れます。
 The local Host will restart and disconnect its clients. SSH Hosts are not affected.|本机 Host 将重启并断开客户端连接，不影响 SSH 主机。|本機 Host 將重新啟動並中斷用戶端連線，不影響 SSH 主機。|ローカル Host が再起動して接続が切れます。SSH ホストには影響しません。
+Previous settings category|上一个设置分类|上一個設定分類|前の設定カテゴリ
+Reset all shortcuts|恢复全部默认快捷键|還原所有預設快速鍵|すべてのショートカットをリセット
+Reset|恢复默认|還原預設|リセット
+Unbound|未绑定|未綁定|未割り当て
+Click a shortcut to change it. Esc cancels recording.|点击快捷键即可修改，按 Esc 取消录入。|點選快速鍵即可修改，按 Esc 取消錄入。|ショートカットをクリックして変更します。Esc で入力をキャンセルします。
+Press a shortcut…|请按下新的快捷键…|請按下新的快速鍵…|新しいショートカットを押してください…
+Shortcut already in use|快捷键已被占用|快速鍵已被使用|ショートカットが使用されています
+Use a modifier or a function key|请使用组合键或 F1–F24 功能键|請使用組合鍵或 F1–F24 功能鍵|修飾キーを組み合わせるか、F1～F24 を使用してください

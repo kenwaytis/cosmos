@@ -847,11 +847,10 @@ impl Desk {
                 .justify_start()
                 .child(grow())
                 .child(label(
-                    if cfg!(target_os = "macos") {
-                        "⌘ K"
-                    } else {
-                        "Ctrl K"
-                    },
+                    self.prefs
+                        .shortcuts
+                        .label(Shortcut::Find)
+                        .unwrap_or_default(),
                     p.foreground.muted,
                 )),
             )

@@ -136,6 +136,7 @@ pub(crate) enum Sheet {
 }
 #[derive(Clone)]
 pub(crate) enum Setting {
+    Shortcut(shortcuts::Edit),
     ModelPage(ModelPage),
     QuickModel(usize, String, QuickChange),
     SelectModel(String),
@@ -176,6 +177,7 @@ pub(crate) enum Setting {
     Reload(usize),
 }
 pub(crate) struct Settings {
+    pub recorder: shortcuts::Recorder,
     pub modal: FocusHandle,
     pub categories: bool,
     pub nav_scroll: ScrollHandle,
@@ -268,6 +270,7 @@ impl Settings {
         })
         .detach();
         Self {
+            recorder: Default::default(),
             modal: cx.focus_handle(),
             categories: false,
             nav_scroll: ScrollHandle::new(),
@@ -599,6 +602,7 @@ impl Desk {
     }
     pub fn setting(&mut self, action: Setting, w: &mut Window, cx: &mut Context<Self>) {
         match action {
+            Setting::Shortcut(edit) => return self.edit_shortcut(edit, w, cx),
             Setting::SelectAgent(id) => {
                 self.pa_panel.close_picker();
                 if !matches!(self.menu, Menu::Settings(_)) {
