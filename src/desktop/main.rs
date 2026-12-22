@@ -377,6 +377,14 @@ impl Desk {
                 .submit_on_enter(true)
                 .placeholder(tr("Ask for a change, or type ! to run a command…"))
         });
+        let edit = cx.new(|cx| TextareaState::new(win, cx).auto_grow(4, 10));
+        cx.subscribe(&edit, |desk, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                desk.remeasure_edit();
+                cx.notify();
+            }
+        })
+        .detach();
         let field = cx.new(|cx| InputState::new(win, cx));
         cx.subscribe_in(&editor, win, |desk, _, event, win, cx| {
             if let InputEvent::PressEnter {
@@ -526,7 +534,7 @@ impl Desk {
             directory: None,
             marked: HashSet::new(),
             tree: Default::default(),
-            edit: cx.new(|cx| TextareaState::new(win, cx).auto_grow(2, 10)),
+            edit,
             task: cx.new(|cx| {
                 TextareaState::new(win, cx)
                     .rows(4)
@@ -831,6 +839,18 @@ impl Desk {
                     }
                     let first = self.timeline.update_for_host(&d, n == 0);
                     let len = self.timeline.rows.len();
+                    // An external branch switch can remove the row while editing.
+                    if let Some(ix) = self.tree.inline_row
+                        && self
+                            .timeline
+                            .rows
+                            .get(ix)
+                            .and_then(|r| r.entry(&d))
+                            .map(|e| e.id)
+                            != self.tree.selected
+                    {
+                        self.tree = Default::default();
+                    }
                     if reset || old == 0 {
                         self.list.reset_with_uniform_height(len, TIMELINE_ROW_HINT);
                         self.list.set_follow_mode(self.prefs.follow_mode());
@@ -1011,6 +1031,16 @@ impl Desk {
                     Request::Tree { id }
                         if n == self.host && self.id == id && self.menu == Menu::Tree =>
                     {
+                        if self.tree.cursor.is_none()
+                            && self.tree.selected.is_none()
+                            && reply.head > 0
+                        {
+                            self.tree.selected = Some(reply.head);
+                            self.request(Request::Preview {
+                                id,
+                                node: reply.head,
+                            });
+                        }
                         self.tree.update(
                             reply.tree,
                             reply.head,
@@ -1030,20 +1060,14 @@ impl Desk {
                     Request::Branch { ref id, .. }
                     | Request::Edit { ref id, .. }
                     | Request::Jump { ref id, .. }
-                    | Request::Label { ref id, .. }
                         if n == self.host && &self.id == id =>
                     {
                         self.tree.busy = false;
-                        if self.menu == Menu::Tree {
-                            match req {
-                                Request::Label { .. } => self.tree.mode = tree::Mode::Read,
-                                _ => {
-                                    if let Request::Jump { node, .. } = req {
-                                        self.jump = Some(node);
-                                    }
-                                    self.act(Do::Open(Menu::Closed), win, cx);
-                                }
-                            }
+                        if let Request::Jump { node, .. } = req {
+                            self.jump = Some(node);
+                        }
+                        if self.menu == Menu::Tree || self.tree.inline_row.is_some() {
+                            self.act(Do::Open(Menu::Closed), win, cx);
                         }
                     }
 
@@ -1093,12 +1117,7 @@ impl Desk {
                 if n == self.host
                     && matches!(
                         req,
-                        Some(
-                            Request::Branch { .. }
-                                | Request::Edit { .. }
-                                | Request::Label { .. }
-                                | Request::Jump { .. }
-                        )
+                        Some(Request::Branch { .. } | Request::Edit { .. } | Request::Jump { .. })
                     )
                 {
                     self.tree.busy = false;
@@ -1511,7 +1530,10 @@ impl Desk {
                 } else if was_settings {
                     self.settings.clear(win, cx);
                 }
-                if self.menu == Menu::Tree && menu != Menu::Tree {
+                if self.tree.inline_row.is_some() {
+                    self.remeasure_edit();
+                    self.tree = Default::default();
+                } else if self.menu == Menu::Tree && menu != Menu::Tree {
                     self.tree = Default::default();
                 }
                 self.menu = menu.clone();

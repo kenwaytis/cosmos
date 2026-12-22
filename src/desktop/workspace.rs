@@ -34,6 +34,22 @@ impl Desk {
             self.settings.recorder = Default::default();
             cx.notify();
         }
+        if self.tree.mode != tree::Mode::Read
+            && self.edit.focus_handle(cx).is_focused(w)
+            && !self.key_composing(cx)
+        {
+            let action = match k.key.as_str() {
+                "escape" => Some(tree::Action::Compose(tree::Mode::Read)),
+                "enter" if k.modifiers.control || k.modifiers.platform => {
+                    Some(tree::Action::Commit)
+                }
+                _ => None,
+            };
+            if let Some(action) = action {
+                self.act(Do::Tree(action), w, cx);
+                return true;
+            }
+        }
         let bindings = &self.prefs.shortcuts;
         let composer = self.menu == Menu::Closed && self.editor.focus_handle(cx).is_focused(w);
         let action = if let Menu::Settings(page) = self.menu {
@@ -1578,7 +1594,7 @@ impl Render for Desk {
                 } else if matches!(s.menu, Menu::Model | Menu::Effort) {
                     s.model_key(&k.key, cx)
                 } else if k.key == "escape"
-                    && s.menu == Menu::Tree
+                    && matches!(s.menu, Menu::Tree | Menu::Closed)
                     && s.tree.mode != tree::Mode::Read
                 {
                     Some(Do::Tree(tree::Action::Compose(tree::Mode::Read)))

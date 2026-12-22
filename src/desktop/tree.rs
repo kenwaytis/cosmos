@@ -13,7 +13,6 @@ pub enum Filter {
     All,
     Forks,
     Failed,
-    Named,
 }
 impl Filter {
     pub fn title(self) -> &'static str {
@@ -21,15 +20,13 @@ impl Filter {
             Self::All => "All nodes",
             Self::Forks => "Forks",
             Self::Failed => "Failed",
-            Self::Named => "Named",
         }
     }
     pub fn next(self) -> Self {
         match self {
             Self::All => Self::Forks,
             Self::Forks => Self::Failed,
-            Self::Failed => Self::Named,
-            Self::Named => Self::All,
+            Self::Failed => Self::All,
         }
     }
 }
@@ -39,7 +36,17 @@ pub enum Mode {
     Read,
     Branch,
     Edit,
-    Name,
+}
+impl Mode {
+    pub fn can_submit(self, text: &str, original: Option<&str>) -> bool {
+        let text = text.trim();
+        !text.is_empty()
+            && match self {
+                Self::Read => false,
+                Self::Branch => true,
+                Self::Edit => original.is_some_and(|old| old.trim() != text),
+            }
+    }
 }
 #[derive(Clone)]
 pub enum Action {
@@ -47,6 +54,7 @@ pub enum Action {
     Locate(i64),
     ToggleDetails,
     Filter,
+    EditMessage { node: i64, row: usize },
     Compose(Mode),
     Commit,
     Jump,
@@ -86,6 +94,7 @@ pub struct Tree {
     pub preview: Option<Entry>,
     pub expected: i64,
     pub mode: Mode,
+    pub inline_row: Option<usize>,
     pub busy: bool,
     pub details: bool,
     pub filter: Filter,
@@ -154,13 +163,11 @@ impl Tree {
                 Filter::All => true,
                 Filter::Forks => forks > 1,
                 Filter::Failed => n.failed,
-                Filter::Named => !n.label.is_empty(),
             } && if let Some(key) = q.strip_prefix('#') {
                 key.parse::<i64>() == Ok(n.id)
             } else {
                 q.is_empty()
                     || n.preview.to_lowercase().contains(&q)
-                    || n.label.to_lowercase().contains(&q)
                     || n.kind.contains(&q)
                     || crate::tr(&n.kind).to_lowercase().contains(&q)
             };
@@ -169,7 +176,6 @@ impl Tree {
                 && self.filter == Filter::All
                 && forks == 1
                 && !n.failed
-                && n.label.is_empty()
                 && n.id != self.head
                 && self.selected != Some(n.id)
                 && matches!(n.kind.as_str(), "tool" | "call" | "notice");
@@ -239,6 +245,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn edits_require_changed_text_but_branches_can_repeat_a_message() {
+        assert!(!Mode::Edit.can_submit("  ", Some("before")));
+        assert!(!Mode::Edit.can_submit("before\n", Some("before")));
+        assert!(!Mode::Edit.can_submit("after", None));
+        assert!(Mode::Edit.can_submit("after", Some("before")));
+        assert!(Mode::Branch.can_submit("before", Some("before")));
+        assert!(!Mode::Branch.can_submit("", None));
+    }
+
+    #[test]
     fn personal_history_can_inspect_but_not_change_paths() {
         use Action::*;
         for action in [Select(7), Locate(6), ToggleDetails, Filter] {
@@ -247,7 +263,7 @@ mod tests {
         for action in [
             Compose(Mode::Branch),
             Compose(Mode::Edit),
-            Compose(Mode::Name),
+            EditMessage { node: 7, row: 1 },
             Commit,
             Jump,
         ] {

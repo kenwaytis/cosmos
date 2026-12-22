@@ -948,6 +948,13 @@ impl Desk {
                 return body;
             }
         }
+        if user && self.tree.inline_row == Some(ix) && self.tree.selected == Some(e.id) {
+            return body.child(
+                row()
+                    .justify_end()
+                    .child(div().w(relative(0.9)).child(self.message_editor(cx))),
+            );
+        }
         let image = matches!(&self.timeline.rows[ix].part, Part::Body(range) if range.start == 0)
             && ["images", "attachments"]
                 .iter()
@@ -1034,7 +1041,7 @@ impl Desk {
         let session = self.id.clone();
         let view = cx.weak_entity();
         let host = self.host;
-        body.child(
+        let mut body = body.child(
             line.child(
                 bubble
                     .id(format!("bubble-{session}-{}-{ix}", e.id))
@@ -1073,7 +1080,48 @@ impl Desk {
                         }))
                     }),
             ),
-        )
+        );
+        if user {
+            let mut actions = row().justify_end().gap_1().mt_1();
+            if let Some(node) = node
+                && self.path_idle()
+                && self.tree.mode == tree::Mode::Read
+            {
+                actions = actions.child(
+                    self.button(
+                        ("edit-user", ix),
+                        I::Pencil,
+                        "",
+                        Do::Tree(tree::Action::EditMessage { node, row: ix }),
+                        cx,
+                    )
+                    .h(px(24.))
+                    .px_1(),
+                );
+            }
+            if !e.text.is_empty() {
+                actions = actions.child(
+                    self.button(("copy-user", ix), I::Copy, "", Do::Copy(e.text.clone()), cx)
+                        .h(px(24.))
+                        .px_1(),
+                );
+            }
+            if let Some(node) = node {
+                actions = actions.child(
+                    self.button(
+                        ("tree-user", ix),
+                        I::GitFork,
+                        "",
+                        Do::Tree(tree::Action::Locate(node)),
+                        cx,
+                    )
+                    .h(px(24.))
+                    .px_1(),
+                );
+            }
+            body = body.child(actions);
+        }
+        body
     }
 
     fn insert_quote(&mut self, reply: &str, win: &mut Window, cx: &mut Context<Self>) {

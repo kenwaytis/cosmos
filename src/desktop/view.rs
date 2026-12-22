@@ -262,6 +262,7 @@ impl Desk {
             I::Plus if matches!(action, Do::Open(Menu::Actions)) => "Session actions",
             I::Plus => "New session",
             I::Pencil if matches!(action, Do::Open(Menu::Rename(..))) => "Rename session",
+            I::Pencil => "Edit",
             I::Trash => "Delete session",
             I::Settings => "Settings",
             I::PanelRight => "Toggle right sidebar",

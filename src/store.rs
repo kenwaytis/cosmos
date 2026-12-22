@@ -46,10 +46,9 @@ enum Event {
         updates: Vec<Value>,
     },
     Head(i64),
-    Label {
-        node: i64,
-        label: String,
-    },
+    // Older v2 logs may contain node labels. Consume the record, not its payload.
+    #[serde(rename = "label", skip_serializing)]
+    LegacyLabel {},
     Enqueue {
         item: Pending,
         images: Vec<String>,
@@ -87,7 +86,6 @@ struct Index {
     text_bytes: usize,
     handoff_bytes: usize,
     at: i64,
-    label: String,
     parent: i64,
     kind: String,
     preview: String,
@@ -386,7 +384,6 @@ impl Journal {
                         message,
                         text_bytes: e.text.len(),
                         at: e.at,
-                        label: String::new(),
                         parent: e.parent,
                         failed: e.kind == "error" || e.data["failed"] == true,
                         kind: e.kind,
@@ -416,14 +413,7 @@ impl Journal {
                 );
                 last.context = Some(self.end);
             }
-            Event::Label { node, label } => {
-                ensure!(node > 0, "invalid label target");
-                self.nodes
-                    .get_mut(node as usize - 1)
-                    .context("missing label target")?
-                    .label = label;
-                s.last = seq;
-            }
+            Event::LegacyLabel {} => s.last = seq,
             Event::Head(id) => {
                 ensure!(
                     (0..=self.nodes.len() as i64).contains(&id)
@@ -719,7 +709,6 @@ impl Journal {
                 let n = &self.nodes[i - 1];
                 tree.push(TreeNode {
                     at: n.at,
-                    label: n.label.clone(),
                     id: i as i64,
                     parent: n.parent,
                     depth,
@@ -1139,16 +1128,6 @@ impl Store {
     }
     pub fn preview(&self, id: &str, node: i64) -> Result<Entry> {
         self.log(id)?.preview(node)
-    }
-    pub fn label(&mut self, id: &str, node: i64, label: String) -> Result<()> {
-        let log = self.writer(id)?;
-        log.check(node)?;
-        let label = label.trim().to_owned();
-        ensure!(
-            node > 0 && label.chars().count() <= 80 && !label.chars().any(char::is_control),
-            "Use a single line of up to 80 characters"
-        );
-        log.commit(Event::Label { node, label })
     }
     pub fn jump(&mut self, id: &str, node: i64) -> Result<()> {
         let l = self.writer(id)?;

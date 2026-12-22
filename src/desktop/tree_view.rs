@@ -76,30 +76,99 @@ fn action(a: Action) -> Do {
     Do::Tree(a)
 }
 impl Desk {
-    fn can_change_path(&self) -> bool {
+    pub(super) fn path_idle(&self) -> bool {
         self.machines[self.host].online
-            && self.current().is_some_and(|s| {
-                s.head == self.tree.expected && s.state != "running" && s.queued == 0
-            })
+            && self
+                .current()
+                .is_some_and(|s| s.state != "running" && s.queued == 0)
+    }
+    fn can_change_path(&self) -> bool {
+        self.path_idle() && self.current().is_some_and(|s| s.head == self.tree.expected)
+    }
+    // A chat edit borrows the tree composer, but never changes the main draft.
+    pub(crate) fn remeasure_edit(&self) {
+        if let Some(ix) = self.tree.inline_row
+            && ix < self.list.item_count()
+        {
+            self.list.remeasure_items(ix..ix + 1);
+        }
+    }
+    fn can_submit_edit(&self, text: &str) -> bool {
+        let original = match self.tree.inline_row {
+            Some(ix) => self
+                .timeline
+                .rows
+                .get(ix)
+                .and_then(|r| r.entry(self.data())),
+            None => self.tree.preview.as_ref(),
+        };
+        self.tree.mode.can_submit(
+            text,
+            original
+                .filter(|e| Some(e.id) == self.tree.selected && e.kind == "user")
+                .map(|e| e.text.as_str()),
+        )
+    }
+    fn focus_edit(&self, value: String, win: &mut Window, cx: &mut Context<Self>) {
+        self.edit.update(cx, |f, cx| {
+            f.set_value(value, win, cx);
+            f.focus(win, cx);
+        });
     }
     pub(crate) fn tree_action(&mut self, a: Action, win: &mut Window, cx: &mut Context<Self>) {
         // Search can preview old paths, but must never change a personal chat's head.
         if self.personal() && !a.read_only() {
             return;
         }
-        if self.menu != Menu::Tree {
-            if !matches!(a, Action::Locate(_)) {
-                return;
-            }
-            self.act(Do::Open(Menu::Tree), win, cx);
+        if self.tree.busy {
+            return;
         }
-        if self.tree.busy
-            || (self.tree.mode != Mode::Read && matches!(a, Action::Select(_) | Action::Locate(_)))
-        {
+        if self.menu != Menu::Tree {
+            match a {
+                Action::Locate(_) => self.act(Do::Open(Menu::Tree), win, cx),
+                Action::EditMessage { node, row }
+                    if self.menu == Menu::Closed
+                        && self.tree.mode == Mode::Read
+                        && self.path_idle()
+                        && self.data().id == self.id =>
+                {
+                    let Some(e) = self
+                        .timeline
+                        .rows
+                        .get(row)
+                        .and_then(|r| r.entry(self.data()))
+                        .filter(|e| e.id == node && e.kind == "user")
+                    else {
+                        return;
+                    };
+                    let value = e.text.clone();
+                    self.tree.expected = self.current().unwrap().head;
+                    self.tree.selected = Some(node);
+                    self.tree.inline_row = Some(row);
+                    self.tree.mode = Mode::Edit;
+                    self.list.pause_following_tail();
+                    self.remeasure_edit();
+                    self.focus_edit(value, win, cx);
+                    cx.notify();
+                    return;
+                }
+                Action::Compose(Mode::Read) if self.tree.inline_row.is_some() => {
+                    self.remeasure_edit();
+                    self.tree = Default::default();
+                    self.focus.focus(win, cx);
+                    cx.notify();
+                    return;
+                }
+                Action::Commit if self.menu == Menu::Closed && self.tree.inline_row.is_some() => {}
+                _ => return,
+            }
+        }
+        if self.tree.mode != Mode::Read && matches!(a, Action::Select(_) | Action::Locate(_)) {
             return;
         }
         let id = self.id.clone();
         match a {
+            Action::EditMessage { .. } => return,
             Action::Select(node) | Action::Locate(node) => {
                 if matches!(a, Action::Locate(_)) {
                     self.tree.filter = Filter::All;
@@ -130,11 +199,6 @@ impl Desk {
             Action::Compose(mode) => {
                 let Some(e) = &self.tree.preview else { return };
                 let value = match mode {
-                    Mode::Name => self
-                        .tree
-                        .node(e.id)
-                        .map(|n| n.label.clone())
-                        .unwrap_or_default(),
                     Mode::Edit => e.text.clone(),
                     _ => String::new(),
                 };
@@ -142,37 +206,32 @@ impl Desk {
                 if mode == Mode::Read {
                     self.focus.focus(win, cx)
                 } else {
-                    self.edit.update(cx, |f, cx| {
-                        f.set_value(value, win, cx);
-                        f.focus(win, cx);
-                    });
+                    self.focus_edit(value, win, cx);
                 }
             }
             Action::Commit | Action::Jump => {
                 let Some(node) = self.tree.selected else {
                     return;
                 };
-                if self.tree.preview.is_none()
-                    || (!self.can_change_path() && self.tree.mode != Mode::Name)
+                if (self.menu == Menu::Tree && self.tree.preview.is_none())
+                    || !self.can_change_path()
                 {
                     return;
                 }
                 let text = self.edit.read(cx).value().trim().to_string();
+                if matches!(a, Action::Commit) && !self.can_submit_edit(&text) {
+                    return;
+                }
                 let expected = Some(self.tree.expected);
-                let request = match self.tree.mode {
-                    Mode::Name => Request::Label {
-                        id,
-                        node,
-                        label: text,
-                    },
-                    Mode::Read if matches!(a, Action::Jump) => Request::Jump { id, node, expected },
-                    Mode::Edit if !text.is_empty() => Request::Edit {
+                let request = match (a, self.tree.mode) {
+                    (Action::Jump, Mode::Read) => Request::Jump { id, node, expected },
+                    (Action::Commit, Mode::Edit) => Request::Edit {
                         id,
                         node,
                         text,
                         expected,
                     },
-                    Mode::Branch if !text.is_empty() => Request::Branch {
+                    (Action::Commit, Mode::Branch) => Request::Branch {
                         id,
                         node,
                         text,
@@ -237,14 +296,6 @@ impl Desk {
         if n.parent > 0 && !r.rail.incoming {
             d = d.child(label(format!("← #{}", n.parent), p.foreground.muted));
         }
-        if !n.label.is_empty() {
-            d = d.child(
-                label(n.label.clone(), p.accent.text)
-                    .max_w(relative(0.25))
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD),
-            );
-        }
         let text = if n.preview.is_empty() {
             tr(&n.kind).to_owned()
         } else {
@@ -295,144 +346,173 @@ impl Desk {
             )
         })
     }
-    fn tree_inspector(&self, compact: bool, cx: &Context<Self>) -> Div {
+    pub(super) fn message_editor(&self, cx: &Context<Self>) -> Div {
+        let p = cx.ink();
+        let edit = self.tree.mode == Mode::Edit;
+        let mut controls = row().gap_2().justify_end().flex_wrap();
+        if self.tree.busy {
+            controls = controls.child(label(tr("Running…"), p.foreground.secondary));
+        } else {
+            controls = controls.child(self.button(
+                "cancel-tree",
+                I::X,
+                "Cancel",
+                action(Action::Compose(Mode::Read)),
+                cx,
+            ));
+            if self.can_change_path() {
+                controls = controls.child(
+                    self.primary(
+                        "commit-tree",
+                        I::ArrowUp,
+                        if edit { "Resend" } else { "Send" },
+                        action(Action::Commit),
+                        cx,
+                    )
+                    .when(!self.can_submit_edit(&self.edit.read(cx).value()), |d| {
+                        d.opacity(0.45).cursor_default()
+                    }),
+                );
+            } else {
+                controls = controls.child(label(
+                    tr("Stop, resolve the queue and refresh to switch."),
+                    p.foreground.secondary,
+                ));
+            }
+        }
+        col()
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .p_3()
+            .gap_2()
+            .bg(p.surface.input)
+            .border_1()
+            .border_color(p.accent.fill)
+            .rounded(px(14.))
+            .child(
+                row()
+                    .gap_2()
+                    .text_color(p.accent.text)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(glyph(if edit { I::Pencil } else { I::GitFork }, 15.))
+                    .child(tr(if edit {
+                        "Edit message"
+                    } else {
+                        "Branch from here"
+                    })),
+            )
+            .child(
+                Textarea::new(&self.edit)
+                    .bg(p.surface.input)
+                    .disabled(self.tree.busy)
+                    .appearance(false)
+                    .bordered(false),
+            )
+            .when(edit, |d| {
+                d.child(label(
+                    tr("Resending creates a new branch and keeps the original conversation."),
+                    p.foreground.secondary,
+                ))
+            })
+            .child(controls)
+    }
+    fn tree_inspector(&self, cx: &Context<Self>) -> Div {
         let p = cx.ink();
         let t = &self.tree;
-        let mut area = col()
-            .border_t_1()
-            .border_color(p.border.default)
+        let area = col()
+            .min_h_0()
+            .min_w_0()
             .bg(p.surface.elevated)
-            .rounded_b(px(PAGE_RADIUS))
-            .flex_shrink_0()
-            .px_4()
-            .py_2()
-            .gap_1();
+            .overflow_hidden();
         let Some(node) = t.selected else {
-            return area.child(label(
-                tr("Select a node to preview without moving Head"),
-                p.foreground.secondary,
-            ));
+            return area
+                .items_center()
+                .justify_center()
+                .child(label(tr("Select a node"), p.foreground.secondary));
         };
         let Some(e) = &t.preview else {
-            return area.child(label(tr("Running…"), p.foreground.secondary));
-        };
-        let mut bar = row().gap_1().flex_wrap().child(
-            label(
-                format!("{} #{} · {}", tr("Preview"), node, tr(&e.kind)),
-                p.accent.text,
-            )
-            .font_weight(FontWeight::SEMIBOLD),
-        );
-        if t.mode != Mode::Read {
-            let (title, ok) = match t.mode {
-                Mode::Edit => ("Edit and resend", "Send"),
-                Mode::Name => ("Node name (clear to remove)", "Save"),
-                _ => ("Branch from here", "Send"),
-            };
-            bar = bar
-                .child(grow().truncate().child(tr(title)))
-                .child(self.button(
-                    "cancel-tree",
-                    I::X,
-                    "Cancel",
-                    action(Action::Compose(Mode::Read)),
-                    cx,
-                ));
-            if !t.busy && (t.mode == Mode::Name || self.can_change_path()) {
-                bar = bar.child(self.primary(
-                    "commit-tree",
-                    I::Check,
-                    ok,
-                    action(Action::Commit),
-                    cx,
-                ));
-            } else if !t.busy {
-                area = area.child(label(
-                    tr("Stop, resolve the queue and refresh to switch."),
-                    p.foreground.secondary,
-                ));
-            }
             return area
-                .child(bar)
-                .child(Textarea::new(&self.edit).bg(p.surface.input));
-        }
-        if e.parent > 0 {
-            bar = bar.child(self.button(
-                "tree-parent",
-                I::ArrowUp,
-                &format!("#{}", e.parent),
-                action(Action::Locate(e.parent)),
-                cx,
-            ));
-        }
-        if let Some((i, ids)) = t.node(node).and_then(|n| t.siblings(n)) {
-            bar = bar
-                .child(self.button(
-                    "tree-prev",
-                    I::ChevronUp,
-                    "",
-                    action(Action::Locate(ids[(i + ids.len() - 1) % ids.len()])),
+                .p_4()
+                .child(label(tr("Running…"), p.foreground.secondary));
+        };
+        let mut bar = row()
+            .gap_1()
+            .flex_wrap()
+            .px_3()
+            .py_2()
+            .flex_shrink_0()
+            .border_b_1()
+            .border_color(p.border.default)
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr("Node preview")),
+            )
+            .child(label(format!("#{node}"), p.foreground.secondary))
+            .child(grow());
+        if t.mode == Mode::Read {
+            if e.parent > 0 {
+                bar = bar.child(self.button(
+                    "tree-parent",
+                    I::ArrowUp,
+                    &format!("#{}", e.parent),
+                    action(Action::Locate(e.parent)),
                     cx,
-                ))
-                .child(label(
-                    format!("{} / {}", i + 1, ids.len()),
-                    p.foreground.secondary,
-                ))
-                .child(self.button(
-                    "tree-next",
-                    I::ChevronDown,
-                    "",
-                    action(Action::Locate(ids[(i + 1) % ids.len()])),
-                    cx,
-                ));
-        }
-        if !self.personal() {
-            bar = bar.child(grow()).child(self.button(
-                "tree-name",
-                I::Star,
-                if compact { "" } else { "Name node" },
-                action(Action::Compose(Mode::Name)),
-                cx,
-            ));
-            if self.can_change_path() && !t.busy {
-                if e.kind == "user" {
-                    bar = bar.child(self.button(
-                        "tree-edit",
-                        I::Pencil,
-                        "Edit",
-                        action(Action::Compose(Mode::Edit)),
-                        cx,
-                    ));
-                }
-                if node != t.head {
-                    bar = bar.child(self.button(
-                        "tree-jump",
-                        I::Check,
-                        "Set as Head",
-                        action(Action::Jump),
-                        cx,
-                    ));
-                }
-                bar = bar.child(self.primary(
-                    "tree-branch",
-                    I::GitFork,
-                    "Branch from here",
-                    action(Action::Compose(Mode::Branch)),
-                    cx,
-                ));
-            } else if !t.busy {
-                bar = bar.child(label(
-                    tr("Stop, resolve the queue and refresh to switch."),
-                    p.foreground.secondary,
                 ));
             }
+            if let Some((i, ids)) = t.node(node).and_then(|n| t.siblings(n)) {
+                bar = bar
+                    .child(self.button(
+                        "tree-prev",
+                        I::ChevronUp,
+                        "",
+                        action(Action::Locate(ids[(i + ids.len() - 1) % ids.len()])),
+                        cx,
+                    ))
+                    .child(label(
+                        format!("{} / {}", i + 1, ids.len()),
+                        p.foreground.secondary,
+                    ))
+                    .child(self.button(
+                        "tree-next",
+                        I::ChevronDown,
+                        "",
+                        action(Action::Locate(ids[(i + 1) % ids.len()])),
+                        cx,
+                    ));
+            }
         }
+        let mut area = area.child(bar);
         let mut body = col()
-            .id(("node-body", node as usize))
-            .max_h(px(128.))
+            .id((
+                if t.mode == Mode::Edit {
+                    "node-edit"
+                } else {
+                    "node-body"
+                },
+                node as usize,
+            ))
+            .flex_1()
+            .min_h_0()
             .overflow_y_scroll()
-            .gap_1()
-            .text_size(px(13.));
+            .p_4()
+            .gap_2()
+            .text_size(px(14.))
+            .line_height(px(23.))
+            .child(
+                row()
+                    .gap_2()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(tr(&e.kind).to_owned()),
+                    )
+                    .child(label(clock(e.at), p.foreground.muted)),
+            );
+        if t.mode == Mode::Edit {
+            return area.child(body.child(self.message_editor(cx)));
+        }
         if let Some(name) = e.data["name"].as_str() {
             body = body.child(label(name.to_owned(), p.accent.text));
         }
@@ -454,19 +534,75 @@ impl Desk {
         } else {
             body = body.child(self.history_files(col(), e, cx));
         }
-        body = body.child(div().child(e.text.clone()));
-        area.child(bar).child(body).child(
-            label(
-                tr("Preview only. Missing results stay unknown. No tool replay or file rollback."),
-                p.foreground.muted,
-            )
-            .truncate(),
-        )
+        body = body.child(div().flex_shrink_0().child(e.text.clone()));
+        if t.mode == Mode::Branch {
+            return area.child(body).child(
+                col()
+                    .id("branch-editor")
+                    .max_h(relative(0.75))
+                    .overflow_y_scroll()
+                    .p_3()
+                    .child(self.message_editor(cx)),
+            );
+        }
+        let writable = !self.personal() && self.can_change_path() && !t.busy;
+        let mut tools = row().justify_end().gap_1();
+        if writable && e.kind == "user" {
+            tools = tools.child(self.button(
+                "tree-edit",
+                I::Pencil,
+                "",
+                action(Action::Compose(Mode::Edit)),
+                cx,
+            ));
+        }
+        if !e.text.is_empty() {
+            tools =
+                tools.child(self.button("tree-copy", I::Copy, "", Do::Copy(e.text.clone()), cx));
+        }
+        area = area.child(body.child(tools));
+        if self.personal() {
+            return area;
+        }
+        let mut footer = row()
+            .p_3()
+            .gap_2()
+            .border_t_1()
+            .border_color(p.border.default)
+            .flex_shrink_0();
+        if writable {
+            let button = |id, icon, text, a| {
+                self.primary(id, icon, text, action(a), cx)
+                    .flex_1()
+                    .min_w_0()
+                    .px_1()
+                    .gap_1()
+                    .justify_center()
+            };
+            if node != t.head {
+                footer = footer.child(button("tree-jump", I::Check, "Switch here", Action::Jump));
+            }
+            footer = footer.child(button(
+                "tree-branch",
+                I::GitFork,
+                "Branch from here",
+                Action::Compose(Mode::Branch),
+            ));
+        } else if !t.busy {
+            footer = footer.child(label(
+                tr("Stop, resolve the queue and refresh to switch."),
+                p.foreground.secondary,
+            ));
+        }
+        area.child(footer)
     }
     pub(super) fn tree_page(&self, width: Pixels, cx: &Context<Self>) -> Div {
         let p = cx.ink();
         let t = &self.tree;
-        let compact = width < px(730.);
+        let stacked = width < px(660.);
+        let preview = (width * 0.31).clamp(px(320.), px(470.));
+        let tree_width = if stacked { width } else { width - preview };
+        let compact = tree_width < px(660.);
         let title = self
             .current()
             .map(|s| session_title(&s.title))
@@ -517,7 +653,7 @@ impl Desk {
             .child(self.button(
                 "tree-close",
                 I::X,
-                if compact { "" } else { "Back to chat" },
+                if width < px(620.) { "" } else { "Back to chat" },
                 Do::Open(Menu::Closed),
                 cx,
             ));
@@ -538,10 +674,11 @@ impl Desk {
                     p.foreground.secondary,
                 ))
             })
-            .child(grow())
+            .when(!compact, |d| d.child(grow()))
             .child(
                 div()
-                    .w(px(if compact { 145. } else { 225. }))
+                    .flex_1()
+                    .max_w(px(225.))
                     .min_w_0()
                     .child(Input::new(&self.field).bg(p.surface.input)),
             )
@@ -569,7 +706,7 @@ impl Desk {
                 action(Action::ToggleDetails),
                 cx,
             ));
-        let mut page = col().flex_1().w_full().min_h_0().child(head).child(toolbar);
+        let mut page = col().flex_1().min_w_0().min_h_0().child(toolbar);
         if t.rows.is_empty() {
             page = page.child(grow().flex().items_center().justify_center().child(label(
                 tr(if t.cursor.is_none() {
@@ -594,6 +731,24 @@ impl Desk {
                 ),
             );
         }
-        page.child(self.tree_inspector(compact, cx))
+        let inspector = self.tree_inspector(cx).border_color(p.border.default);
+        let panes = if stacked && t.mode != Mode::Read {
+            inspector
+        } else if stacked {
+            col()
+                .child(page)
+                .child(inspector.border_t_1().h(relative(0.5)))
+        } else {
+            row()
+                .items_stretch()
+                .child(page)
+                .child(inspector.border_l_1().w(preview).flex_shrink_0())
+        };
+        col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(head.border_b_1().border_color(p.border.default))
+            .child(panes.flex_1().min_h_0().min_w_0())
     }
 }

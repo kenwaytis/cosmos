@@ -199,13 +199,6 @@ enum Cmd {
     Tree {
         id: String,
     },
-    /// Name a node without changing the active path. Omit the name to clear it.
-    Label {
-        id: String,
-        node: i64,
-        #[arg(default_value = "")]
-        label: String,
-    },
     /// Send a new message from this node without a separate jump.
     Branch {
         id: String,
@@ -727,7 +720,6 @@ async fn execute(args: Args) -> Result<()> {
             text,
             expected,
         },
-        Cmd::Label { id, node, label } => Request::Label { id, node, label },
         Cmd::Preview { id, node } => Request::Preview { id, node },
         Cmd::Jump { id, node, expected } => Request::Jump { id, node, expected },
         Cmd::Edit {
@@ -780,17 +772,12 @@ async fn execute(args: Args) -> Result<()> {
                 " "
             };
             println!(
-                "{marker} {}#{} ← #{}  {}{}  {}{}",
+                "{marker} {}#{} ← #{}  {}{}  {}",
                 "  ".repeat(n.depth.min(8)),
                 n.id,
                 n.parent,
                 n.kind,
                 if n.failed { " !" } else { "" },
-                if n.label.is_empty() {
-                    String::new()
-                } else {
-                    format!("[{}] ", n.label)
-                },
                 n.preview.replace(['\r', '\n'], " ")
             );
         }

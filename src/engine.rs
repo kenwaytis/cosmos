@@ -1360,7 +1360,6 @@ impl Engine {
                 redact(&mut e);
                 r.preview = Some(e);
             }
-            Request::Label { id, node, label } => st.store.label(&id, node, label)?,
             Request::Jump { id, node, expected } => {
                 let s = st.store.get(&id)?;
                 ensure!(

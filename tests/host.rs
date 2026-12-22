@@ -325,7 +325,6 @@ fn provider_stream_tool_result_and_usage() {
                     assert_eq!(messages.len(), 3);
                     assert_eq!(messages[1]["content"], "create check.txt");
                     assert_eq!(messages[2]["content"], "new direction");
-                    assert!(!body.to_string().contains("private-tag"));
                 }
                 json!({"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]})
             } else {
@@ -401,13 +400,11 @@ fn provider_stream_tool_result_and_usage() {
     assert_eq!(edited.entries[0].parent, 0);
     assert_eq!(edited.sessions.len(), 1);
     assert!(lab.run(&["tree", &id]).contains("create check.txt"));
-    let last = edited.sessions[0].last;
-    lab.run(&["label", &id, "1", "private-tag"]);
-    let labeled = lab.relay(json!({"op":"tree","id":id}));
-    assert_eq!(labeled.head, edited.sessions[0].head);
-    assert!(labeled.tree_cursor.unwrap() > last);
-    assert_eq!(labeled.tree[0].label, "private-tag");
-    assert!(labeled.tree[0].at > 0);
+    let tree = lab.relay(json!({"op":"tree","id":id}));
+    assert_eq!(tree.head, edited.sessions[0].head);
+    assert!(tree.tree[0].at > 0);
+    assert_ne!(edited.entries[0].id, 1);
+    assert!(tree.tree.iter().any(|n| n.id == 1 && !n.active));
     let stale = lab.relay(json!({"op":"branch","id":id,"node":1,"expected":11,"text":"blocked"}));
     assert!(stale.error.contains("Head changed"));
     lab.run(&[
@@ -416,7 +413,7 @@ fn provider_stream_tool_result_and_usage() {
         "1",
         "new direction",
         "--expected",
-        &labeled.head.to_string(),
+        &tree.head.to_string(),
     ]);
     lab.run(&["watch", &id]);
     provider.join().unwrap();
@@ -426,10 +423,16 @@ fn provider_stream_tool_result_and_usage() {
     lab.run(&["jump", &id, "11"]);
     lab.server.kill().unwrap();
     lab.server.wait().unwrap();
+    // Upgrade a v2 journal that still contains a retired label event.
+    let path = lab.dir.path().join(format!("sessions/v2/{id}.jsonl"));
+    let log = fs::read_to_string(&path).unwrap();
+    let mut last: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    last["seq"] = json!(last["seq"].as_i64().unwrap() + 1);
+    last["event"] = json!({"label":{"node":1,"label":"private-tag"}});
+    fs::write(path, format!("{log}{last}\n")).unwrap();
     lab.server = Lab::serve(&lab.dir);
     let restored = lab.snapshot(&id);
-    assert!(lab.run(&["tree", &id]).contains("private-tag"));
-    lab.run(&["label", &id, "1"]);
+    assert_eq!(restored.sessions[0].last, last["seq"].as_i64().unwrap());
     assert!(!lab.run(&["tree", &id]).contains("private-tag"));
     assert_eq!(restored.sessions[0].head, 11);
     assert_eq!(restored.entries.last().unwrap().text, "完成");

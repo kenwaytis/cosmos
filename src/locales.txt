@@ -368,19 +368,18 @@ Compression budget|压缩预算|壓縮預算|圧縮予算
 Chat history|聊天历史|聊天歷史|チャット履歴
 Conversation Tree|对话树|對話樹|会話ツリー
 Find a node|搜索节点|搜尋節點|ノードを検索
-Preview only. Missing results stay unknown. No tool replay or file rollback.|仅预览。缺失结果标记为未知，不重跑工具，不回滚文件。|僅預覽。缺失結果標記為未知，不重跑工具，不回滾檔案。|プレビューのみ。欠落した結果は不明とし、ツールの再実行やファイルの復元はしません。
-Set as Head|切换到此节点|切換至此節點|このノードに切り替える
+Switch here|切换到此处|切換至此處|このノードに切り替える
 Stop, resolve the queue and refresh to switch.|请先停止任务、处理队列并刷新。|請先停止工作、處理佇列並重新整理。|タスクを停止し、キューを処理して更新してください。
-Edit and resend|编辑并重新发送|編輯並重新傳送|編集して再送信
+Edit message|编辑消息|編輯訊息|メッセージを編集
+Resend|重新发送|重新傳送|再送信
+Resending creates a new branch and keeps the original conversation.|重发将创建新分支，保留原消息和后续回复。|重傳將建立新分支，保留原訊息及後續回覆。|再送信すると新しい分岐が作成され、元の会話は残ります。
+Node preview|节点预览|節點預覽|ノードのプレビュー
 Result unknown|结果未知|結果未知|結果不明
 call|工具调用|工具呼叫|ツール呼び出し
 All nodes|全部节点|所有節點|全ノード
 Forks|分叉点|分岔點|分岐点
-Named|已命名|已命名|名前付き
-Select a node to preview without moving Head|选择节点进行预览，不会改变 Head|選取節點以預覽，不會改變 Head|ノードを選択してプレビュー（Head は移動しません）
+Select a node|选择节点|選取節點|ノードを選択
 Preview|预览|預覽|プレビュー
-Name node|命名|命名|名前を付ける
-Node name (clear to remove)|节点名称（留空可移除）|節點名稱（留空即可移除）|ノード名（空欄で解除）
 Branch from here|从此处分叉|從此處分岔|ここから分岐
 Back to chat|返回聊天|返回聊天|チャットに戻る
 nodes|个节点|個節點|ノード

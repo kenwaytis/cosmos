@@ -484,8 +484,6 @@ impl Pending {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct TreeNode {
     pub at: i64,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub label: String,
     pub id: i64,
     #[serde(rename = "parentId")]
     pub parent: i64,
@@ -771,11 +769,6 @@ pub enum Request {
     },
     Tree {
         id: String,
-    },
-    Label {
-        id: String,
-        node: i64,
-        label: String,
     },
     Branch {
         id: String,
