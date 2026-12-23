@@ -1899,13 +1899,19 @@ fn main() {
         }
         error.push_str(&format!("{e:#}"));
     }
-    #[cfg(target_os = "linux")]
-    const LINUX_APP_ID: &str = "io.github.kenwaytis.Cosmos";
+    #[cfg(any(windows, target_os = "linux"))]
+    const APP_ID: &str = "io.github.kenwaytis.Cosmos";
     gpui_platform::application()
         .with_assets(gpui_kit_assets::AllAssets)
         .run(move |cx| {
             #[cfg(target_os = "linux")]
-            cx.set_app_identity(LINUX_APP_ID, "Cosmos");
+            cx.set_app_identity(APP_ID, "Cosmos");
+            // Match Setup's shortcuts before opening any window. A portable copy
+            // must not inherit another installation's icon or relaunch target.
+            #[cfg(windows)]
+            if updates::installed_desktop() {
+                cx.set_app_identity(APP_ID, "Cosmos");
+            }
             gpui_component::init(cx);
             theme::init(&prefs.theme, cx);
             apply_locale(&prefs.language, cx);
@@ -1920,7 +1926,7 @@ fn main() {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     #[cfg(target_os = "linux")]
-                    app_id: Some(LINUX_APP_ID.into()),
+                    app_id: Some(APP_ID.into()),
                     #[cfg(target_os = "linux")]
                     window_decorations: Some(WindowDecorations::Client),
                     window_min_size: Some(size(px(680.), px(500.))),

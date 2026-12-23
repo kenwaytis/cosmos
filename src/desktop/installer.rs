@@ -33,16 +33,21 @@ fn base() -> Result<PathBuf> {
     }
     Ok(dir.into())
 }
+fn installed(dir: &Path) -> bool {
+    dir.join("unins000.dat").is_file() && dir.join("unins000.exe").is_file()
+}
+
+#[cfg(windows)]
+pub(crate) fn installed_desktop() -> bool {
+    base().is_ok_and(|dir| installed(&dir))
+}
+
 pub fn destination() -> Result<(&'static str, TempDir)> {
     let dir = base()?;
     let asset = match (env::consts::OS, env::consts::ARCH) {
         ("linux", "x86_64") => "cosmos-linux-x86_64-gnu.tar.gz",
         ("macos", "aarch64") => "cosmos-macos-arm64.tar.gz",
-        ("windows", "x86_64")
-            if dir.join("unins000.dat").is_file() && dir.join("unins000.exe").is_file() =>
-        {
-            SETUP
-        }
+        ("windows", "x86_64") if installed(&dir) => SETUP,
         ("windows", "x86_64") => "cosmos-windows-x64.zip",
         _ => bail!("Unsupported Desktop platform"),
     };
@@ -211,9 +216,35 @@ fn install(dir: &Path, stage: &Path, hashes: &str) -> Result<()> {
         ensure!(status.success(), "Setup failed: {status}");
     } else {
         swap(dir, stage)?;
+        #[cfg(windows)]
+        notify_desktop_changed(dir);
     }
     Ok(())
 }
+// Setup notifies the Shell itself. ZIP updates replace the same path in place.
+#[cfg(windows)]
+fn notify_desktop_changed(dir: &Path) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::{
+        SHCNE_UPDATEITEM, SHCNF_FLUSHNOWAIT, SHCNF_PATHW, SHChangeNotify,
+    };
+    let path: Vec<u16> = dir
+        .join(binaries()[1])
+        .as_os_str()
+        .encode_wide()
+        .chain([0])
+        .collect();
+    // SAFETY: SHCNF_PATHW takes a live, NUL-terminated wide path and no second item.
+    unsafe {
+        SHChangeNotify(
+            SHCNE_UPDATEITEM as i32,
+            SHCNF_PATHW | SHCNF_FLUSHNOWAIT,
+            path.as_ptr().cast(),
+            std::ptr::null(),
+        );
+    }
+}
+
 fn apply() -> Result<()> {
     let exe = env::current_exe()?;
     let stage = exe.parent().context("No staging directory")?;
@@ -244,6 +275,8 @@ fn apply() -> Result<()> {
         for name in binaries() {
             fs::rename(stage.join(format!("old-{name}")), dir.join(name))?;
         }
+        #[cfg(windows)]
+        notify_desktop_changed(dir);
         restart
             .env_remove("COSMOS_UPDATE_CLEANUP")
             .env("COSMOS_UPDATE_ERROR", e.to_string())
@@ -287,6 +320,18 @@ pub fn run_helper() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_setup_installs_share_the_start_menu_identity() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        assert!(!installed(dir));
+        File::create(dir.join("unins000.exe"))?;
+        assert!(!installed(dir));
+        File::create(dir.join("unins000.dat"))?;
+        assert!(installed(dir));
+        Ok(())
+    }
+
     #[test]
     fn changed_payload_is_rejected_before_swap() -> Result<()> {
         let root = tempfile::tempdir()?;

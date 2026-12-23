@@ -48,6 +48,7 @@ jobs:
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (!(Test-Path $iscc)) { choco install innosetup --yes --no-progress }
           ./scripts/package.ps1 -Iscc $iscc
+          ./tests/windows_shortcuts.ps1
       - if: runner.os == 'Linux'
         run: |
           test "$(uname -m)" = x86_64

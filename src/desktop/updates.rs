@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 #[path = "installer.rs"]
 mod installer;
+#[cfg(windows)]
+pub(super) use installer::installed_desktop;
 pub(super) use installer::run_helper;
 
 pub const BUILD: &str = env!("COSMOS_BUILD_ID");

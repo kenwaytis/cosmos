@@ -1,4 +1,8 @@
 ﻿; Compile via package.ps1 after the x64 release build.
+#define DesktopID "io.github.kenwaytis.Cosmos"
+; A new cache key only when artwork changes. Keep earlier installed ICOs for
+; existing pinned links; Setup tracks and removes these files on uninstall.
+#define DesktopIcon "cosmos-" + GetSHA256OfFile(SourcePath + "..\assets\cosmos.ico") + ".ico"
 [Setup]
 AppId=kenwaytis.Cosmos
 AppName=Cosmos
@@ -29,6 +33,7 @@ Name: desktopicon; Description: "Create a &desktop shortcut"; Flags: unchecked
 Name: addpath; Description: "Add Cosmos CLI to my &PATH"; Flags: unchecked
 
 [Files]
+Source: "..\assets\cosmos.ico"; DestDir: "{app}"; DestName: "{#DesktopIcon}"; Flags: ignoreversion
 Source: "{#Bin}\cosmos.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Bin}\cosmos-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
@@ -37,8 +42,8 @@ Source: "..\assets\LICENSE-BLOBATAR"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\config.example.toml"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{userprograms}\Cosmos"; Filename: "{app}\cosmos-desktop.exe"; WorkingDir: "{%USERPROFILE}"
-Name: "{userdesktop}\Cosmos"; Filename: "{app}\cosmos-desktop.exe"; WorkingDir: "{%USERPROFILE}"; Tasks: desktopicon
+Name: "{userprograms}\Cosmos"; Filename: "{app}\cosmos-desktop.exe"; WorkingDir: "{%USERPROFILE}"; AppUserModelID: "{#DesktopID}"; IconFilename: "{app}\{#DesktopIcon}"
+Name: "{userdesktop}\Cosmos"; Filename: "{app}\cosmos-desktop.exe"; WorkingDir: "{%USERPROFILE}"; AppUserModelID: "{#DesktopID}"; IconFilename: "{app}\{#DesktopIcon}"; Tasks: desktopicon
 
 [Code]
 const
@@ -166,12 +171,25 @@ begin
   RegDeleteKeyIfEmpty(HKCU, OwnerKey);
 end;
 
+procedure SHChangeNotify(Event: Integer; Flags: Cardinal; Item: String; Unused: Integer);
+  external 'SHChangeNotify@shell32.dll stdcall';
+
+procedure RefreshIcon(Path: String);
+begin
+  if FileExists(Path) then
+    // SHCNE_UPDATEITEM, SHCNF_PATHW | SHCNF_FLUSHNOWAIT. No global cache reset.
+    SHChangeNotify($2000, $3005, Path, 0);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Dir, Value: String;
   First, Count: Integer;
 begin
   if CurStep <> ssPostInstall then exit;
+  RefreshIcon(ExpandConstant('{app}\cosmos-desktop.exe'));
+  RefreshIcon(ExpandConstant('{userprograms}\Cosmos.lnk'));
+  if WizardIsTaskSelected('desktopicon') then RefreshIcon(ExpandConstant('{userdesktop}\Cosmos.lnk'));
   RemoveOwnedPath;
   if not WizardIsTaskSelected('addpath') then exit;
   Dir := ExpandConstant('{app}');
