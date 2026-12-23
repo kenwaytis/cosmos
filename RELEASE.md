@@ -1,16 +1,16 @@
-# More reliable Windows taskbar icon updates
+# Easier scrollbar dragging and closer chat navigation
 
-**Cosmos 0.11.2**
+**Cosmos 0.11.3**
 
-- Windows Setup and the installed desktop app now share a stable taskbar identity with the Start menu and desktop shortcuts.
-- When the artwork changes, Setup points shortcuts at a new icon file. Setup and portable updates notify Windows about changed files without restarting Explorer or clearing the system icon cache. Existing taskbar pins are not rewritten.
+- Move the pointer to the chat scrollbar to reveal it. The sidebar resize handles now stay inside their panels, leaving the entire scroll track clear for dragging.
+- In project chats, turn markers stay near the text on wide screens. Larger click targets and longer marks on hover make it easier to pick a turn. Long conversations have a compact, independently scrollable navigator that hides when the margins get too narrow.
 
 ## 中文
 
-**Cosmos 0.11.2：改进 Windows 任务栏图标更新**
+**Cosmos 0.11.3：更好抓取的滚动条，更靠近正文的对话导航**
 
-- Windows 安装版与开始菜单、桌面快捷方式使用统一且稳定的任务栏应用标识。
-- 图标内容变化时，安装程序自动更新快捷方式引用的图标路径。安装版和便携版升级时都会通知 Windows 刷新变更的文件，不重启资源管理器，不清空系统图标缓存，也不改写已有的任务栏固定项。
+- 鼠标移到聊天滚动条区域即可唤醒滚动条。左右侧栏的调宽热区收回各自面板内，拖动滚动条时不再与右栏调宽热区重叠。
+- 常规聊天的轮次导航随正文定位，宽屏下无需把鼠标移到窗口边缘。点击区域更大，悬停标记加长；长对话的导航可独立滚动，两侧空间不足时自动隐藏。
 
 ## Upgrade / 升级
 
@@ -18,4 +18,4 @@ Finish active work and back up `COSMOS_HOME` on every machine. Verify `SHA256SUM
 
 请先结束任务并备份各台机器的 `COSMOS_HOME`。手动下载时核验 `SHA256SUMS`，同步安装桌面端与 CLI，在「设置 → 更新」检查本机和 SSH Host 的运行版本。安装包未签名，macOS 版本未经公证。
 
-[Quick start](https://github.com/kenwaytis/cosmos/blob/v0.11.2/README.md#quick-start) · [中文使用指南](https://github.com/kenwaytis/cosmos/blob/v0.11.2/docs/guide.zh.md)
+[Quick start](https://github.com/kenwaytis/cosmos/blob/v0.11.3/README.md#quick-start) · [中文使用指南](https://github.com/kenwaytis/cosmos/blob/v0.11.3/docs/guide.zh.md)

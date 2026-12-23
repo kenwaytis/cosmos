@@ -1363,9 +1363,7 @@ impl Render for Desk {
                             .min_h_0(),
                         )
                         .child(self.chat_jump(viewport, cx))
-                        .when(conversation::chat::gutter(width) >= px(52.), |d| {
-                            d.child(self.navigation(cx))
-                        })
+                        .child(self.navigation(layout.transcript_width(), cx))
                         .child(Scrollbar::vertical(&self.list).mode(ScrollbarMode::Hover))
                         .on_children_prepainted(move |_, window, _| {
                             // GPUI drops all height hints on first layout and width changes.

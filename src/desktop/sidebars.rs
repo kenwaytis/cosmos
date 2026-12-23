@@ -54,6 +54,15 @@ pub(crate) fn drawer_needed(width: Pixels, tools: bool) -> bool {
 }
 
 impl Layout {
+    // The shell only pads the right side when the tools panel is closed.
+    pub(super) fn transcript_width(self) -> Pixels {
+        if self.right.is_some() {
+            self.page + px(PAGE_INSET)
+        } else {
+            self.page
+        }
+    }
+
     pub fn new(viewport: Pixels, prefs: &Prefs, tools: bool) -> Self {
         // Fit the panels without overwriting the user's preferred widths on window resize.
         let budget = viewport - px(PAGE_INSET + MIN_PAGE);
@@ -196,6 +205,7 @@ mod tests {
         assert_eq!(layout.left, Some(px(DEFAULT_LEFT_WIDTH)));
         assert_eq!(layout.right, Some(px(340.)));
         assert_eq!(layout.page, px(572.));
+        assert_eq!(layout.transcript_width(), px(584.));
     }
 
     #[test]
@@ -215,6 +225,7 @@ mod tests {
         let tree = Layout::new(px(680.), &prefs, false);
         assert_eq!(tree.right, None);
         assert_eq!(tree.page, px(390.));
+        assert_eq!(tree.transcript_width(), tree.page);
         let wide = Layout::new(px(1400.), &prefs, true);
         assert_eq!(wide.left, Some(px(420.)));
         assert_eq!(wide.right, Some(px(370.)));
