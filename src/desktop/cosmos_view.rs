@@ -51,10 +51,9 @@ impl Desk {
         let p = cx.ink();
         let local = &self.machines[0];
         let selected = self.main_chat();
-        let (status, tint) = if local.online {
-            ("Online · Local", p.status.success)
-        } else {
-            ("Offline · Local", p.foreground.muted)
+        let title = match self.identity.name.as_str() {
+            "Cosmos" => "Cosmos Agent",
+            name => name,
         };
         let unread = local.data.contact.iter().any(|m| {
             m.session == self.identity.main_id
@@ -71,25 +70,27 @@ impl Desk {
             .px_3()
             .flex_shrink_0()
             .justify_center()
-            .gap_2()
+            .gap(px(13.))
             .rounded(px(13.))
             .border_1()
-            .border_color(tint.alpha(if selected { 0.65 } else { 0.36 }))
-            .bg(tint.alpha(if selected { 0.10 } else { 0.04 }))
-            .hover(move |d| d.bg(tint.alpha(0.14)))
-            .child(self.cosmos_avatar(30., cx))
+            .border_color(p.border.default)
+            .bg(p.surface.elevated)
+            .text_color(p.foreground.primary)
+            .when(selected, |d| {
+                d.bg(p.interaction.selected)
+                    .text_color(p.interaction.selected_foreground)
+            })
+            .when(!selected, |d| {
+                d.hover(move |d| d.bg(p.surface.elevated.blend(p.interaction.hover)))
+            })
+            .child(self.cosmos_avatar(40., cx))
             .child(
-                col()
+                div()
                     .min_w_0()
-                    .gap_1()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.identity.name.clone()),
-                    )
-                    .child(label(tr(status), tint).text_size(px(12.)).truncate()),
+                    .truncate()
+                    .text_size(px(19.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title.to_owned()),
             )
             .when(unread, |d| d.child(dot(p.accent.fill)))
     }
