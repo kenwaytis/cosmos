@@ -53,6 +53,22 @@ mod host;
 pub use host::run_manager;
 #[cfg(any(target_os = "linux", windows))]
 pub(super) use host::{
-    check_floor, managed_socket, record_writer, recovery_peer, restore, stage_local, switch_lock,
-    writer_gone,
+    check_floor, managed_socket, record_writer, recovery_peer, restore, stage_local, writer_gone,
 };
+
+pub(super) async fn switch_lock() -> Result<fs::File> {
+    let file = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(home().join("host-update.lock"))?;
+    for _ in 0..100 {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(fs::TryLockError::WouldBlock) => sleep(Duration::from_millis(50)).await,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    anyhow::bail!("Another Host update is in progress")
+}

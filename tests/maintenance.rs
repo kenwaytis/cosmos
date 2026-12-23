@@ -107,6 +107,25 @@ fn idle_exits_busy_waits_and_force_cancels_normally() {
         let id = cli(&["new"]);
         if busy {
             cli(&["shell", &id, "Start-Sleep 45"]);
+            // Desktop's atomic gate must reject active work even if a prior
+            // snapshot looked idle. Use this exact fixture pipe, no bootstrap.
+            {
+                use interprocess::local_socket::{GenericNamespaced, Stream, prelude::*};
+                use std::io::Write;
+                let key = fs::read_to_string(home.join("pipe")).unwrap();
+                let name = format!("cosmos-{key}")
+                    .to_ns_name::<GenericNamespaced>()
+                    .unwrap();
+                let mut pipe = Stream::connect(name).unwrap();
+                let req = (
+                    cosmos_agent::VERSION,
+                    cosmos_agent::Request::UpgradeShutdown,
+                );
+                writeln!(pipe, "{}", serde_json::to_string(&req).unwrap()).unwrap();
+                let line = BufReader::new(pipe).lines().next().unwrap().unwrap();
+                let reply: cosmos_agent::Reply = serde_json::from_str(&line).unwrap();
+                assert!(!reply.error.is_empty());
+            }
             for action in ["prepare", "close"] {
                 maintain(app, &home, action, 11);
                 assert!(server.0.try_wait().unwrap().is_none());
@@ -161,4 +180,35 @@ fn only_force_can_terminate_an_unresponsive_pipe_owner() {
     maintain(root.path(), root.path(), "force", 0);
     assert!(start.elapsed() >= Duration::from_secs(10));
     assert_eq!(server.0.wait().unwrap().code(), Some(1));
+}
+
+#[tokio::test]
+async fn saturated_pipe_does_not_trap_runtime_drop() -> anyhow::Result<()> {
+    use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
+    let root = tempfile::tempdir()?;
+    let key = uuid::Uuid::new_v4().to_string();
+    fs::write(root.path().join("pipe"), &key)?;
+    let path = format!(r"\\.\pipe\cosmos-{key}");
+    let server = ServerOptions::new().max_instances(1).create(&path)?;
+    let _client = ClientOptions::new().open(&path)?;
+    server.connect().await?;
+    let writer = fs::File::create(root.path().join("daemon.lock"))?;
+    writer.lock()?;
+    let mut probe = Server(
+        Command::new(CLI)
+            .arg("ls")
+            .env("COSMOS_HOME", root.path())
+            .spawn()?,
+    );
+    let start = Instant::now();
+    while probe.0.try_wait()?.is_none() {
+        assert!(
+            start.elapsed() < Duration::from_secs(6),
+            "busy pipe trapped CLI"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!probe.0.wait()?.success());
+    assert_eq!(fs::read_to_string(root.path().join("pipe"))?, key);
+    Ok(())
 }

@@ -760,6 +760,9 @@ impl Desk {
                 }
             }
             Update::Sync(frame, d, runtime) => {
+                if n == 0 {
+                    self.updates.recovery(true);
+                }
                 if frame.generation != self.links[n].generation() {
                     return;
                 }
@@ -1082,6 +1085,9 @@ impl Desk {
                 }
             }
             Update::Offline(e) => {
+                if n == 0 {
+                    self.updates.recovery(false);
+                }
                 if n == self.host {
                     self.tree.busy = false;
                 }

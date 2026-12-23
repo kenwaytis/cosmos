@@ -148,31 +148,129 @@ impl Stage {
             dir: stage,
         })
     }
-    pub fn launch(self) -> Result<()> {
-        let guard = File::create_new(self.dir.path().join("exit.lock"))?;
-        guard.lock()?;
-        Command::new(self.dir.path().join(helper_name()))
-            .arg("--apply-update")
-            .arg(self.hashes)
-            .spawn()?;
-        // The kernel releases this lock at process exit, not at window close.
-        std::mem::forget(guard);
+    pub fn launch(&self) -> Launch {
+        Launch {
+            path: self.dir.path().to_owned(),
+            hashes: self.hashes.clone(),
+        }
+    }
+    pub fn reusable(&self) -> bool {
+        !self.dir.path().join("exit.lock").exists()
+    }
+    pub fn commit(self, mut reservation: Reservation) -> Result<()> {
+        ensure!(reservation.path == self.dir.path(), "Update changed; retry");
+        ensure!(
+            reservation.child.try_wait()?.is_none(),
+            "Update helper exited; retry"
+        );
+        File::create_new(self.dir.path().join("commit"))?;
         let _ = self.dir.keep();
+        // Only kernel process teardown, not GPUI window destruction, authorizes replacement.
+        std::mem::forget(reservation);
+        log("desktop.committed", None);
         Ok(())
     }
 }
+
+pub struct Launch {
+    path: PathBuf,
+    hashes: String,
+}
+pub struct Reservation {
+    path: PathBuf,
+    child: std::process::Child,
+    _exit: File,
+    _gate: File,
+}
+impl Launch {
+    // The desktop owns host-update.lock before shutdown. Do not release it
+    // until the helper owns daemon.lock. No unguarded restart interval.
+    pub async fn reserve(self, gate: File) -> Result<Reservation> {
+        let exit = File::create_new(self.path.join("exit.lock"))?;
+        exit.lock()?;
+        let mut child = Command::new(self.path.join(helper_name()))
+            .arg("--apply-update")
+            .arg(self.hashes)
+            .spawn()?;
+        log("helper.spawn", Some(child.id().into()));
+        loop {
+            if let Some(status) = child.try_wait()? {
+                bail!(
+                    "Host or CLI unavailable ({status}); close other clients, check update.log and retry when idle"
+                );
+            }
+            if self.path.join("reserved").is_file() {
+                return Ok(Reservation {
+                    path: self.path,
+                    child,
+                    _exit: exit,
+                    _gate: gate,
+                });
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+
+// Only fixed stage names and numeric values cross this boundary. Never log
+// command lines, paths, environment strings, Host replies or raw errors.
+pub(super) fn log(stage: &'static str, value: Option<i64>) {
+    record(stage, value.map(|v| v.to_string()).unwrap_or_default());
+}
+pub(super) fn target(v: &semver::Version) {
+    record("target", format!("{}.{}.{}", v.major, v.minor, v.patch));
+}
+fn record(stage: &str, value: String) {
+    use std::{
+        io::{Seek, SeekFrom, Write},
+        sync::OnceLock,
+    };
+    static START: OnceLock<Instant> = OnceLock::new();
+    let elapsed = START.get_or_init(Instant::now).elapsed().as_millis();
+    let _ = (|| -> io::Result<()> {
+        let mut file = File::options()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(cosmos_agent::home().join("update.log"))?;
+        if file.try_lock().is_err() {
+            return Ok(());
+        }
+        if file.metadata()?.len() >= 128 * 1024 {
+            file.set_len(0)?;
+        }
+        file.seek(SeekFrom::End(0))?;
+        writeln!(
+            file,
+            "{} v{} pid={} ms={elapsed} {stage} {}",
+            chrono::Utc::now().to_rfc3339(),
+            super::PACKAGE,
+            std::process::id(),
+            value
+        )
+    })();
+}
+
 fn helper_name() -> &'static str {
     if cfg!(windows) { "apply.exe" } else { "apply" }
 }
-fn wait_lock(lock: &File) -> Result<()> {
+fn wait_lock(lock: &File, phase: &'static str, limit: Duration) -> Result<()> {
+    log(phase, None);
     let start = Instant::now();
     loop {
         match lock.try_lock() {
-            Ok(()) => return Ok(()),
-            Err(fs::TryLockError::WouldBlock) if start.elapsed() < Duration::from_secs(30) => {
+            Ok(()) => {
+                log("lock.acquired_ms", Some(start.elapsed().as_millis() as i64));
+                return Ok(());
+            }
+            Err(fs::TryLockError::WouldBlock) if start.elapsed() < limit => {
                 std::thread::sleep(Duration::from_millis(100))
             }
-            Err(e) => return Err(e.into()),
+            Err(e) => {
+                log("lock.failed_ms", Some(start.elapsed().as_millis() as i64));
+                return Err(e.into());
+            }
         }
     }
 }
@@ -202,19 +300,21 @@ fn install(dir: &Path, stage: &Path, hashes: &str) -> Result<()> {
         fingerprint(stage, setup)? == hashes,
         "Staged update checksum mismatch"
     );
-    let lock = File::create(cosmos_agent::home().join("daemon.lock"))?;
-    wait_lock(&lock)?;
+    log("payload.verified", None);
     if setup {
         let path = dir
             .to_str()
             .context("Invalid install path")?
             .trim_start_matches(r"\\?\");
+        log("setup.start", None);
         let status = Command::new(stage.join(SETUP))
             .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"])
             .arg(format!("/DIR={path}"))
             .status()?;
+        log("setup.exit", status.code().map(i64::from));
         ensure!(status.success(), "Setup failed: {status}");
     } else {
+        log("portable.swap", None);
         swap(dir, stage)?;
         #[cfg(windows)]
         notify_desktop_changed(dir);
@@ -245,6 +345,26 @@ fn notify_desktop_changed(dir: &Path) {
     }
 }
 
+// As in maintenance::released, never truncate or try to close an unknown
+// owner. Allow image teardown to finish before asking silent Setup to run.
+#[cfg(windows)]
+fn wait_image(path: &Path, stage: &'static str) -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let start = Instant::now();
+    log(stage, None);
+    loop {
+        match File::options().write(true).share_mode(0).open(path) {
+            Ok(_) => return Ok(()),
+            Err(_) if start.elapsed() < Duration::from_secs(3) => {
+                std::thread::sleep(Duration::from_millis(100))
+            }
+            Err(e) => {
+                return Err(e).context("Cosmos files still in use; close other clients and retry");
+            }
+        }
+    }
+}
+
 fn apply() -> Result<()> {
     let exe = env::current_exe()?;
     let stage = exe.parent().context("No staging directory")?;
@@ -256,11 +376,45 @@ fn apply() -> Result<()> {
         "Not a staged helper"
     );
     let dir = stage.parent().context("No destination")?;
-    wait_lock(&File::open(stage.join("exit.lock"))?)?;
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Diagnostics::Debug::{
+            SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX, SetThreadErrorMode,
+        };
+        // SAFETY: helper-only thread, no output pointer. Let CreateProcess
+        // return loader errors for rollback instead of waiting on system UI.
+        unsafe {
+            SetThreadErrorMode(
+                SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX,
+                std::ptr::null_mut(),
+            );
+        }
+    }
+    let exit = File::open(stage.join("exit.lock"))?;
+    let writer = File::create(cosmos_agent::home().join("daemon.lock"))?;
+    wait_lock(&writer, "daemon.wait", Duration::from_secs(6))?;
+    #[cfg(windows)]
+    wait_image(&dir.join(binaries()[0]), "cli.release")?;
+    File::create_new(stage.join("reserved"))?;
+    wait_lock(&exit, "desktop.wait", Duration::from_secs(30))?;
+    drop(exit);
+    ensure!(stage.join("commit").is_file(), "Desktop cancelled update");
     let hashes = env::args().nth(2).context("Missing update checksum")?;
+    #[cfg(windows)]
+    let result = wait_image(&dir.join(binaries()[1]), "desktop.release")
+        .and_then(|()| install(dir, stage, &hashes));
+    #[cfg(unix)]
     let result = install(dir, stage, &hashes);
+    if let Err(e) = &result {
+        failure("install.failed", e);
+    } else {
+        log("install.ok", None);
+    }
     let mut restart = Command::new(dir.join(binaries()[1]));
-    restart.env_remove("COSMOS_UPDATE_ERROR");
+    restart
+        .env_remove("COSMOS_UPDATE_ERROR")
+        .env_remove("COSMOS_UPDATE_CLEANUP")
+        .env("COSMOS_UPDATE_RESTART", "1");
     if let Err(e) = &result {
         restart.env("COSMOS_UPDATE_ERROR", format!("{e:#}"));
     }
@@ -268,24 +422,50 @@ fn apply() -> Result<()> {
     if result.is_ok() {
         restart.env("COSMOS_UPDATE_CLEANUP", stage.file_name().unwrap());
     }
-    if let Err(e) = restart.spawn() {
-        if result.is_err() || hashes.len() != 128 {
-            return Err(e.into());
+    let mut child = match restart.spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            log("restart.failed", e.raw_os_error().map(i64::from));
+            if result.is_err() || hashes.len() != 128 {
+                return Err(e.into());
+            }
+            for name in binaries() {
+                fs::rename(stage.join(format!("old-{name}")), dir.join(name))?;
+            }
+            log("portable.restored", None);
+            #[cfg(windows)]
+            notify_desktop_changed(dir);
+            restart
+                .env_remove("COSMOS_UPDATE_CLEANUP")
+                .env("COSMOS_UPDATE_ERROR", e.to_string())
+                .spawn()?
         }
-        for name in binaries() {
-            fs::rename(stage.join(format!("old-{name}")), dir.join(name))?;
+    };
+    log("restart.spawn", Some(child.id().into()));
+    drop(writer);
+    // A successful CreateProcess is not proof that Desktop initialized.
+    // Never automatically downgrade after a new process could have written.
+    for _ in 0..15 {
+        if let Some(status) = child.try_wait()? {
+            log("restart.exit", status.code().map(i64::from));
+            ensure!(status.success(), "Desktop exited during startup");
+            break;
         }
-        #[cfg(windows)]
-        notify_desktop_changed(dir);
-        restart
-            .env_remove("COSMOS_UPDATE_CLEANUP")
-            .env("COSMOS_UPDATE_ERROR", e.to_string())
-            .spawn()?;
+        std::thread::sleep(Duration::from_millis(100));
     }
     if result.is_ok() {
         let _ = fs::remove_dir_all(stage);
     }
-    result
+    Ok(())
+}
+
+pub(super) fn failure(stage: &'static str, e: &anyhow::Error) {
+    log(
+        stage,
+        e.downcast_ref::<io::Error>()
+            .and_then(io::Error::raw_os_error)
+            .map(i64::from),
+    );
 }
 pub fn run_helper() -> bool {
     #[cfg(windows)]
@@ -312,7 +492,31 @@ pub fn run_helper() -> bool {
         return false;
     }
     if let Err(e) = apply() {
+        failure("helper.failed", &e);
         eprintln!("Cosmos update: {e:#}");
+        #[cfg(windows)]
+        if env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("commit").is_file()))
+            == Some(true)
+        {
+            use windows_sys::{
+                Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW},
+                core::w,
+            };
+            // SAFETY: static NUL-terminated text, no borrowed window handle.
+            unsafe {
+                MessageBoxW(
+                    std::ptr::null_mut(),
+                    w!(
+                        "Update interrupted. Check update.log. After Cosmos exits, reopen it or reinstall manually.\n更新中断，请检查 update.log。待 Cosmos 退出后重新打开或手动安装。"
+                    ),
+                    w!("Cosmos"),
+                    MB_ICONERROR,
+                );
+            }
+        }
+        std::process::exit(1);
     }
     true
 }

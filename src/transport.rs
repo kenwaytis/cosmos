@@ -36,6 +36,45 @@ fn endpoint() -> Result<Name<'static>> {
         Ok(home().join("cosmos.sock").to_fs_name::<GenericFilePath>()?)
     }
 }
+#[cfg(unix)]
+async fn dial() -> Result<Stream> {
+    Ok(Stream::connect(endpoint()?).await?)
+}
+
+// interprocess 2.4's Tokio local socket uses unbounded WaitNamedPipe in a
+// blocking worker. Even dropping a timed-out future leaves Runtime::drop
+// waiting for that worker. Open once per async retry, never wait in the OS.
+#[cfg(windows)]
+async fn dial() -> Result<Stream> {
+    use std::os::windows::{fs::OpenOptionsExt, io::OwnedHandle};
+    use windows_sys::Win32::{
+        Foundation::ERROR_PIPE_BUSY, Storage::FileSystem::FILE_FLAG_OVERLAPPED,
+    };
+    let key = fs::read_to_string(home().join("pipe"))?;
+    let path = format!(r"\\.\pipe\cosmos-{}", key.trim());
+    for _ in 0..20 {
+        match fs::File::options()
+            .read(true)
+            .write(true)
+            .custom_flags(FILE_FLAG_OVERLAPPED)
+            .open(&path)
+        {
+            Ok(file) => {
+                return Ok(Stream::NamedPipe(
+                    OwnedHandle::from(file)
+                        .try_into()
+                        .map_err(|e| anyhow::anyhow!("Cannot attach local pipe: {e:?}"))?,
+                ));
+            }
+            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
+                sleep(Duration::from_millis(25)).await
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    anyhow::bail!("Local Host pipe busy; retry when the Host responds")
+}
+
 async fn send(out: &mut (impl AsyncWrite + Unpin), msg: &impl Serialize) -> Result<()> {
     send_frame(out, serde_json::to_vec(msg)?).await
 }
@@ -161,7 +200,6 @@ pub async fn update_local() -> Result<()> {
 }
 async fn switch_local() -> Result<()> {
     init()?;
-    #[cfg(any(target_os = "linux", windows))]
     let _lock = manager::switch_lock().await?;
     Config::load()?;
     let bin = sibling()?;
@@ -182,9 +220,7 @@ async fn switch_local() -> Result<()> {
     }
     #[cfg(any(target_os = "linux", windows))]
     let mut recovery = None;
-    if let Ok(name) = endpoint()
-        && let Ok(s) = Stream::connect(name).await
-    {
+    if let Ok(s) = dial().await {
         #[cfg(any(target_os = "linux", windows))]
         let old = manager::recovery_peer(&s);
         let mut c = Client::from_local(s);
@@ -275,20 +311,25 @@ fn launch_binary(bin: &std::path::Path) -> Result<()> {
 }
 async fn local() -> Result<Stream> {
     init()?;
-    if let Ok(name) = endpoint()
-        && let Ok(s) = Stream::connect(name).await
-    {
-        return Ok(s);
-    }
-    #[cfg(any(target_os = "linux", windows))]
     let _lock = manager::switch_lock().await?;
     start_local().await
 }
+#[cfg(feature = "desktop")]
+pub async fn desktop_update_lock() -> Result<fs::File> {
+    manager::switch_lock().await
+}
+
 async fn start_local() -> Result<Stream> {
-    if let Ok(name) = endpoint()
-        && let Ok(s) = Stream::connect(name).await
-    {
+    if let Ok(s) = dial().await {
         return Ok(s);
+    }
+    // Do not spawn into an installation or an unresponsive writer.
+    #[cfg(windows)]
+    {
+        let writer = fs::File::create(home().join("daemon.lock"))?;
+        writer
+            .try_lock()
+            .context("Local Host is busy or updating; retry when idle")?;
     }
     Config::load()?;
     #[cfg(any(target_os = "linux", windows))]
@@ -296,11 +337,10 @@ async fn start_local() -> Result<Stream> {
     #[cfg(windows)]
     isolate_stdio();
     launch_binary(&sibling()?)?;
-    for _ in 0..80 {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+    while tokio::time::Instant::now() < deadline {
         sleep(Duration::from_millis(50)).await;
-        if let Ok(name) = endpoint()
-            && let Ok(s) = Stream::connect(name).await
-        {
+        if let Ok(s) = dial().await {
             return Ok(s);
         }
     }
@@ -384,16 +424,14 @@ impl Client {
         let lock = fs::File::create(home().join("daemon.lock"))?;
         match lock.try_lock() {
             Ok(()) => Ok(None),
-            Err(std::fs::TryLockError::WouldBlock) => {
-                Ok(Some(Self::from_local(Stream::connect(endpoint()?).await?)))
-            }
+            Err(std::fs::TryLockError::WouldBlock) => Ok(Some(Self::from_local(dial().await?))),
             Err(e) => Err(e.into()),
         }
     }
     /// Installer probes must never initialize a profile, spawn a daemon or use SSH.
     #[cfg(windows)]
     pub async fn existing_local() -> Result<(Self, u32)> {
-        let stream = Stream::connect(endpoint()?).await?;
+        let stream = dial().await?;
         let pid = stream
             .peer_creds()?
             .pid()

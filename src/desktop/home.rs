@@ -243,11 +243,11 @@ impl Desk {
             &self.identity.main_id,
         )
     }
-    pub fn capture_reply(&mut self, cx: &App) {
+    pub fn capture_reply(&mut self, cx: &App) -> bool {
         if self.blank().is_some() {
-            return;
+            return true;
         }
-        let Some(s) = self.current() else { return };
+        let Some(s) = self.current() else { return true };
         let branch = s.branch;
         let ready = self.data().id == self.id && self.list.item_count() != 0;
         let pos = if ready
@@ -267,7 +267,7 @@ impl Desk {
                     .or_default();
                 r.capture(pos, &self.machines[self.host].data, &self.timeline);
             }
-            return;
+            return true;
         }
         let images = self.attached().to_vec();
         let files = self.files().to_vec();
@@ -287,7 +287,7 @@ impl Desk {
         if r.text.is_empty() && r.images.is_empty() && r.files.is_empty() && r.offset.is_none() {
             self.replies.items.remove(&k);
         }
-        self.save_replies(&self.id.clone(), Some(branch));
+        self.save_replies(&self.id.clone(), Some(branch))
     }
     pub fn forget_reply(&mut self, id: &str) {
         let prefix = format!("{id}:");
@@ -297,10 +297,12 @@ impl Desk {
         self.replies.branches.remove(id);
         self.save_replies(id, None);
     }
-    fn save_replies(&mut self, id: &str, branch: Option<i64>) {
+    fn save_replies(&mut self, id: &str, branch: Option<i64>) -> bool {
         if let Err(e) = self.replies.save(id, branch) {
             self.error = format!("{}: {e}", tr("Could not save preferences"));
+            return false;
         }
+        true
     }
     pub fn restore_reply(&mut self) {
         if !self.personal() || self.blank().is_some() {

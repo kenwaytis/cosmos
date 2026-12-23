@@ -1071,6 +1071,7 @@ Version mismatch|版本不一致|版本不一致|バージョンが異なりま�
 Build mismatch|构建不一致|建置不一致|ビルドが異なります
 Missing capabilities|缺少能力|缺少功能|不足している機能
 Updating local Host…|正在更新本机 Host…|正在更新本機 Host…|ローカル Host を更新中…
+Save unsent project messages and finish pending sends before restarting|请先保存并清空项目对话中的未发消息，等待发送完成再重启|請先儲存並清空專案對話中的未發訊息，等待傳送完成再重新啟動|再起動前にプロジェクトの未送信メッセージを保存して消去し、送信完了を待ってください
 Waiting for local tasks|等待本机任务完成|等待本機工作完成|ローカルタスクの完了待ち
 Update local Host|更新本机 Host|更新本機 Host|ローカル Host を更新
 Check failed|检查失败|檢查失敗|確認に失敗しました

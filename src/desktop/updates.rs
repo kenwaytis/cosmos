@@ -91,10 +91,24 @@ pub struct State {
     pub updating_local: bool,
     cancel: CancellationToken,
     stage: Option<installer::Stage>,
+    recovering: bool,
 }
 impl State {
     pub fn ready(&self) -> bool {
         self.stage.is_some()
+    }
+    pub fn recovery(&mut self, online: bool) {
+        if self.recovering {
+            installer::log(
+                if online {
+                    "local.online"
+                } else {
+                    "local.offline"
+                },
+                None,
+            );
+            self.recovering = !online;
+        }
     }
     pub fn start(prefs: &Prefs, cx: &mut Context<Desk>) -> Self {
         cx.spawn(async move |this, cx| {
@@ -118,7 +132,13 @@ impl State {
                 })
             })
             .cloned();
+        let recovering = std::env::var_os("COSMOS_UPDATE_RESTART").is_some()
+            || std::env::var_os("COSMOS_UPDATE_ERROR").is_some();
+        if recovering {
+            installer::log("desktop.started", None);
+        }
         Self {
+            recovering,
             version,
             error: std::env::var("COSMOS_UPDATE_ERROR").unwrap_or_default(),
             ..Default::default()
@@ -335,28 +355,57 @@ impl Desk {
         {
             return;
         }
-        if self.save_draft.is_some() && !self.persist_blanks() {
+        if !self.save_update_state(cx) {
             return;
         }
+        let launch = self.updates.stage.as_ref().unwrap().launch();
         self.updates.restarting = true;
         self.updates.error.clear();
+        installer::log("switch.wait", None);
+        if let Some(target) = self
+            .updates
+            .version
+            .as_deref()
+            .and_then(|v| semver::Version::parse(v).ok())
+        {
+            installer::target(&target);
+        }
         let job = self.pool.runtime.spawn(async move {
-            tokio::time::timeout(Duration::from_secs(20), stop_local()).await?
+            tokio::time::timeout(Duration::from_secs(20), async {
+                let gate = transport::desktop_update_lock().await?;
+                installer::log("switch.acquired", None);
+                stop_local().await?;
+                launch.reserve(gate).await
+            })
+            .await
+            .context("Update timed out; check update.log and retry when idle")?
         });
         cx.spawn_in(win, async move |this, cx| {
             let result = job.await.map_err(anyhow::Error::from).and_then(|r| r);
             let _ = cx.update(|win, cx| {
                 this.update(cx, |d, cx| {
                     d.updates.restarting = false;
+                    let result = result.and_then(|reservation| {
+                        if !d.save_update_state(cx) {
+                            anyhow::bail!("{}", d.updates.error);
+                        }
+                        d.updates
+                            .stage
+                            .take()
+                            .context("Update cancelled")?
+                            .commit(reservation)
+                    });
                     match result {
-                        Ok(_) => match d.updates.stage.take().unwrap().launch() {
-                            Ok(()) => {
-                                d.links.clear();
-                                win.remove_window();
-                            }
-                            Err(e) => d.updates.error = format!("{e:#}"),
-                        },
-                        Err(e) => d.updates.error = format!("{e:#}"),
+                        Ok(()) => win.remove_window(),
+                        Err(e) => {
+                            installer::failure("desktop.cancelled", &e);
+                            d.updates.error = format!("{e:#}");
+                            // A failed launch may have left an exit marker. Never reuse it.
+                            d.updates.stage =
+                                d.updates.stage.take().filter(installer::Stage::reusable);
+                            d.updates.recovering = true;
+                            let _ = d.links[0].try_send(Intent::Reconnect);
+                        }
                     }
                     cx.notify();
                 })
@@ -364,17 +413,68 @@ impl Desk {
         })
         .detach();
     }
+    fn save_update_state(&mut self, cx: &App) -> bool {
+        // Existing project replies are memory-only (including other tabs).
+        // Unlike personal replies and new-session drafts, they cannot be
+        // restored on restart. Never silently discard them or pending sends.
+        let volatile = |(n, id): &(usize, String)| {
+            !(*n == 0
+                && self.machines[0]
+                    .data
+                    .sessions
+                    .iter()
+                    .any(|s| s.id == *id && s.personal))
+        };
+        if self.machines.iter().any(|m| m.pending)
+            || self.sending()
+            || self.attaching()
+            || (!self.personal()
+                && self.blank().is_none()
+                && !self.editor.read(cx).value().is_empty())
+            || self
+                .drafts
+                .iter()
+                .any(|(k, v)| !v.is_empty() && volatile(k))
+            || self
+                .images
+                .iter()
+                .any(|(k, v)| !v.is_empty() && volatile(k))
+            || self
+                .attachments
+                .files
+                .iter()
+                .any(|(k, v)| !v.is_empty() && volatile(k))
+        {
+            self.updates.error =
+                tr("Save unsent project messages and finish pending sends before restarting")
+                    .into();
+            return false;
+        }
+        if !self.capture_reply(cx) || !self.persist_blanks() {
+            self.updates.error.clone_from(&self.error);
+            return false;
+        }
+        if let Err(e) = self.prefs.save() {
+            self.updates.error = format!("{e:#}");
+            return false;
+        }
+        true
+    }
 }
 
 // Never use the selected workspace's route here: it may be an SSH connection.
 // Recheck under the Host lock; a UI snapshot cannot authorize shutdown.
 async fn stop_local() -> Result<()> {
+    installer::log("host.probe", None);
     let Some(mut client) = Client::local_for_update().await? else {
         return Ok(());
     };
     let reply = client.call(Request::sync("")).await?;
     let snapshot = reply.snapshot.context("Missing Host snapshot")?;
-    anyhow::ensure!(!busy(&snapshot), "Waiting for local tasks");
+    if busy(&snapshot) {
+        installer::log("host.busy", None);
+        anyhow::bail!("Waiting for local tasks");
+    }
     anyhow::ensure!(
         reply
             .capabilities
@@ -382,7 +482,12 @@ async fn stop_local() -> Result<()> {
             .any(|v| v == "upgrade-shutdown-v1"),
         "Update local Host"
     );
-    client.call(Request::UpgradeShutdown).await?;
+    installer::log("shutdown.request", None);
+    if let Err(e) = client.call(Request::UpgradeShutdown).await {
+        installer::failure("shutdown.failed", &e);
+        return Err(e);
+    }
+    installer::log("shutdown.accepted", None);
     Ok(())
 }
 

@@ -200,24 +200,8 @@ pub(in crate::transport) fn record_writer() -> Result<()> {
     }
     Ok(())
 }
-pub(in crate::transport) async fn switch_lock() -> Result<fs::File> {
-    let file = fs::File::options()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(home().join("host-update.lock"))?;
-    for _ in 0..100 {
-        match file.try_lock() {
-            Ok(()) => return Ok(file),
-            Err(fs::TryLockError::WouldBlock) => sleep(Duration::from_millis(50)).await,
-            Err(e) => return Err(e.into()),
-        }
-    }
-    anyhow::bail!("Another Host update is in progress")
-}
 async fn existing() -> Option<Stream> {
-    Stream::connect(endpoint().ok()?).await.ok()
+    dial().await.ok()
 }
 pub(in crate::transport) async fn writer_gone() -> Result<()> {
     let file = fs::File::options()
