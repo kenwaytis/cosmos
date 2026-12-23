@@ -17,7 +17,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang libclang-dev cmake pkg-config libssl-dev libfontconfig-dev libfreetype6-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libxcb-xkb-dev libxcb-xinput-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-render0-dev libxcb-shm0-dev libasound2-dev libvulkan-dev libzstd-dev libxi-dev libx11-xcb-dev
+          sudo apt-get install -y desktop-file-utils libgtk-3-bin python3-gi gir1.2-gtk-3.0 xvfb xauth clang libclang-dev cmake pkg-config libssl-dev libfontconfig-dev libfreetype6-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libxcb-xkb-dev libxcb-xinput-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-render0-dev libxcb-shm0-dev libasound2-dev libvulkan-dev libzstd-dev libxi-dev libx11-xcb-dev
       - uses: Swatinem/rust-cache@v2
       - name: Use a short, symlink-free directory for macOS test fixtures
         if: runner.os == 'macOS'
@@ -52,14 +52,16 @@ jobs:
         run: |
           test "$(uname -m)" = x86_64
           mkdir -p target/dist
-          tar czf target/dist/cosmos-linux-x86_64-gnu.tar.gz LICENSE docs/LICENSE-LUCIDE assets/LICENSE-BLOBATAR README.md RELEASE.md docs/runtime.md config.example.toml -C target/release cosmos cosmos-desktop
+          tar czf target/dist/cosmos-linux-x86_64-gnu.tar.gz assets/cosmos.png assets/cosmos.svg assets/brand/[0-9]*.png \
+            -C scripts install.sh io.github.kenwaytis.Cosmos.desktop -C .. LICENSE docs/LICENSE-LUCIDE assets/LICENSE-BLOBATAR README.md RELEASE.md docs/runtime.md config.example.toml -C target/release cosmos cosmos-desktop
+          bash tests/linux_desktop.sh target/dist/cosmos-linux-x86_64-gnu.tar.gz
       - if: runner.os == 'macOS'
         run: |
           test "$(uname -m)" = arm64
           version=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[0].version')
           test "$(target/release/cosmos --version)" = "cosmos $version"
           mkdir -p target/dist
-          tar czf target/dist/cosmos-macos-arm64.tar.gz LICENSE docs/LICENSE-LUCIDE assets/LICENSE-BLOBATAR README.md RELEASE.md docs/runtime.md config.example.toml -C target/release cosmos cosmos-desktop
+          tar czf target/dist/cosmos-macos-arm64.tar.gz assets/cosmos.png LICENSE docs/LICENSE-LUCIDE assets/LICENSE-BLOBATAR README.md RELEASE.md docs/runtime.md config.example.toml -C target/release cosmos cosmos-desktop
       - uses: actions/upload-artifact@v4
         with:
           name: cosmos-${{ matrix.os }}
@@ -102,7 +104,7 @@ jobs:
           cargo build --locked --release --no-default-features --bin cosmos --target "$TARGET"
           version=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[0].version')
           archive=cosmos-linux-${{ matrix.arch }}-musl.tar.gz
-          tar czf "$archive" LICENSE docs/architecture.md docs/guide.zh.md docs/runtime.md config.example.toml -C "target/$TARGET/release" cosmos
+          tar czf "$archive" assets/cosmos.png LICENSE docs/architecture.md docs/guide.zh.md docs/runtime.md config.example.toml -C "target/$TARGET/release" cosmos
           mkdir smoke
           tar xzf "$archive" -C smoke
           # A working binary on Ubuntu can still require an absent FHS loader on NixOS.

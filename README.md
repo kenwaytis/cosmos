@@ -1,4 +1,4 @@
-<img src="assets/cosmos.png" width="64" alt="Cosmos">
+<img src="assets/cosmos.png" width="80" height="80" alt="Cosmos">
 
 # Cosmos
 
@@ -10,7 +10,7 @@
 
 **One Personal Agent, multiple project sessions.** Follow a delegation to inspect commands and files, then return to your Personal Agent. The Host runs alongside the checkout, locally or over SSH. Close the desktop window and follow the same session from the CLI. No cloud coordinator or repository sync required.
 
-![0.10 desktop design preview: personal topics, delegated work and the Activity tab (Chinese UI)](docs/sidebar-studies/selected.png)
+![Cosmos conversation tree](docs/conversation-tree.png)
 
 ## Download
 
@@ -25,6 +25,12 @@
 [Latest stable](https://github.com/kenwaytis/cosmos/releases/latest) · [NixOS](docs/nixos.md) · [Upgrade and recovery](RELEASE.md) · [Verification limits](docs/verification.md)
 
 Packages are unsigned. Compare `sha256sum` (Linux), `shasum -a 256` (macOS) or `Get-FileHash` (PowerShell) output with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/latest/download/SHA256SUMS) before installing. On Linux, Desktop needs Vulkan and X11 or Wayland.
+
+### Linux desktop installation
+
+Extract the **x86-64 GNU** archive and run `bash install.sh` inside it. Launch **Cosmos** from the applications menu. The installer puts both binaries in `~/.local/lib/io.github.kenwaytis.Cosmos/` and installs the launcher and hicolor icons under `$XDG_DATA_HOME` (default `~/.local/share`). It leaves your CLI on `PATH` alone. You can still run `./cosmos-desktop` directly from the archive directory.
+
+Finish work and close Desktop before reinstalling. Run the same command from a newer archive to refresh binaries and icons, or `bash install.sh uninstall` to remove the installation without deleting your data. In-app updates replace the binary pair, not the launcher. For a shared installation use `sudo bash install.sh --system` under `/usr/local` (remove with `sudo bash install.sh --system uninstall`); upgrade it with the installer. Use one scope only. Check old custom launchers and re-pin Cosmos if needed.
 
 ## Quick start
 

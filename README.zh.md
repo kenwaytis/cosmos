@@ -1,4 +1,4 @@
-<img src="assets/cosmos.png" width="64" alt="Cosmos">
+<img src="assets/cosmos.png" width="80" height="80" alt="Cosmos">
 
 # Cosmos
 
@@ -10,7 +10,7 @@
 
 **一个个人智能体，多个项目会话。** 从对话里的委派事件进入项目，核对命令和文件，再回到个人智能体。Host 在项目所在的机器上运行，可以在本机，也可以通过 SSH 连接。关掉桌面窗口后，仍能用 CLI 跟踪同一会话。无需云端协调服务，也不必同步仓库。
 
-![0.10 桌面设计示意：从个人话题委派项目工作，在右栏查看活动](docs/sidebar-studies/selected.png)
+![Cosmos 对话树](docs/conversation-tree.png)
 
 ## 下载
 
@@ -25,6 +25,12 @@
 [最新稳定版](https://github.com/kenwaytis/cosmos/releases/latest) · [NixOS](docs/nixos.md) · [升级与恢复](RELEASE.md) · [验证范围](docs/verification.md)
 
 安装包未签名。安装前请用 `sha256sum`（Linux）、`shasum -a 256`（macOS）或 `Get-FileHash`（PowerShell）与 [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/latest/download/SHA256SUMS) 核对。Linux 桌面需要 Vulkan 和 X11 或 Wayland。
+
+### Linux 桌面安装
+
+解压 **x86-64 GNU** 包，在解压目录运行 `bash install.sh`，然后从应用菜单启动 **Cosmos**。两个程序安装在 `~/.local/lib/io.github.kenwaytis.Cosmos/`，启动器和 hicolor 图标安装到 `$XDG_DATA_HOME`（默认 `~/.local/share`），不改动 `PATH` 中已有的 CLI。也可以不安装，直接运行 `./cosmos-desktop`。
+
+结束任务并关闭桌面端后，在新版解压目录重复运行安装命令即可更新程序和图标。应用内更新只替换配套程序，保留启动器。运行 `bash install.sh uninstall` 卸载，用户数据保留。多用户共享时用 `sudo bash install.sh --system` 安装或升级到 `/usr/local`，用 `sudo bash install.sh --system uninstall` 卸载。两种范围选一种即可。若曾手工创建入口，请核对旧快捷方式，必要时重新固定 Cosmos。
 
 ## 快速开始
 

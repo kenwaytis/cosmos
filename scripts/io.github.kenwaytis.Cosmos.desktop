@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Cosmos
+Comment=Work with your personal agent on local and remote projects
+Comment[zh_CN]=与个人智能体协作处理本地和远程项目
+Exec=cosmos-desktop
+Icon=io.github.kenwaytis.Cosmos
+Terminal=false
+Categories=Development;
+StartupNotify=false
+StartupWMClass=io.github.kenwaytis.Cosmos

@@ -1,6 +1,6 @@
 # Cosmos 使用指南
 
-**0.11.0 · 常驻个人智能体与对话树预览**。[第一次运行](#第一次运行) · [日常操作](#日常使用) · [远程主机](#远程主机) · [多执行器与互联](runtime.md) · [NixOS](nixos.md)
+**0.11.1 · 全新图标与 Linux 桌面集成**。[第一次运行](#第一次运行) · [日常操作](#日常使用) · [远程主机](#远程主机) · [多执行器与互联](runtime.md) · [NixOS](nixos.md)
 
 ## Cosmos 与个人对话
 
@@ -37,6 +37,14 @@ Cosmos 把会话留在项目所在的机器上。窗口与 CLI 都只是客户�
 > **从 v0.4.0 之前的版本升级不兼容**：先关闭旧客户端，等任务结束，用旧版本执行 `cosmos shutdown`，逐台备份完整 `COSMOS_HOME`。请同时升级桌面、CLI 和远端 Host。协议 v4 与日志格式 v2 不兼容旧版本，不读取、迁移或删除旧会话。如需查看旧记录，请用旧版和单独的资料副本。
 
 ## 第一次运行
+
+### Linux 桌面安装
+
+解压 **x86-64 GNU** 包，在解压目录运行 `bash install.sh`，然后从应用菜单启动 **Cosmos**。两个程序安装在 `~/.local/lib/io.github.kenwaytis.Cosmos/`，启动器和 hicolor 图标安装到 `$XDG_DATA_HOME`（默认 `~/.local/share`），不改动 `PATH` 中已有的 CLI。也可以不安装，直接运行 `./cosmos-desktop`。
+
+结束任务并关闭桌面端后，在新版解压目录重复运行安装命令即可更新程序和图标。应用内更新只替换配套程序，保留启动器。运行 `bash install.sh uninstall` 卸载，用户数据保留。多用户共享时用 `sudo bash install.sh --system` 安装或升级到 `/usr/local`，用 `sudo bash install.sh --system uninstall` 卸载。两种范围选一种即可。若曾手工创建入口，请核对旧快捷方式，必要时重新固定 Cosmos。
+
+### 通用准备
 
 [下载稳定版](https://github.com/kenwaytis/cosmos/releases/latest) · [SHA256 校验值](https://github.com/kenwaytis/cosmos/releases/latest/download/SHA256SUMS) · [平台和安装包](../README.zh.md#下载)
 
