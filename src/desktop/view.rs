@@ -84,7 +84,7 @@ use gpui_kit_assets::IconName as I;
 
 const DEFAULT_LEFT_WIDTH: f32 = 266.;
 const PAGE_INSET: f32 = 12.;
-const TOOLS_INSET: f32 = 5.;
+const TOOLS_PADDING: f32 = 16.;
 const PAGE_RADIUS: f32 = 20.;
 
 #[path = "cosmos_view.rs"]

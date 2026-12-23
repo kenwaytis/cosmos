@@ -245,7 +245,7 @@ impl Desk {
                         .child(div().truncate().child(tr(title)))
                 }),
             );
-        let inset = TOOLS_INSET + 11.;
+        let inset = TOOLS_PADDING;
         let body = if !project {
             self.personal_panel(width - px(inset + 16.), cx)
         } else if self.tools.root.is_none() {

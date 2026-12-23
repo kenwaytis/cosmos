@@ -18,6 +18,16 @@ pub(crate) struct SidebarResize {
     start_width: Pixels,
 }
 
+impl Side {
+    // Offset from the page into the panel, then hit width. Never cover the transcript.
+    fn grip(self) -> (Pixels, Pixels) {
+        match self {
+            Self::Left => (px(0.), px(12.)),
+            Self::Right => (px(3.), px(8.)),
+        }
+    }
+}
+
 impl SidebarResize {
     fn width(self, x: Pixels, limit: Pixels) -> Pixels {
         let delta = match self.side {
@@ -89,13 +99,17 @@ impl Desk {
             Side::Left => "sidebar-resize",
             Side::Right => "tools-resize",
         };
-        // Keep the whole gutter draggable; only the short grip is painted.
-        let handle = row().absolute().top_0().h_full().justify_center();
+        let (gap, hit_width) = side.grip();
+        let offset = width - gap - hit_width;
+        let handle = row()
+            .absolute()
+            .top_0()
+            .h_full()
+            .w(hit_width)
+            .justify_center();
         let handle = match side {
-            Side::Left => handle.left(width - px(10.)).w(px(12.)),
-            Side::Right => handle
-                .right(width - px(TOOLS_INSET))
-                .w(px(PAGE_INSET + TOOLS_INSET)),
+            Side::Left => handle.left(offset),
+            Side::Right => handle.right(offset),
         };
         handle
             .id(id)
@@ -225,6 +239,16 @@ mod tests {
         assert_eq!(small.page, px(366.));
         assert_eq!(Layout::new(px(390.), &prefs, true).right, Some(px(390.)));
         assert!(Layout::new(px(1190.), &prefs, false).left.is_some());
+    }
+
+    #[test]
+    fn grips_stay_in_panel_padding_and_clear_the_chat_scrollbar() {
+        for (side, padding) in [(Side::Left, 14.), (Side::Right, super::TOOLS_PADDING)] {
+            let (gap, width) = side.grip();
+            assert!(gap >= px(0.) && width >= px(8.));
+            assert!(gap + width <= px(padding));
+        }
+        assert!(Side::Right.grip().0 >= px(3.));
     }
 
     #[test]

@@ -1366,7 +1366,7 @@ impl Render for Desk {
                         .when(conversation::chat::gutter(width) >= px(52.), |d| {
                             d.child(self.navigation(cx))
                         })
-                        .child(Scrollbar::vertical(&self.list).mode(ScrollbarMode::Scrolling))
+                        .child(Scrollbar::vertical(&self.list).mode(ScrollbarMode::Hover))
                         .on_children_prepainted(move |_, window, _| {
                             // GPUI drops all height hints on first layout and width changes.
                             if timeline.viewport_bounds().size.width != old_width {
