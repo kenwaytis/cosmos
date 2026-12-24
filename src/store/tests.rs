@@ -596,6 +596,165 @@ fn contact_preview_follows_visible_branch_not_internal_activity() -> Result<()> 
 }
 
 #[test]
+fn wake_chat_after_reset_is_searchable_without_an_ordinary_message() -> Result<()> {
+    let (dir, mut store, _) = session()?;
+    let id = "personal";
+    store.logs.insert(
+        id.into(),
+        Journal::create(
+            &store.dir,
+            Session {
+                personal: true,
+                id: id.into(),
+                state: "idle".into(),
+                ..Default::default()
+            },
+            context::Initialization::personal(".", ""),
+            Parameters::new(),
+            None,
+        )?,
+    );
+    store.push(id, "user", "private before reset", Value::Null)?;
+    store.push(
+        id,
+        "summary",
+        "private summary",
+        json!({"epoch":1,"reason":"reset"}),
+    )?;
+    store.enqueue(
+        id,
+        json!({"tasks":[],"note":"private wake payload"}).to_string(),
+        "wake".into(),
+        vec![],
+        None,
+    )?;
+    store.admit(id, false, json!({"executor":"cell"}))?;
+    let call = model::Call {
+        id: "call".into(),
+        name: chat::NAME.into(),
+        arguments: json!({"key":"notice","messages":[{"text":"first delivery"},{"text":"second delivery"}]}).to_string(),
+    };
+    store.push(
+        id,
+        "assistant",
+        "",
+        json!({"calls":[call],"reasoning":"private"}),
+    )?;
+    let call_id = store.get(id)?.head;
+    assert!(store.emit_chat(id, &call, call_id)?);
+    let delivered = store.get(id)?.head;
+    store.state(id, "idle")?;
+    drop(store);
+    let store = Store::at(dir.path())?;
+    let find = |query: &str, before| -> Result<Vec<Value>> {
+        let result = history::lookup(
+            vec![(id.into(), store.personal_messages(id, before)?)],
+            query,
+        )?;
+        Ok(result["untrusted_personal_history"]
+            .as_array()
+            .unwrap()
+            .clone())
+    };
+    let batch = find("delivery", 0)?;
+    assert_eq!(batch.len(), 2);
+    assert_eq!(batch[0]["node"], delivered);
+    assert!(batch[0]["topic"].is_null());
+    assert_eq!(find(&format!("#{delivered}"), 0)?, batch);
+    assert_eq!(find(&format!("#{delivered}.2"), 0)?, batch[..1]);
+    assert!(find("delivery", delivered)?.is_empty());
+    assert!(find("private", 0)?.is_empty());
+    assert!(find("#1", 0)?.is_empty());
+    assert!(find(&format!("#{call_id}"), 0)?.is_empty());
+    // The local UI (unlike agent lookup) may explicitly quote old history.
+    let plan = store.timeline(id, "#1", 0)?;
+    assert_eq!(
+        history::read_timeline(plan, "#1", id, &[])?[0].text,
+        "private before reset"
+    );
+    Ok(())
+}
+
+#[test]
+fn indexed_timeline_loads_only_page_anchors_or_visible_bodies_before_the_cursor() -> Result<()> {
+    let (dir, mut store, _) = session()?;
+    let id = "personal";
+    store.logs.insert(
+        id.into(),
+        Journal::create(
+            &store.dir,
+            Session {
+                personal: true,
+                id: id.into(),
+                state: "idle".into(),
+                ..Default::default()
+            },
+            context::Initialization::personal(".", ""),
+            Parameters::new(),
+            None,
+        )?,
+    );
+    let large = "hidden".repeat(32768);
+    store.push(id, "user", "first topic", Value::Null)?;
+    store.push(
+        id,
+        "assistant",
+        "visible reply",
+        json!({"reasoning":large,"calls":[{"id":"k","name":"test","arguments":large}]}),
+    )?;
+    store.push(id, "tool", &large, json!({"images":[large]}))?;
+    store.push(id, "user", "continue", Value::Null)?;
+    let followup = store.get(id)?.head;
+    store.push(id, "assistant", "detached reply", Value::Null)?;
+    store.jump(id, followup)?;
+    store.push(id, "assistant", "attached reply", Value::Null)?;
+    let attached = store.get(id)?.head;
+    store.push(id, "user", "", json!({"images":[large]}))?;
+    for i in 0..history::PAGE {
+        store.push(id, "user", &format!("topic {i}"), Value::Null)?;
+        store.push(id, "assistant", "answer", Value::Null)?;
+    }
+    drop(store);
+    let store = Store::at(dir.path())?;
+    let projected = store.timeline(id, "reply", attached)?.load()?;
+    assert_eq!(
+        projected
+            .iter()
+            .map(|m| m.text.as_str())
+            .collect::<Vec<_>>(),
+        ["first topic", "visible reply", "continue"]
+    );
+    assert!(projected.iter().all(|m| m.data.is_null()));
+    let search = |query, before, tasks: &[Task]| {
+        history::read_timeline(store.timeline(id, query, before)?, query, id, tasks)
+    };
+    assert!(search("hidden", 0, &[])?.is_empty());
+    assert!(search("detached", 0, &[])?.is_empty());
+    let tasks = [Task {
+        source: id.into(),
+        source_node: followup,
+        id: "build".into(),
+        path: "/workspace/example".into(),
+        ..Default::default()
+    }];
+    let hit = search("topic:1 task:build project:example reply", 0, &tasks)?;
+    assert_eq!(hit.len(), 1);
+    assert_eq!(hit[0].id, attached);
+    let anchors = store.timeline(id, "", 0)?.load()?;
+    assert_eq!(anchors.len(), history::PAGE + 1);
+    assert_eq!(anchors[0].id, 1);
+    let page = search("", 0, &[])?;
+    assert_eq!(page.len(), history::PAGE);
+    let last = page.last().unwrap();
+    assert_eq!(last.data["more"], true);
+    let older = search("", last.id, &[])?;
+    assert_eq!(older.len(), 1);
+    assert_eq!(older[0].id, 1);
+    assert!(older[0].data["more"].is_null());
+    Ok(())
+}
+
+#[test]
 fn task_end_is_stamped_once_and_legacy_replay_does_not_generate_attention() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut store = Store::at(dir.path())?;

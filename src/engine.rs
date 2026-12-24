@@ -422,29 +422,20 @@ impl Engine {
                         query.len() <= 1024 && s.personal && continuity::main(&id),
                         "Main conversation required"
                     );
-                    (
-                        st.store.history(&id, 0)?,
+                    let tasks = if history::needs_tasks(&query) {
                         st.store
                             .tasks()
                             .filter(|t| t.source == id)
                             .cloned()
-                            .collect::<Vec<_>>(),
-                        s.branch,
-                    )
+                            .collect()
+                    } else {
+                        vec![]
+                    };
+                    (st.store.timeline(&id, &query, before)?, tasks, s.branch)
                 };
                 let owner = id.clone();
-                let entries = tokio::task::spawn_blocking(move || -> Result<_> {
-                    let rows = plan.load(|e| {
-                        if e.kind != "tool" || e.data["name"] != chat::NAME {
-                            e.data = Value::Null;
-                            if !matches!(e.kind.as_str(), "user" | "assistant") {
-                                e.text = String::new();
-                            }
-                        }
-                    })?;
-                    Ok(history::search_with_tasks(
-                        &rows, &query, before, &owner, &tasks,
-                    ))
+                let entries = tokio::task::spawn_blocking(move || {
+                    history::read_timeline(plan, &query, &owner, &tasks)
                 })
                 .await??;
                 ensure!(

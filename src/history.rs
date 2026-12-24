@@ -6,20 +6,16 @@ use chrono::{DateTime, Local};
 use serde_json::json;
 use std::collections::HashMap;
 
-const PAGE: usize = 24;
+pub(crate) const PAGE: usize = 24;
 
 pub(crate) fn lookup(
-    plans: Vec<(String, crate::store::ReadPlan)>,
+    plans: Vec<(String, crate::store::HistoryPlan)>,
     query: &str,
 ) -> crate::Result<serde_json::Value> {
     let mut hits = vec![];
     let mut more = false;
     for (session, plan) in plans {
-        let entries = plan.load(|e| {
-            if e.kind != "tool" {
-                e.data = serde_json::Value::Null;
-            }
-        })?;
+        let entries = plan.load()?;
         for e in search(&entries, query, 0) {
             more |= e.data["more"] == true;
             hits.push(json!({"session": session, "node":e.id, "at_ms":e.at,
@@ -45,9 +41,9 @@ pub(crate) fn lookup(
 // A conservative boundary: an independent request gets its own anchor. Only
 // explicit short continuations close in time reuse the earlier topic. An anchor
 // is always a real message id, never a synthetic session or a journal edit.
-fn continuation(previous: &Entry, next: &Entry) -> bool {
-    if previous.at <= 0
-        || !(0..=30 * 60_000).contains(&next.at.saturating_sub(previous.at))
+pub(crate) fn continuation(previous_at: i64, next: &Entry) -> bool {
+    if previous_at <= 0
+        || !(0..=30 * 60_000).contains(&next.at.saturating_sub(previous_at))
         || next.text.len() > 120
     {
         return false;
@@ -131,7 +127,7 @@ impl<'a> Query<'a> {
             return false;
         }
         self.filters.iter().all(|&(field, value)| match field {
-            "topic" => value.parse() == Ok(topic),
+            "topic" => topic > 0 && value.parse() == Ok(topic),
             "message" => value.parse() == Ok(e.id),
             "date" => DateTime::from_timestamp_millis(e.at)
                 .filter(|_| e.at > 0)
@@ -167,7 +163,7 @@ impl<'a> Query<'a> {
     }
 }
 
-fn starts_span(e: &Entry, first: bool) -> bool {
+pub(crate) fn starts_span(e: &Entry, first: bool) -> bool {
     e.kind == "user" || (first && e.kind == "assistant" && !e.text.trim().is_empty())
 }
 
@@ -178,7 +174,7 @@ pub fn revision(data: &crate::Snapshot, query: &str, before: i64) -> (i64, Vec<i
     if before > 0 {
         entries = &entries[..entries.partition_point(|e| e.id < before)];
     }
-    if query.is_empty() {
+    if query.trim().is_empty() {
         // Legacy histories can begin with an assistant-only anchor.
         let Some(first) = entries.iter().find(|e| starts_span(e, true)) else {
             return (0, vec![]);
@@ -189,12 +185,19 @@ pub fn revision(data: &crate::Snapshot, query: &str, before: i64) -> (i64, Vec<i
             .filter(|e| starts_span(e, e.id == first.id));
         let mut anchor = seeds.next().unwrap_or(first);
         for previous in seeds {
-            if !continuation(previous, anchor) {
-                break;
+            if !anchor.text.trim().is_empty() && !continuation(previous.at, anchor) {
+                return (anchor.id, vec![]);
             }
             anchor = previous;
         }
-        return (anchor.id, vec![]);
+        return (
+            if anchor.text.trim().is_empty() {
+                0
+            } else {
+                anchor.id
+            },
+            vec![],
+        );
     }
     let last = entries
         .iter()
@@ -235,6 +238,38 @@ pub fn search_with_tasks(
     source: &str,
     tasks: &[Task],
 ) -> Vec<Entry> {
+    search_rows(entries, query, before, source, tasks, false)
+}
+
+pub(crate) fn needs_tasks(query: &str) -> bool {
+    Query::parse(&query.to_lowercase()).needs_tasks()
+}
+
+pub(crate) fn read_timeline(
+    plan: crate::store::HistoryPlan,
+    query: &str,
+    source: &str,
+    tasks: &[Task],
+) -> crate::Result<Vec<Entry>> {
+    let rows = plan.load()?;
+    Ok(search_rows(
+        &rows,
+        query,
+        0,
+        source,
+        tasks,
+        query.trim().is_empty(),
+    ))
+}
+
+fn search_rows(
+    entries: &[Entry],
+    query: &str,
+    before: i64,
+    source: &str,
+    tasks: &[Task],
+    indexed_anchors: bool,
+) -> Vec<Entry> {
     let query = query.trim().to_lowercase();
     let q = Query::parse(&query);
     let mut by_node: HashMap<i64, Vec<&Task>> = HashMap::new();
@@ -244,8 +279,8 @@ pub fn search_with_tasks(
     {
         by_node.entry(task.source_node).or_default().push(task);
     }
-    // Each span starts with its user input. Ignore non-message entries before
-    // the first input, but still allow old assistant-only histories to be read.
+    // Each ordinary span starts with its user input, or with the first
+    // assistant body in an older assistant-only history.
     let entries = if before > 0 {
         &entries[..entries.partition_point(|e| e.id < before)]
     } else {
@@ -253,21 +288,32 @@ pub fn search_with_tasks(
     };
     let mut spans = vec![];
     let mut topic = 0;
-    let mut previous = None;
+    let mut previous: Option<&Entry> = None;
     for (i, e) in entries.iter().enumerate() {
-        if starts_span(e, spans.is_empty()) {
-            if !previous.is_some_and(|p| continuation(p, e)) {
+        if indexed_anchors || starts_span(e, spans.is_empty()) {
+            if indexed_anchors || !previous.is_some_and(|p| continuation(p.at, e)) {
                 topic = e.id;
             }
             spans.push((i, topic));
             previous = Some(e);
         }
     }
+    // A wake can deliver chat before any ordinary message (especially after
+    // a reset). Search those validated batches without inventing a topic or
+    // inheriting task associations from a hidden ancestor.
+    if !entries.is_empty() && !query.is_empty() && spans.first().is_none_or(|&(start, _)| start > 0)
+    {
+        spans.insert(0, (0, 0));
+    }
     let mut out: Vec<Entry> = vec![];
     let mut end = entries.len();
     for (start, topic) in spans.into_iter().rev() {
         let seed = &entries[start];
-        let tasks = by_node.get(&seed.id).map(Vec::as_slice).unwrap_or_default();
+        let tasks = by_node
+            .get(&seed.id)
+            .filter(|_| topic > 0)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
         let span = &entries[start..end];
         end = start;
         let rows = if query.is_empty() {
@@ -309,7 +355,7 @@ pub fn search_with_tasks(
                     } else {
                         format!("…{snippet}")
                     },
-                    data: json!({"topic_id":topic,"ordinal":ordinal,"offset":offset}),
+                    data: json!({"topic_id":(topic > 0).then_some(topic),"ordinal":ordinal,"offset":offset}),
                     ..Default::default()
                 });
                 true
@@ -375,6 +421,7 @@ mod tests {
             message(4, "user", "new"),
             message(5, "user", "ok"),
             message(6, "tool", "result"),
+            message(7, "user", ""),
         ] {
             data.entries.push(e);
             for before in [0, 1, 4] {

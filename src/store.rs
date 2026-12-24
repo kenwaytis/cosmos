@@ -1,8 +1,10 @@
 //! One Host writer (daemon.lock + Engine's admission mutex). Each newline commits
 //! one transition, including all its nodes. No payload cache or second source of truth.
+mod history_index;
 mod tasks;
 use crate::context::Initialization;
 use crate::*;
+pub(crate) use history_index::HistoryPlan;
 use serde_json::json;
 use std::{
     collections::BTreeMap,
@@ -83,6 +85,7 @@ struct Index {
     reset: bool,
     // Last visible personal message along this branch. Never persisted.
     message: i64,
+    history: history_index::HistoryIndex,
     text_bytes: usize,
     handoff_bytes: usize,
     at: i64,
@@ -339,6 +342,11 @@ impl Journal {
                         self.personal_digests.clear();
                     }
                     let group = chat::group(&e);
+                    let history = if s.personal {
+                        history_index::HistoryIndex::append(&self.nodes, &e, group.is_some())
+                    } else {
+                        history_index::HistoryIndex::default()
+                    };
                     let message = if !s.personal || reset {
                         0
                     } else if group.is_some()
@@ -389,6 +397,7 @@ impl Journal {
                         handoff_bytes,
                         reset,
                         message,
+                        history,
                         text_bytes: e.text.len(),
                         at: e.at,
                         parent: e.parent,
@@ -1468,27 +1477,6 @@ impl Store {
             "Conversation changed; retry search"
         );
         Ok(())
-    }
-    /// Walk only committed personal message owners on this branch. The message
-    /// chain stops at a privacy reset; tool output, queues and context deltas
-    /// never enter the plan. Chat receipts are validated again when decoded.
-    pub(crate) fn personal_messages(&self, id: &str, before: i64) -> Result<ReadPlan> {
-        let l = self.log(id)?;
-        ensure!(l.session.personal, "Personal conversation required");
-        let mut ids = vec![];
-        let mut head = l.session.head;
-        while head > 0 {
-            let message = l.node(head).message;
-            if message == 0 {
-                break;
-            }
-            if before == 0 || message < before {
-                ids.push(message);
-            }
-            head = l.node(message).parent;
-        }
-        ids.reverse();
-        Ok(l.plan(ids))
     }
     pub fn history(&self, id: &str, after: i64) -> Result<ReadPlan> {
         let l = self.log(id)?;
