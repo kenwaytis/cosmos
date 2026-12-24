@@ -260,7 +260,11 @@ impl Workspace {
                 "Expected workspace file"
             );
             if name == "read"
-                && let Some(url) = image_url(&path)?
+                && let Some(url) = tokio::task::spawn_blocking({
+                    let path = path.clone();
+                    move || image_url(&path)
+                })
+                .await??
             {
                 ensure!(self.vision, "Select a model with image input");
                 return Ok((format!("Image: {file}"), Some(url)));
@@ -354,9 +358,10 @@ pub(super) async fn run(
     let mut pressure = 0;
     let mut summaries = 0;
     input(ctx, &mut fork, task.into())?;
-    for _ in 0..64 {
+    const MAX_ROUNDS: usize = 64;
+    for round in 1..=MAX_ROUNDS {
         ensure!(!ctx.cancel.is_cancelled(), "cancelled");
-        while let Some(text) = ctx.message() {
+        for text in ctx.take_inbox(round == MAX_ROUNDS)? {
             input(ctx, &mut fork, text)?;
         }
         let plan = context::project(&fork, &model, &root, &defs, false, pressure)?;

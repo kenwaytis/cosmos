@@ -1223,6 +1223,13 @@ impl Engine {
                     s.queued > 0 && !st.runs.contains_key(&id),
                     "no paused queue to resume"
                 );
+                // An installed native driver may not have published its catalog
+                // yet. Keep the queue paused rather than starting a failing worker.
+                if let Err(e) = st.bound_choice(&s)
+                    && e.is::<runtime::CatalogNotReady>()
+                {
+                    return Err(e);
+                }
                 st.store.state(&id, "running")?;
                 self.spawn_worker(&mut st, &id);
             }
@@ -1646,8 +1653,13 @@ impl Engine {
                     }
                     Err(e) => {
                         st.runs.remove(&id);
-                        let _ = st.store.finish(&id, "failed", delivery.take());
-                        eprintln!("queue: {e}");
+                        if e.is::<runtime::CatalogNotReady>() {
+                            let _ = st.store.finish(&id, "stopped", delivery.take());
+                            let _ = st.store.push(&id, "notice", &e.to_string(), Value::Null);
+                        } else {
+                            let _ = st.store.finish(&id, "failed", delivery.take());
+                            eprintln!("queue: {e}");
+                        }
                         return;
                     }
                 }

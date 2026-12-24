@@ -55,6 +55,7 @@ pub(super) struct Driver {
     path: PathBuf,
     version: String,
     models: Vec<Capability>,
+    catalog_ready: bool,
     status: String,
 }
 #[derive(Clone)]
@@ -355,10 +356,12 @@ impl Driver {
                 String::new()
             },
             models: vec![],
+            catalog_ready: false,
             status: status.into(),
         }
     }
     async fn detect(&mut self) {
+        self.catalog_ready = false;
         let mut first = None;
         for candidate in self.sources.clone() {
             if !self.config.accepts(&candidate) {
@@ -369,6 +372,7 @@ impl Driver {
             self.version.clear();
             match timeout(Duration::from_secs(20), self.probe(true)).await {
                 Ok(Ok(())) => {
+                    self.catalog_ready = true;
                     self.status = format!(
                         "Protocol OK · {} models · {}",
                         self.models.len(),
@@ -709,9 +713,75 @@ impl Turn {
         }
     }
 }
+#[derive(Debug)]
+pub(super) struct CatalogNotReady(Adapter);
+
+impl std::fmt::Display for CatalogNotReady {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} model catalog not ready; refresh agent discovery before resuming",
+            self.0.name()
+        )
+    }
+}
+impl std::error::Error for CatalogNotReady {}
+
+impl Driver {
+    fn check_bound_catalog(&self, choice: &delegation::Choice) -> Result<()> {
+        if self.kind == Cell {
+            return Ok(());
+        }
+        let model = choice.model.strip_prefix(&self.kind.route(""));
+        ensure!(
+            choice.agent == self.kind.id()
+                && choice.route == choice.model
+                && model.is_some_and(|id| !id.starts_with('-')
+                    && !id.chars().any(char::is_control)
+                    && id.len() <= 256),
+            "Invalid native delegation route"
+        );
+        ensure!(
+            !self.path.as_os_str().is_empty(),
+            "{} is not installed or its selected source is unavailable",
+            self.kind.name()
+        );
+        let concrete = model.is_some_and(|id| !id.is_empty());
+        ensure!(
+            choice
+                .effort
+                .as_deref()
+                .is_none_or(|effort| concrete && !matches!(effort, "" | "auto")),
+            "Unsupported delegation effort"
+        );
+        if concrete && !self.catalog_ready {
+            return Err(CatalogNotReady(self.kind).into());
+        }
+        Ok(())
+    }
+}
+
 impl State {
+    pub(super) fn bound_choice(&self, session: &Session) -> Result<Option<&delegation::Choice>> {
+        let choice = self
+            .store
+            .next_pending(&session.id)?
+            .and_then(|p| p.delegation.as_deref());
+        if let Some(choice) = choice {
+            ensure!(
+                choice.model == session.model,
+                "Delegation model changed before execution"
+            );
+            self.registry
+                .resolve(&choice.model)
+                .check_bound_catalog(choice)?;
+        }
+        Ok(choice)
+    }
+
     pub(super) fn selection(&self, providers: &providers::Providers, id: &str) -> Result<Turn> {
         let mut session = self.store.get(id)?;
+        let choice = self.bound_choice(&session)?;
         let driver = self.registry.resolve(&session.model);
         let (catalog, _, agents) = self.registry.catalog(providers, &self.config);
         if session.follow_personal
@@ -719,16 +789,8 @@ impl State {
         {
             c.validate(&agents, &catalog)?;
         }
-        if let Some(choice) = self
-            .store
-            .next_pending(id)?
-            .and_then(|p| p.delegation.as_ref())
-        {
+        if let Some(choice) = choice {
             choice.validate(&agents, &catalog)?;
-            ensure!(
-                choice.model == session.model,
-                "Delegation model changed before execution"
-            );
         }
         let mut capability = catalog
             .metadata
@@ -749,6 +811,12 @@ impl State {
             );
         }
         self.store.parameters(&mut session, &capability)?;
+        if let Some(effort) = choice.and_then(|c| c.effort.as_ref()) {
+            // Validation above guarantees this exact level is still supported.
+            // Durable delegation wins over later session parameter edits.
+            session.effort.clone_from(effort);
+            session.custom_parameters = true;
+        }
         let cursor = self.store.cursor(id, driver.kind.id())?;
         Ok(Turn {
             personal_digest: self.store.personal_digest(id, driver.kind.id())?,

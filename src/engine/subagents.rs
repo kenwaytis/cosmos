@@ -37,6 +37,29 @@ impl Job {
     fn running(&self) -> bool {
         self.summary.state == "running"
     }
+    fn enqueue_message(&mut self, text: &str) -> Result<()> {
+        ensure!(
+            self.running() && !self.sealed && !self.cancel.is_cancelled(),
+            "Child already closed"
+        );
+        ensure!(
+            !text.trim().is_empty() && text.len() <= 32768 && self.inbox.len() < 32,
+            "Invalid or full inbox"
+        );
+        self.inbox.push_back(text.to_owned());
+        Ok(())
+    }
+    fn take_inbox(&mut self, last_round: bool) -> VecDeque<String> {
+        // Caller holds the same lock as send_agent_message. Messages accepted
+        // before this boundary go into the last request, never after it.
+        self.sealed |= last_round;
+        std::mem::take(&mut self.inbox)
+    }
+    fn final_message(&mut self) -> Option<String> {
+        let next = self.inbox.pop_front();
+        self.sealed |= next.is_none();
+        next
+    }
     fn result(&mut self, offset: Option<usize>) -> Value {
         let mut v = json!({"id":self.summary.id,"state":self.summary.state});
         if !self.running() && (!self.delivered || offset.is_some()) {
@@ -122,15 +145,14 @@ impl Context {
             st.rev += 1;
         }
     }
-    fn message(&self) -> Option<String> {
-        self.job(&mut self.engine.lock())?.inbox.pop_front()
+    fn take_inbox(&self, last_round: bool) -> Result<VecDeque<String>> {
+        Ok(self
+            .job(&mut self.engine.lock())
+            .context("Child closed")?
+            .take_inbox(last_round))
     }
     fn final_message(&self) -> Option<String> {
-        let mut st = self.engine.lock();
-        let j = self.job(&mut st)?;
-        let next = j.inbox.pop_front();
-        j.sealed = next.is_none();
-        next
+        self.job(&mut self.engine.lock())?.final_message()
     }
     fn finish(&self, outcome: Result<String>) {
         let mut st = self.engine.lock();
@@ -440,16 +462,8 @@ impl Engine {
                 if name == "close_agent" {
                     j.cancel.cancel();
                 } else {
-                    ensure!(
-                        j.running() && !j.sealed && !j.cancel.is_cancelled(),
-                        "Child already closed"
-                    );
                     let text = args["message"].as_str().context("Missing message")?;
-                    ensure!(
-                        !text.trim().is_empty() && text.len() <= 32768 && j.inbox.len() < 32,
-                        "Invalid or full inbox"
-                    );
-                    j.inbox.push_back(text.to_owned());
+                    j.enqueue_message(text)?;
                 }
                 Ok(json!({"id":id,"accepted":true}).to_string())
             }
@@ -549,6 +563,35 @@ impl Scope {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn last_model_round_drains_and_seals_inbox() -> Result<()> {
+        let mut job = Job {
+            summary: Summary {
+                state: "running".into(),
+                ..Default::default()
+            },
+            key: String::new(),
+            signature: String::new(),
+            cancel: CancellationToken::new(),
+            trace: journal::Trace {
+                file: tempfile::tempfile()?,
+                count: 0,
+            },
+            live: Live::default(),
+            inbox: VecDeque::new(),
+            sealed: false,
+            delivered: false,
+            result: String::new(),
+        };
+        job.enqueue_message("penultimate")?;
+        assert_eq!(job.take_inbox(false), ["penultimate"]);
+        job.enqueue_message("first")?;
+        job.enqueue_message("second")?;
+        assert_eq!(job.take_inbox(true), ["first", "second"]);
+        assert!(job.enqueue_message("too late").is_err());
+        assert!(job.final_message().is_none(), "retain the final answer");
+        Ok(())
+    }
     #[test]
     fn forks_strip_provider_state_attachments_credentials_and_personal_output() {
         let message = |kind: &str, text: &str| Entry {
