@@ -1,19 +1,21 @@
-# Image previews, Custom mode file links and a new Cosmos icon
+# Parallel Cell subagents, draft autosave and clearer session status
 
-**Cosmos 0.11.5**
+**Cosmos 0.11.6**
 
-- Image attachments now appear as a horizontal strip of thumbnails before and after sending. Click to enlarge. Hover over a draft thumbnail to remove it or manage delegation where available. File previews require the original file to remain accessible and unchanged.
-- Relative file links in Custom mode now use the same working directory as the tools that created the files. Windows also handles local drive paths more reliably when opening files in their default apps.
-- Cosmos now uses a black icon with transparent rounded corners across light and dark themes. The Agent sidebar card also adapts to the active theme.
+- Cell can delegate independent tasks to temporary subagents in parallel and collect their results automatically. Set concurrency limits and follow subagent activity in the desktop app.
+- Desktop drafts now save in the background. Closing the window flushes pending changes, and unsent project messages no longer block update restarts.
+- Sidebar waves distinguish running sessions from questions waiting for your reply. Status marks stay visible on hover, and animations respect reduced motion.
+- Long conversations now use indexed timeline pages. Cosmos also skips redundant idle checks and limits how much tool output is loaded at once.
 
 ## 中文
 
-**Cosmos 0.11.5：恢复图片预览，修复 Custom 模式文件链接，更新应用图标**
+**Cosmos 0.11.6：Cell 子代理并行协作、草稿自动保存与侧栏状态提示**
 
-- 发送前后，图片附件都以缩略图从左到右排列。点击可放大，悬停在草稿缩略图上可移除图片，支持委派的会话还可调整授权。文件预览需要原件仍可访问且未被修改。
-- 修复 Custom 模式下点击生成文件的相对路径却找不到文件的问题。桌面端现在与生成文件的工具使用相同的工作目录，并改善了 Windows 默认应用打开本地文件的兼容性。
-- 深浅主题统一使用黑底、圆角外透明的新版 Cosmos 图标。侧栏 Agent 卡片也会适配当前主题。
+- Cell 可将独立任务分派给临时子代理并行处理，并自动收集结果。你可以在桌面端设置并发上限、查看子代理的工作进度。
+- 桌面端在后台自动保存草稿，关闭窗口时会写入尚未保存的修改。项目中有未发送的消息时，也能正常重启以完成更新。
+- 侧栏用不同的波浪效果区分正在运行和等待你回答的会话。鼠标悬停时仍可看到状态标记，动画也会遵循减少动态效果的设置。
+- 长对话改用索引分页加载，空闲时会跳过重复检查，工具输出也会限制单次加载量。
 
 Packages are unsigned; macOS is not notarized. 安装包未签名，macOS 版本未经公证。
 
-[Quick start](https://github.com/kenwaytis/cosmos/blob/v0.11.5/README.md#quick-start) · [中文使用指南](https://github.com/kenwaytis/cosmos/blob/v0.11.5/docs/guide.zh.md)
+[Quick start](https://github.com/kenwaytis/cosmos/blob/v0.11.6/README.md#quick-start) · [中文使用指南](https://github.com/kenwaytis/cosmos/blob/v0.11.6/docs/guide.zh.md)
