@@ -329,13 +329,13 @@ impl Profile {
     }
 }
 
-pub(crate) fn file(id: &str) -> PathBuf {
+fn file(id: &str) -> PathBuf {
     home().join(format!(
         "continuity-{}.json",
         context::fingerprint(id).replace('/', "_")
     ))
 }
-pub(crate) fn read<T: serde::de::DeserializeOwned + Default>(path: &std::path::Path) -> Result<T> {
+fn read<T: serde::de::DeserializeOwned + Default>(path: &std::path::Path) -> Result<T> {
     match fs::read(path) {
         Ok(b) => Ok(serde_json::from_slice(&b)?),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),

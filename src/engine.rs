@@ -87,6 +87,7 @@ struct State {
     workspaces: workspaces::Registry,
     projections: HashMap<String, (ProjectionKey, Option<metrics::ContextMetrics>)>,
     config_epoch: u64,
+    idle_assessment: epochs::IdleAssessment,
     store: Store,
     config: Config,
     runs: HashMap<String, Run>,
@@ -146,6 +147,13 @@ fn workspace_image(session: &Session, path: &str) -> Result<String> {
     let file = tools::file_path(session, path).canonicalize()?;
     ensure!(file.starts_with(&root), "Image outside workspace");
     image_url(&file)?.context("Invalid image")
+}
+async fn probe_tool_image(session: &Session, file: String) -> Result<Option<(String, String)>> {
+    let session = session.clone();
+    tokio::task::spawn_blocking(move || {
+        Ok(image_url(&tools::file_path(&session, &file))?.map(|url| (file, url)))
+    })
+    .await?
 }
 // The transport has already authenticated and bound the offer to a session.
 // Reject nested requests and local authority even on this internal entry point.
@@ -300,6 +308,7 @@ impl Engine {
                 workspaces: workspaces::Registry::load()?,
                 projections: HashMap::new(),
                 config_epoch: 0,
+                idle_assessment: Default::default(),
                 directory_revision: uuid::Uuid::new_v4().to_string(),
                 store: Store::open()?,
                 config,
@@ -2159,16 +2168,22 @@ impl Engine {
                 Ok(args) if matches!(call.name.as_str(), "web_search" | "web_fetch") => {
                     web::run(&self.providers, call.name == "web_search", &args, cancel).await
                 }
-                Ok(ref args)
-                    if call.name == "read"
-                        && let Some(file) = args["path"].as_str()
-                        && let Ok(Some(url)) = image_url(&tools::file_path(s, file)) =>
-                {
-                    if model::vision(m) {
-                        images.push(url);
-                        Ok(format!("Image: {file}"))
-                    } else {
-                        Err(anyhow::anyhow!("Select a model with image input"))
+                Ok(args) if call.name == "read" => {
+                    let probe = match args["path"].as_str() {
+                        Some(file) => probe_tool_image(s, file.to_owned()).await,
+                        None => Ok(None),
+                    };
+                    match probe {
+                        Ok(Some((file, url))) if model::vision(m) => {
+                            images.push(url);
+                            Ok(format!("Image: {file}"))
+                        }
+                        Ok(Some(_)) => Err(anyhow::anyhow!("Select a model with image input")),
+                        Ok(None) => {
+                            tools::execute(cfg, s, &call.name, args, cancel, progress).await
+                        }
+                        // Report probe errors alongside other tool results, not as turn failures.
+                        Err(err) => Err(err),
                     }
                 }
                 Ok(args) => tools::execute(cfg, s, &call.name, args, cancel, progress).await,
@@ -2198,6 +2213,32 @@ impl Engine {
         }
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn tool_image_probe_preserves_image_size_error_and_text_fallback() -> Result<()> {
+    use std::io::Write;
+    let dir = tempfile::tempdir()?;
+    let s = Session {
+        path: dir.path().display().to_string(),
+        ..Default::default()
+    };
+    fs::write(dir.path().join("plain.txt"), "plain text")?;
+    assert!(probe_tool_image(&s, "plain.txt".into()).await?.is_none());
+    assert!(probe_tool_image(&s, "missing".into()).await?.is_none());
+
+    let mut image = fs::File::create(dir.path().join("image.png"))?;
+    image.write_all(b"\x89PNG\r\n\x1a\n")?;
+    let (file, url) = probe_tool_image(&s, "image.png".into())
+        .await?
+        .context("expected an image")?;
+    assert_eq!(file, "image.png");
+    assert_eq!(url, "data:image/png;base64,iVBORw0KGgo=");
+
+    image.set_len(8 * 1024 * 1024 + 1)?;
+    let error = probe_tool_image(&s, "image.png".into()).await.unwrap_err();
+    assert_eq!(error.to_string(), "Image exceeds 8 MiB");
+    Ok(())
 }
 
 #[test]

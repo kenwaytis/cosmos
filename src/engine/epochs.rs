@@ -1,6 +1,65 @@
 //! No model work and no lock across the potentially expensive projection read.
 use super::*;
-use continuity::{Boundary, Control, Profile};
+use continuity::{Boundary, Control, Profile, Settings};
+
+#[derive(Debug, PartialEq, Eq)]
+struct IdleKey {
+    id: String,
+    last: i64,
+    head: i64,
+    branch: i64,
+    updated: i64,
+    path: String,
+    config_epoch: u64,
+    policy: Settings,
+    model: Value,
+}
+impl IdleKey {
+    fn new(s: &Session, config_epoch: u64, policy: &Settings, model: &Model) -> Self {
+        Self {
+            id: s.id.clone(),
+            last: s.last,
+            head: s.head,
+            branch: s.branch,
+            updated: s.updated,
+            path: s.path.clone(),
+            config_epoch,
+            policy: policy.clone(),
+            // Match provider replay and estimation inputs, not just the route name.
+            // Discovery and preferences may change these without a config reload.
+            model: json!({
+                "route": model.capabilities.route, "name": model.name, "id": model.id,
+                "api": model.api, "account": model.account, "url": model.url,
+                "effort": model.effort, "fast": model.fast, "extra": model.extra,
+                "vision": model::vision(model), "window": model.capabilities.window(),
+                "budget": continuity::limit(model),
+            }),
+        }
+    }
+}
+
+// Only a successful no-op is reusable; failed reads or checkpoint attempts
+// must be tried again. Only the designated main session is tracked.
+#[derive(Default)]
+pub(super) struct IdleAssessment(Option<IdleKey>);
+impl IdleAssessment {
+    fn prepare<T>(
+        &mut self,
+        key: Option<&IdleKey>,
+        plan: impl FnOnce() -> Result<T>,
+    ) -> Result<Option<T>> {
+        if let Some(key) = key {
+            if self.0.as_ref() == Some(key) {
+                return Ok(None);
+            }
+            self.0 = None;
+        }
+        plan().map(Some)
+    }
+    fn remember(&mut self, key: IdleKey) {
+        self.0 = Some(key);
+    }
+}
 
 impl Engine {
     pub(super) fn main_model(&self, st: &State, s: &Session) -> Option<Model> {
@@ -169,8 +228,8 @@ impl Engine {
         }
     }
     async fn rotate(&self, id: &str, mode: Boundary) -> Result<Option<(u64, u64)>> {
-        let (s, model, plan, root, tasks, cfg, revision, settings) = {
-            let st = self.lock();
+        let (s, model, plan, root, tasks, cfg, revision, settings, idle_key) = {
+            let mut st = self.lock();
             let s = st.store.get(id)?;
             ensure!(
                 s.personal && continuity::main(id),
@@ -180,17 +239,29 @@ impl Engine {
                 !st.runs.contains_key(id) && s.queued == 0,
                 "Wait for this turn to finish"
             );
-            let mut settings: continuity::Settings = continuity::read(&continuity::file(id))?;
-            settings.migrate();
+            let settings = Profile::load(id)?.policy;
             if mode == Boundary::Idle && !settings.idle(&s, now()) {
                 return Ok(None);
             }
             let model = self.main_model(&st, &s).context("Cell only")?;
+            let idle_key = (mode == Boundary::Idle)
+                .then(|| IdleKey::new(&s, st.config_epoch, &settings, &model));
+            let State {
+                idle_assessment,
+                store,
+                ..
+            } = &mut *st;
+            let Some((plan, root)) = idle_assessment.prepare(idle_key.as_ref(), || {
+                Ok((store.model_path(id)?, store.initialization(id)?))
+            })?
+            else {
+                return Ok(None);
+            };
             (
                 s.clone(),
                 model,
-                st.store.model_path(id)?,
-                st.store.initialization(id)?,
+                plan,
+                root,
                 st.store
                     .tasks()
                     .filter(|t| t.source == id && t.branch == s.branch)
@@ -199,6 +270,7 @@ impl Engine {
                 st.config.clone(),
                 st.config_epoch,
                 settings,
+                idle_key,
             )
         };
         let expected = s.last;
@@ -235,27 +307,102 @@ impl Engine {
             Ok((Some(epoch), usage.used, released))
         })
         .await??;
-        if let Some(epoch) = next {
-            let mut st = self.lock();
-            let current = st.store.get(id)?;
-            ensure!(
-                current.last == expected
-                    && current.queued == 0
-                    && (mode != Boundary::Idle
-                        || (current.state == "idle" && current.updated == s.updated))
-                    && st.config_epoch == revision
-                    && !st.runs.contains_key(id)
-                    && continuity::main(id)
-                    && !self.shutdown.is_cancelled(),
-                "Conversation changed; try again"
-            );
-            st.store.append(id, epoch)?;
-            metrics::checkpoint(id);
-            st.projections.remove(id);
-            st.rev += 1;
-        } else {
+        if next.is_none() && idle_key.is_none() {
             return Ok(None);
         }
+        let mut st = self.lock();
+        let current = st.store.get(id)?;
+        ensure!(
+            current.last == expected
+                && current.queued == 0
+                && st.config_epoch == revision
+                && !st.runs.contains_key(id)
+                && continuity::main(id)
+                && !self.shutdown.is_cancelled(),
+            "Conversation changed; try again"
+        );
+        if let Some(key) = idle_key {
+            let policy = Profile::load(id)?.policy;
+            let model = self.main_model(&st, &current).context("Cell only")?;
+            ensure!(
+                current.personal
+                    && policy.idle(&current, now())
+                    && key == IdleKey::new(&current, st.config_epoch, &policy, &model),
+                "Conversation changed; try again"
+            );
+            if next.is_none() {
+                st.idle_assessment.remember(key);
+            }
+        }
+        let Some(epoch) = next else { return Ok(None) };
+        st.store.append(id, epoch)?;
+        metrics::checkpoint(id);
+        st.projections.remove(id);
+        st.rev += 1;
         Ok(Some((before, released)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unchanged_idle_assessment_skips_projection_but_failures_retry() -> Result<()> {
+        let s = Session {
+            id: "main".into(),
+            last: 7,
+            head: 3,
+            ..Default::default()
+        };
+        let policy = Settings::default();
+        let model: Model = serde_json::from_value(
+            json!({"name":"Cell", "id":"base", "url":"https://example.invalid"}),
+        )?;
+        let key = || IdleKey::new(&s, 5, &policy, &model);
+        let mut cache = IdleAssessment::default();
+        let mut loads = 0;
+        let mut plan = || {
+            loads += 1;
+            ensure!(loads != 1, "temporary journal read failure");
+            Ok(loads)
+        };
+        assert!(cache.prepare(Some(&key()), &mut plan).is_err());
+        assert_eq!(cache.prepare(Some(&key()), &mut plan)?, Some(2));
+        // Preparing a plan is not enough: an unsuccessful decode isn't cached.
+        assert_eq!(cache.prepare(Some(&key()), &mut plan)?, Some(3));
+        cache.remember(key());
+        for _ in 0..4 {
+            assert_eq!(cache.prepare(Some(&key()), &mut plan)?, None);
+        }
+        assert_eq!(cache.prepare(None, &mut plan)?, Some(4)); // manual actions never skip
+
+        let mut branch = s.clone();
+        branch.head = 2;
+        branch.branch += 1;
+        let mut revised = s.clone();
+        revised.last += 1;
+        let mut policy_change = policy.clone();
+        policy_change.soft_percent -= 5;
+        let mut discovered = model.clone();
+        discovered.capabilities.context = Some(16384);
+        let mut vision = model.clone();
+        vision.vision = true;
+        let mut changed_model = model.clone();
+        changed_model.id = "another-model".into();
+        for changed in [
+            IdleKey::new(&branch, 5, &policy, &model),
+            IdleKey::new(&revised, 5, &policy, &model),
+            IdleKey::new(&s, 6, &policy, &model),
+            IdleKey::new(&s, 5, &policy_change, &model),
+            IdleKey::new(&s, 5, &policy, &discovered),
+            IdleKey::new(&s, 5, &policy, &vision),
+            IdleKey::new(&s, 5, &policy, &changed_model),
+        ] {
+            cache.remember(key());
+            assert!(cache.prepare(Some(&changed), &mut plan)?.is_some());
+        }
+        assert_eq!(loads, 11);
+        Ok(())
     }
 }
