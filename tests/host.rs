@@ -1935,7 +1935,7 @@ fn personal_chat_commits_once_and_replays_only_on_selected_path() {
                 assert_eq!(f["parameters"], schema["inputSchema"]);
                 assert!(desc.is_null());
             } else {
-                assert_eq!(desc["maxLength"], 64, "{}", f["name"]);
+                assert_eq!(desc["maxLength"], 32, "{}", f["name"]);
             }
         }
         assert!(attachment_tools.is_empty());

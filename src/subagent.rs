@@ -37,8 +37,6 @@ pub struct Detail {
     pub more: bool,
 }
 
-const TITLE_LIMIT: usize = 96;
-
 fn title_line(text: &str) -> Option<String> {
     let separator = |c: char| c.is_whitespace() || c.is_control();
     let line = text
@@ -54,7 +52,7 @@ fn title_line(text: &str) -> Option<String> {
         .next()?
         .chars()
         .chain(words.flat_map(|word| std::iter::once(' ').chain(word.chars())))
-        .take(TITLE_LIMIT)
+        .take(ACTIVITY_LABEL_LIMIT)
         .collect();
     Some(title.trim_end().into())
 }
@@ -87,7 +85,7 @@ pub(crate) fn definitions() -> Vec<Value> {
             ),
             json!({
                 "role": {"enum": ["default", "explorer", "worker"], "type": "string"},
-                "description": {"type": "string", "maxLength": TITLE_LIMIT, "description": "User-facing title: a short, single-line action phrase in the user's language (e.g. 核对封面比例). No IDs, structured data, sensitive details or claims of success. Keep it unchanged on retry. Not sent to the child."},
+                "description": tools::purpose_schema(),
                 "task": {"type": "string", "minLength": 1, "description": "Full, self-contained assignment for the child: include the goal, scope, necessary context, constraints and expected deliverable. It can be multiline; do not shorten it to fit the display title."},
                 "key": text, "model": text, "reasoning_effort": text, "fork_context": {"type": "boolean"}
             }),
@@ -137,7 +135,7 @@ mod tests {
         assert_eq!(params["required"], json!(["task"]));
         assert_eq!(
             params["properties"]["description"]["maxLength"],
-            json!(TITLE_LIMIT)
+            json!(ACTIVITY_LABEL_LIMIT)
         );
         assert!(params["properties"]["task"].get("maxLength").is_none());
         for field in ["description", "task"] {
@@ -174,11 +172,11 @@ mod tests {
 
     #[test]
     fn title_limit_counts_chars_instead_of_bytes() {
-        let long = "字".repeat(TITLE_LIMIT + 1);
-        let bounded = "字".repeat(TITLE_LIMIT);
+        let long = "字".repeat(ACTIVITY_LABEL_LIMIT + 1);
+        let bounded = "字".repeat(ACTIVITY_LABEL_LIMIT);
         assert_eq!(title(&long, "Full assignment", "worker", ID), bounded);
         assert_eq!(title("", &long, "worker", ID), bounded);
-        let almost = "字".repeat(TITLE_LIMIT - 1);
+        let almost = "字".repeat(ACTIVITY_LABEL_LIMIT - 1);
         let title_with_gap = format!("{almost}  rest");
         assert_eq!(
             title(&title_with_gap, "Full assignment", "worker", ID),

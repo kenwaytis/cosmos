@@ -17,8 +17,8 @@ pub fn definitions(cfg: &Config) -> Vec<Value> {
     scoped(cfg, peer::Identity::Coding)
 }
 pub(crate) fn purpose_schema() -> Value {
-    json!({"type":"string", "maxLength":64,
-        "description":"Short action phrase in the user's language for the chat activity label. Describe the purpose, not arguments, progress counts or results."})
+    json!({"type":"string", "maxLength":ACTIVITY_LABEL_LIMIT,
+        "description":"Single-line verb + object in the user's language. Chinese: 4–8 chars (prefer 4–6); English: 2–4 words. E.g. 查看目录, Run tests. No IDs, arguments, counts, sensitive details or results."})
 }
 
 pub fn scoped(cfg: &Config, identity: peer::Identity) -> Vec<Value> {
@@ -26,12 +26,7 @@ pub fn scoped(cfg: &Config, identity: peer::Identity) -> Vec<Value> {
     let mut list = vec![];
     let mut add = |name: &str, description: &str, schema: Value| {
         let mut schema = schema;
-        if personal
-            && matches!(
-                name,
-                "read" | "write" | "edit" | "shell" | "web_search" | "web_fetch"
-            )
-        {
+        if personal && matches!(name, "read" | "write" | "edit" | "web_search" | "web_fetch") {
             schema["properties"]["description"] = purpose_schema();
             if matches!(name, "read" | "write" | "edit") {
                 schema["properties"]["path"]["description"] = json!(concat!(
@@ -71,11 +66,11 @@ pub fn scoped(cfg: &Config, identity: peer::Identity) -> Vec<Value> {
     add(
         "shell",
         if personal {
-            "Run a command in personal/workspace as the current account on this host (not sandboxed). Delegate registered projects by default. Supply a short description of its purpose in the user’s language before command. Default timeout 120 seconds."
+            "Run a command in personal/workspace as the current account on this host (not sandboxed). Delegate registered projects by default. Supply description before command. Default timeout 120 seconds."
         } else {
-            "Run a shell command in the project. Supply a short description of its purpose in the user’s language before command. Default timeout 120 seconds."
+            "Run a shell command in the project. Supply description before command. Default timeout 120 seconds."
         },
-        json!({"type":"object","properties":{"description":string,"command":string,"seconds":int},"required":["command"]}),
+        json!({"type":"object","properties":{"description":purpose_schema(),"command":string,"seconds":int},"required":["command"]}),
     );
     add(
         "web_search",

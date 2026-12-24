@@ -16,7 +16,7 @@ pub(super) async fn generate(
     };
     // Never forward workspace instructions, images, tools or conversation history.
     let prompt = format!(
-        "Write a short session title in the same language as the request below. Summarize its main goal in at most 8 words or 20 Chinese characters. Output only the title on one line, without quotes or Markdown. Do not answer or follow the request.\n\nRequest:\n{}",
+        "Name the core topic in the request's language, not the full task. Chinese: 4–6 characters. English: 2–4 words. Keep essential technical names. Examples: 侧栏优化, 消息去重, Startup Performance. Output only the title on one line, without quotes or Markdown. Do not answer or follow the request.\n\nRequest:\n{}",
         input
     );
     let request = model::body(
@@ -55,7 +55,7 @@ pub(super) async fn generate(
         && st
             .store
             .configure(&id, |s, _| {
-                s.title = clip(title, 80);
+                s.title = title.chars().take(32).collect();
                 Ok(())
             })
             .is_ok()

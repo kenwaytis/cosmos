@@ -33,6 +33,9 @@ mod model;
 mod skills;
 mod store;
 mod tools;
+
+/// Maximum Unicode characters in a generated tool activity label.
+pub const ACTIVITY_LABEL_LIMIT: usize = 32;
 pub use tools::file_path;
 pub mod transport;
 
