@@ -123,7 +123,7 @@ fn preview(raw: &str) -> String {
 
 // Never fall back to a path, command, prompt, or URL in a personal pill.
 fn purpose(raw: &str) -> String {
-    extract(raw, true).chars().take(64).collect()
+    extract(raw, true)
 }
 
 fn extract(raw: &str, purpose_only: bool) -> String {
@@ -148,10 +148,15 @@ fn extract(raw: &str, purpose_only: bool) -> String {
             let Some(text) = string(&mut rest) else { break };
             let line = single_line(&text);
             if !line.is_empty() {
-                if key != "command" {
-                    return line;
+                if key == "description" {
+                    return line
+                        .chars()
+                        .take(cosmos_agent::ACTIVITY_LABEL_LIMIT)
+                        .collect();
                 }
-                summary = line;
+                if summary.is_empty() {
+                    summary = line;
+                }
             }
         } else {
             let mut parser =
@@ -994,6 +999,10 @@ mod tests {
             preview(r#"{"foo":{"command":"nested"}, "description":"检查\r\n\t状态", "command":""#),
             "检查 状态"
         );
+        assert_eq!(
+            preview(r#"{"path":"src/main.rs","description":"读取入口"}"#),
+            "读取入口"
+        );
         assert_eq!(preview(r#"{"description":"incomplete"#), "");
         assert_eq!(
             preview(r#"{"args":"private","command":"echo 你好\n\n exit 1"}"#),
@@ -1607,7 +1616,7 @@ mod tests {
             purpose(&json!({"description":"界".repeat(128)}).to_string())
                 .chars()
                 .count(),
-            64
+            cosmos_agent::ACTIVITY_LABEL_LIMIT
         );
     }
 

@@ -24,6 +24,7 @@ pub(super) enum Category {
 pub(in crate::view) struct Fact {
     pub(super) category: Category,
     pub subject: String,
+    pub description: String,
     pub resource: String,
     pub lines: Option<(usize, usize)>,
     pub changes: Option<(usize, usize)>,
@@ -151,6 +152,11 @@ impl Fact {
             return f;
         }
         let a = args(t);
+        // Keep the original subject for search highlighting and other details.
+        f.description = single_line(field(&a, &["description"]))
+            .chars()
+            .take(cosmos_agent::ACTIVITY_LABEL_LIMIT)
+            .collect();
         let output = t.output.unwrap_or_default();
         let kind = t.receipt.and_then(|v| v["file_kind"].as_str());
         f.image = t.image || kind == Some("image");
@@ -253,12 +259,7 @@ impl Fact {
                 } else {
                     f.category = Command
                 }
-                let desc = field(&a, &["description"]);
-                if !desc.is_empty() && (command.contains('\n') || command.len() > 100) {
-                    desc
-                } else {
-                    command
-                }
+                command
             }
             "search"
             | "grep"
@@ -349,6 +350,13 @@ impl Fact {
             })
         }
         f
+    }
+    pub(super) fn label(&self) -> &str {
+        if self.description.is_empty() {
+            &self.subject
+        } else {
+            &self.description
+        }
     }
     pub(super) fn action<'a>(&self, name: &'a str) -> (I, &'a str) {
         if self.created {
@@ -545,6 +553,27 @@ mod tests {
             external: false,
             receipt: None,
         }
+    }
+
+    #[test]
+    fn descriptions_override_short_commands_and_search_queries_only_in_labels() {
+        let cmd = Fact::from_tool(tool(
+            "shell",
+            r#"{"command":"pwd","description":"查看目录"}"#,
+            "",
+        ));
+        assert_eq!(cmd.label(), "查看目录");
+        assert_eq!(cmd.subject, "pwd");
+        let search = Fact::from_tool(tool(
+            "shell",
+            r#"{"command":"rg -n absent","description":"查找引用"}"#,
+            "",
+        ));
+        assert_eq!(search.label(), "查找引用");
+        assert_eq!(search.subject, "absent");
+        let fallback =
+            Fact::from_tool(tool("shell", r#"{"command":"pwd","description":"  "}"#, ""));
+        assert_eq!(fallback.label(), "pwd");
     }
 
     #[test]

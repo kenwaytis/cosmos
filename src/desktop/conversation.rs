@@ -438,9 +438,10 @@ pub(super) fn tool_head(t: Tool<'_>, f: &activity::Fact, live: bool, open: bool,
         action
     };
     let meta = f.meta();
-    activity_head(icon, action, &f.subject, live, open, cx)
+    activity_head(icon, action, f.label(), live, open, cx)
         .when(
-            f.category == activity::Category::Command
+            f.description.is_empty()
+                && f.category == activity::Category::Command
                 && f.command != Some(crate::shell_facts::Kind::Run),
             |d| d.font_family(mono()),
         )
