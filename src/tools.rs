@@ -84,7 +84,7 @@ pub fn scoped(cfg: &Config, identity: peer::Identity) -> Vec<Value> {
     );
     add(
         "ask_user",
-        "Wait for needed user input. Omit options for free text. Choices are single unless multi_select; never add Other (automatic). Answers follow question order.",
+        "Ask the user questions or discuss ideas and wait for their reply. Omit options for free text. Choices are single unless multi_select; never add Other (automatic). Answers follow question order.",
         json!({"type":"object","required":["questions"],"properties":{
             "questions":{"type":"array","items":{"type":"object","required":["question"],"properties":{
                 "question":string,"multi_select":{"type":"boolean"},

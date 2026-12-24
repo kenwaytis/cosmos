@@ -56,6 +56,10 @@ fn personal_preferences(project: &Path) -> Option<String> {
 fn collect(path: &str, instructions: &str, input: &str, personal: bool, index: bool) -> Sources {
     let project = Path::new(path);
     let mut parts = Sources::new();
+    parts.insert(
+        "Questions and discussion".into(),
+        "You can use ask_user to ask questions, explore ideas together, and discuss decisions with the user.".into(),
+    );
     parts.insert("Temporary work".into(),concat!(
         "If spawn_agent is offered, use local, temporary agents autonomously only for independent parallel work or useful context isolation. Do simple tasks yourself. ",
         "Consider explorer for read-only investigation, worker for scoped implementation, and default for general analysis or review. ",
@@ -598,6 +602,38 @@ pub fn project(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn questions_are_part_of_the_prompt_and_refresh_existing_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_str().unwrap();
+        let key = "Questions and discussion";
+        for (mut root, current) in [
+            (Initialization::new(path, ""), sources(path, "", "")),
+            (
+                Initialization::personal(path, ""),
+                personal_sources(path, "", ""),
+            ),
+            (
+                Initialization::primary(path, ""),
+                primary_sources(path, "", ""),
+            ),
+        ] {
+            let rule = &current[key];
+            assert!(rule.contains("ask_user") && rule.contains("explore ideas together"));
+            assert!(root.message["content"].as_str().unwrap().contains(rule));
+            root.fingerprints.remove(key).unwrap();
+            let updates = changes(&root, &[], current.clone());
+            assert_eq!(updates.len(), 1);
+            assert_eq!(updates[0]["source"], key);
+            assert!(updates[0]["content"].as_str().unwrap().contains(rule));
+            let updated = Entry {
+                data: json!({"context":updates}),
+                ..Default::default()
+            };
+            assert!(changes(&root, &[updated], current).is_empty());
+        }
+    }
+
     #[test]
     fn coordination_refreshes_existing_personal_sessions_only() {
         let key = "Cosmos personal coordination";
