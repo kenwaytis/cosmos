@@ -458,6 +458,7 @@ fn compatible_channel_round_trip_and_host_owned_preferences() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
     let mut lab = Lab::new("[[models]]\nname='local'\nid='local'\nurl='http://localhost/'\n");
+    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
     let handle = thread::spawn(move || {
         for (method, route) in [
             ("GET", "models"),
@@ -698,7 +699,6 @@ fn chat_tool_calls_require_successful_finish() {
 #[test]
 fn chat_standalone_json_and_stop_with_tools_remain_compatible() {
     let (lab, listener) = ask_lab();
-    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
     for standalone in [false, true] {
         let id = lab.run(&["run", "create complete.txt", "--detach"]);
         let args = json!({"path":"complete.txt","content":if standalone { "独" } else { "流" }.repeat(8192)});
@@ -752,6 +752,7 @@ fn stop_preserves_visible_blocks_without_executing_pending_calls() {
     let lab = Lab::new(&format!(
         "[[models]]\nname='fixture'\nid='fixture'\nurl='http://127.0.0.1:{port}/chat'\n"
     ));
+    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
     let id = lab.run(&["run", "interrupt", "--detach"]);
     let (mut stream, _) = listener.accept().unwrap();
     provider_request(&stream);
@@ -818,6 +819,7 @@ fn killed_host_does_not_reissue_inflight_request_or_start_paused_queue() {
     let mut lab = Lab::new(&format!(
         "[[models]]\nname='fixture'\nid='fixture'\nurl='http://127.0.0.1:{port}/chat'\n"
     ));
+    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
     let id = lab.run(&["run", "in-flight", "--detach"]);
     let (stream, _) = listener.accept().unwrap();
     provider_request(&stream);
@@ -861,21 +863,6 @@ fn initialization_and_changes_are_branch_local_and_replayable() {
     )
     .unwrap();
     fs::write(path.join("AGENTS.md"), "initial-agents").unwrap();
-    let provider = thread::spawn(move || {
-        let mut bodies = Vec::new();
-        for _ in 0..6 {
-            bodies.push(respond(&listener, json!({"content":"answer"})));
-            if bodies.len() == 1 {
-                let title = respond(&listener, json!({"content":"  “Review changes”  "}));
-                assert_eq!(title["model"], "fixture");
-                assert!(title.get("tools").is_none());
-                assert_eq!(title["messages"].as_array().unwrap().len(), 1);
-                assert!(title.to_string().contains("/review first"));
-                assert!(!title.to_string().contains("fixed-agent"));
-            }
-        }
-        bodies
-    });
     let id = "1234567890abcdef1234567890abcdef";
     let start = |text: &str| json!({"op":"start","id":id,"path":path,"model":"fixture","text":text,"mode":"follow","images":[]});
     let file = lab.dir.path().join(format!("sessions/v2/{id}.jsonl"));
@@ -884,13 +871,29 @@ fn initialization_and_changes_are_branch_local_and_replayable() {
     for _ in 0..2 {
         assert_eq!(lab.relay(start("/review first")).id, id);
     }
-    lab.run(&["watch", id]);
-    assert!(!lab.relay(start("changed")).error.is_empty());
+    let ((main, body), (title_stream, title)) = first_requests(&listener);
+    assert_eq!(title["model"], "fixture");
+    assert!(title.get("tools").is_none());
+    assert_eq!(title["messages"].as_array().unwrap().len(), 1);
+    assert!(title.to_string().contains("/review first"));
+    assert!(!title.to_string().contains("fixed-agent"));
+    reply_delta(title_stream, json!({"content":"  “Review changes”  "}));
+    // The title must be visible even while the main response is withheld.
     let deadline = Instant::now() + Duration::from_secs(5);
     while lab.snapshot(id).sessions[0].title != "Review changes" {
         assert!(Instant::now() < deadline);
         thread::sleep(Duration::from_millis(25));
     }
+    reply_delta(main, json!({"content":"answer"}));
+    let provider = thread::spawn(move || {
+        let mut bodies = vec![body];
+        for _ in 1..6 {
+            bodies.push(respond(&listener, json!({"content":"answer"})));
+        }
+        bodies
+    });
+    lab.run(&["watch", id]);
+    assert!(!lab.relay(start("changed")).error.is_empty());
     let original = fs::read_to_string(&file).unwrap();
     let header: Value = serde_json::from_str(original.lines().next().unwrap()).unwrap();
     let root = &header["initialization"]["message"];
@@ -943,6 +946,13 @@ fn initialization_and_changes_are_branch_local_and_replayable() {
 }
 
 fn ask_lab() -> (Lab, TcpListener) {
+    // Most fixtures only script the main conversation, not concurrent title traffic.
+    let (lab, listener) = lab_with_titles();
+    let reply = lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
+    assert!(reply.error.is_empty());
+    (lab, listener)
+}
+fn lab_with_titles() -> (Lab, TcpListener) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let lab = Lab::new(&format!(
         "[[models]]\nname='fixture'\nid='fixture'\nurl='http://{}/chat'\n",
@@ -953,7 +963,6 @@ fn ask_lab() -> (Lab, TcpListener) {
 #[test]
 fn subagent_settings_revoke_stale_tools_and_survive_restart() {
     let (mut lab, listener) = ask_lab();
-    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
     let initial = lab.snapshot("").subagent_settings.unwrap();
     let update = |settings: Value| json!({"op":"set_subagent_settings", "expected":initial, "settings":settings});
     assert!(!lab.relay(update(json!({"limit":0}))).error.is_empty());
@@ -987,9 +996,48 @@ fn subagent_settings_revoke_stale_tools_and_survive_restart() {
     assert!(tools(&body).contains("read_attachment"));
     lab.run(&["watch", &id]);
 }
-fn respond(listener: &TcpListener, delta: Value) -> Value {
-    let (mut stream, _) = listener.accept().unwrap();
+type ModelRequest = (std::net::TcpStream, Value);
+
+fn model_request(listener: &TcpListener) -> ModelRequest {
+    listener.set_nonblocking(true).unwrap();
+    let start = Instant::now();
+    let stream = loop {
+        match listener.accept() {
+            Ok((s, _)) => break s,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    && start.elapsed() < Duration::from_secs(12) =>
+            {
+                thread::sleep(Duration::from_millis(20))
+            }
+            Err(e) => panic!("No next model request: {e}"),
+        }
+    };
+    listener.set_nonblocking(false).unwrap();
+    stream.set_nonblocking(false).unwrap();
     let body = provider_request(&stream);
+    (stream, body)
+}
+
+// Either connection may arrive first. Hold both responses until both requests arrive.
+fn first_requests(listener: &TcpListener) -> (ModelRequest, ModelRequest) {
+    let first = model_request(listener);
+    let second = model_request(listener);
+    if first.1.get("tools").is_some() {
+        (first, second)
+    } else {
+        (second, first)
+    }
+}
+
+fn respond(listener: &TcpListener, delta: Value) -> Value {
+    let (stream, _) = listener.accept().unwrap();
+    let body = provider_request(&stream);
+    reply_delta(stream, delta);
+    body
+}
+
+fn reply_delta(mut stream: std::net::TcpStream, delta: Value) {
     let reason = if delta.get("tool_calls").is_some() {
         "tool_calls"
     } else {
@@ -998,7 +1046,6 @@ fn respond(listener: &TcpListener, delta: Value) -> Value {
     let message = json!({"choices":[{"delta":delta,"finish_reason":reason}]});
     let response = format!("data: {message}\n\ndata: [DONE]\n\n");
     write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",response.len()).unwrap();
-    body
 }
 fn question_call(index: usize, questions: Value) -> Value {
     json!({"index":index,"id":format!("ask{index}"),"function":{"name":"ask_user","arguments":json!({"questions":questions}).to_string()}})
@@ -1188,12 +1235,13 @@ url = "http://{0}/chat"
     lab.server = Lab::serve(&lab.dir);
     assert_eq!(lab.snapshot("").catalog.title_route, route);
     let id = lab.run(&["run", "first request", "--detach"]);
-    let main = respond(&listener, json!({"content":"done"}));
+    let ((stream, main), (title_stream, title)) = first_requests(&listener);
+    reply_delta(stream, json!({"content":"done"}));
     assert_eq!(main["model"], "main");
     lab.run(&["watch", &id]);
     assert_eq!(lab.snapshot(&id).sessions[0].title, "first request");
     lab.run(&["set", &id, "title", "manual"]);
-    let title = respond(&listener, json!({"content":"late result"}));
+    reply_delta(title_stream, json!({"content":"late result"}));
     assert_eq!(title["model"], "small");
     lab.run(&["send", &id, "follow-up"]);
     assert_eq!(respond(&listener, json!({"content":"ok"}))["model"], "main");
@@ -1213,12 +1261,17 @@ fn recorded_usage(lab: &Lab) -> Vec<cosmos_agent::metrics::UsageRow> {
 
 #[test]
 fn metrics_count_every_attempt_not_frames_replays_or_waiting() {
-    let (mut lab, listener) = ask_lab();
+    let (mut lab, listener) = lab_with_titles();
     let id = lab.run(&["run", "start", "--detach"]);
     let sync = |revision: u64| json!({"op":"sync","id":id,"after":0,"revision":revision});
     for i in 0..2 {
-        let (mut s, _) = listener.accept().unwrap();
-        let _ = provider_request(&s);
+        let mut s = if i == 0 {
+            let ((main, _), (title, _)) = first_requests(&listener);
+            reply_delta(title, json!({"content":"Short title"}));
+            main
+        } else {
+            model_request(&listener).0
+        };
         write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n:ping\n\ndata: {{\"choices\":[]}}\n\n").unwrap();
         let r = lab.relay(sync(0));
         let snapshot = r.snapshot.unwrap();
@@ -1241,7 +1294,6 @@ fn metrics_count_every_attempt_not_frames_replays_or_waiting() {
         // EOF on the first attempt triggers retry (including 1s backoff).
     }
     lab.run(&["watch", &id]);
-    respond(&listener, json!({"content":"Short title"}));
     let metrics = *lab.relay(sync(0)).metrics.unwrap();
     let t = metrics.session;
     assert_eq!(t.usage.total, 220);
@@ -1449,7 +1501,6 @@ fn image_requests_are_scoped_and_keep_sync_redacted() {
 #[test]
 fn steering_drains_after_all_tools_and_after_final_text_before_followups() {
     let (lab, listener) = ask_lab();
-    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
     let id = lab.run(&["run", "start", "--detach"]);
     respond(
         &listener,
@@ -1601,7 +1652,6 @@ done
 #[test]
 fn coding_peer_calls_denied_even_with_legacy_links() {
     let (lab, listener) = ask_lab();
-    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
     let target = lab.run(&["new"]);
     let sender = lab.run(&["run", "--detach", "test"]);
     assert!(
@@ -1724,7 +1774,6 @@ done
 #[test]
 fn peer_steering_preserves_identity_and_host_order() {
     let (lab, listener) = ask_lab();
-    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
     let id = lab.run(&["run", "receive", "--detach"]);
     respond(
         &listener,
@@ -1861,31 +1910,8 @@ fn codex_quota_is_independent_of_cell_and_chat_credentials() {
 // Use a real Host and two concurrent Cell workers. The Home and developer
 // requests can reach the fixture in either order. Never guess by arrival time.
 fn personal_step(listener: &TcpListener, make: impl FnOnce(&Value) -> Value) -> Value {
-    listener.set_nonblocking(true).unwrap();
-    let start = Instant::now();
-    let mut stream = loop {
-        match listener.accept() {
-            Ok((s, _)) => break s,
-            Err(e)
-                if e.kind() == std::io::ErrorKind::WouldBlock
-                    && start.elapsed() < Duration::from_secs(12) =>
-            {
-                thread::sleep(Duration::from_millis(20))
-            }
-            Err(e) => panic!("No next model request: {e}"),
-        }
-    };
-    stream.set_nonblocking(false).unwrap();
-    let body = provider_request(&stream);
-    let delta = make(&body);
-    let reason = if delta.get("tool_calls").is_some() {
-        "tool_calls"
-    } else {
-        "stop"
-    };
-    let message = json!({"choices":[{"delta":delta,"finish_reason":reason}]});
-    let response = format!("data: {message}\n\ndata: [DONE]\n\n");
-    write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",response.len()).unwrap();
+    let (stream, body) = model_request(listener);
+    reply_delta(stream, make(&body));
     body
 }
 fn tool_call(i: usize, name: &str, args: Value) -> Value {
@@ -1912,7 +1938,6 @@ fn delivered(snapshot: &cosmos_agent::Snapshot) -> Vec<(i64, Vec<String>)> {
 #[test]
 fn personal_chat_commits_once_and_replays_only_on_selected_path() {
     let (mut lab, listener) = ask_lab();
-    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
     let id = lab.run(&["run", "--personal", "--detach", "hello"]);
     let messages = ["消息A\n\n完整段落", "消息B"];
     let initial = personal_step(&listener, |b| {
@@ -2008,7 +2033,6 @@ fn personal_chat_commits_once_and_replays_only_on_selected_path() {
 #[test]
 fn personal_chat_stop_between_committed_calls_cannot_publish_the_rest() {
     let (lab, listener) = ask_lab();
-    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
     let id = lab.run(&["run", "--personal", "--detach", "hello"]);
     personal_step(&listener, |_| {
         json!({"tool_calls":[
@@ -2040,7 +2064,6 @@ fn personal_chat_stop_between_committed_calls_cannot_publish_the_rest() {
 #[test]
 fn personal_chat_steering_rekeys_deliveries_and_preserves_followup_order() {
     let (lab, listener) = ask_lab();
-    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
     let id = lab.run(&["run", "--personal", "--detach", "start"]);
     personal_step(&listener, |_| {
         json!({"tool_calls":[
@@ -2085,7 +2108,6 @@ fn personal_chat_steering_rekeys_deliveries_and_preserves_followup_order() {
 #[test]
 fn personal_delegation_is_one_way_and_freezes_at_first_idle() {
     let (mut lab, listener) = ask_lab();
-    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
     let project = lab.dir.path().join("sample");
     fs::create_dir(&project).unwrap();
     assert!(
@@ -2189,7 +2211,6 @@ fn personal_delegation_is_one_way_and_freezes_at_first_idle() {
 #[test]
 fn follow_up_limit_records_attention_without_dispatching_or_waking_again() {
     let (lab, listener) = ask_lab();
-    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
     let target = lab.run(&["new"]);
     let home = lab.run(&["run", "--personal", "--detach", "observe until limit"]);
     for depth in 0..=8 {
@@ -2232,7 +2253,6 @@ fn follow_up_limit_records_attention_without_dispatching_or_waking_again() {
 #[test]
 fn home_role_is_explicit_and_group_observation_does_not_message_projects() {
     let (lab, listener) = ask_lab();
-    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
     let a = lab.run(&["new"]);
     let b = lab.run(&["new"]);
     let home = lab.run(&["run", "--personal", "--detach", "check both"]);
@@ -2296,7 +2316,6 @@ fn personal_policy_reaches_native_request_and_receipt() {
     use cosmos_agent::delegation::{Choice, Mode, Policy};
     use std::os::unix::fs::PermissionsExt;
     let (lab, listener) = ask_lab();
-    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
     let dir = lab.dir.path();
     let project = dir.join("sample");
     fs::create_dir(&project).unwrap();
@@ -2396,7 +2415,6 @@ done
 #[test]
 fn routed_operator_starts_validate_before_publication() {
     let (lab, listener) = ask_lab();
-    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
     let project = lab.dir.path().join("sample");
     fs::create_dir(&project).unwrap();
     assert!(
@@ -2480,7 +2498,6 @@ fn same_model_profiles_survive_restart_switch_and_personal_delegation() {
         )
     }
     let (mut lab, listener) = ask_lab();
-    manage(&lab, "title_route", json!("off"));
     let ch = manage(
         &lab,
         "save_channel",
@@ -2601,7 +2618,6 @@ fn same_model_profiles_survive_restart_switch_and_personal_delegation() {
 const PRIMARY: &str = "a8a99999333344445555666677778888";
 fn primary_lab() -> (Lab, TcpListener) {
     let (lab, listener) = ask_lab();
-    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
     fs::write(
         lab.dir.path().join("personal-identity.json"),
         json!({"schema":1,"phase":"published","main_id":PRIMARY}).to_string(),
@@ -2780,6 +2796,7 @@ fn primary_legacy_policy_keeps_context_and_documents_without_extraction() {
     primary_input(&lab, "我一贯偏好中文回复");
     personal_step(&listener, |_| json!({"content":"ok"}));
     lab.run(&["watch", PRIMARY]);
+    listener.set_nonblocking(true).unwrap();
     assert_eq!(
         listener.accept().unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock

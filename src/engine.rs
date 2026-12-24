@@ -1665,8 +1665,19 @@ impl Engine {
                 }
             };
             use futures_util::FutureExt;
-            let title_input = (item.id == 1 && matches!(item.mode.as_str(), "follow" | "steer"))
-                .then(|| clip(item.text.trim(), 4096));
+            // Naming only needs the first message, not the turn's response or tool results.
+            if item.id == 1
+                && matches!(item.mode.as_str(), "follow" | "steer")
+                && self.lock().store.provisional_title(&id)
+            {
+                tokio::spawn(title::generate(
+                    self.clone(),
+                    id.clone(),
+                    selection.capability.route.clone(),
+                    selection.session.personal,
+                    clip(item.text.trim(), 4096),
+                ));
+            }
             let path = selection.session.path.clone();
             let before = if selection.session.personal && personal_path().is_ok_and(|p| p == path) {
                 let path = path.clone();
@@ -1757,17 +1768,6 @@ impl Engine {
                     delivery.take(),
                 );
                 return;
-            }
-            if let Some(input) = title_input
-                && st.store.provisional_title(&id)
-            {
-                tokio::spawn(title::generate(
-                    self.clone(),
-                    id.clone(),
-                    selection.capability.route.clone(),
-                    selection.session.personal,
-                    input,
-                ));
             }
         }
     }

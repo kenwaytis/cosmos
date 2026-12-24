@@ -41,7 +41,6 @@ fn call(i: usize, name: &str, args: Value) -> Value {
 }
 fn start(n: usize) -> (Lab, TcpListener, String, Request, Vec<Request>) {
     let (lab, listener) = ask_lab();
-    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
     let id = lab.run(&["run", "parent-only", "--detach"]);
     let parent = receive(&listener);
     assert!(
