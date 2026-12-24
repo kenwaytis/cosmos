@@ -11,28 +11,35 @@ from PIL import Image, ImageDraw
 assets = Path('assets')
 brand = assets / 'brand'
 source = brand / 'source.png'
-assert sha256(source.read_bytes()).hexdigest() == '93889236506d3c76fd50cd935809baa3297406c2985fc47380a2d793ee342467'
-original = Image.open(source).convert('L')
+assert sha256(source.read_bytes()).hexdigest() == '39831d6759dca863ca1c660a32823d31357a632b00cd536e28dcbcf2175828bb'
+art = Image.open(source).convert('RGBA')
+original = art.convert('L')
 
 
 def point(p):
     return f'{p.x:.2f},{p.y:.2f}'
 
 
-commands = []
-for curve in potrace.Bitmap(np.array(original) < 128).trace(turdsize=16, opttolerance=0.65):
-    commands.append('M' + point(curve.start_point))
-    for s in curve:
-        if s.is_corner:
-            commands.append(f'L{point(s.c)} {point(s.end_point)}')
-        else:
-            commands.append(f'C{point(s.c1)} {point(s.c2)} {point(s.end_point)}')
-    commands.append('Z')
+def trace(background):
+    commands = []
+    for curve in potrace.Bitmap(background).trace(turdsize=16, opttolerance=0.12):
+        commands.append('M' + point(curve.start_point))
+        for s in curve:
+            if s.is_corner:
+                commands.append(f'L{point(s.c)} {point(s.end_point)}')
+            else:
+                commands.append(f'C{point(s.c1)} {point(s.c2)} {point(s.end_point)}')
+        commands.append('Z')
+    return '\n'.join(commands)
+
+
+mark = trace(np.array(original) < 128)
+outline = trace(np.array(art.getchannel('A')) < 128)
 
 
 def svg(path, color, background=''):
-    text = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254">\n'
-            f'{background}<path fill="{color}" fill-rule="evenodd" d="' + '\n'.join(commands) + '"/>\n</svg>\n')
+    text = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">\n'
+            f'{background}<path fill="{color}" fill-rule="evenodd" d="' + mark + '"/>\n</svg>\n')
     path.write_text(text, encoding='utf8', newline='\n')
     return text
 
@@ -45,15 +52,20 @@ def render(text, n):
 for color in ('white', 'black'):
     mono = svg(brand / f'{color}.svg', color)
     render(mono, 1024).save(brand / f'{color}.png')
-mask = np.array(render(mono, 1254).getchannel('A')) > 127
+mask = np.array(render(mono, 1024).getchannel('A')) > 127
 ref = np.array(original) > 127
 iou = (mask & ref).sum() / (mask | ref).sum()
-print('Path commands:', len(commands), 'mask IoU:', iou)
+print('mask IoU:', iou)
 assert iou > .99
-app = svg(assets / 'cosmos.svg', 'white', '<rect width="1254" height="1254" rx="252"/>\n')
+app = svg(assets / 'cosmos.svg', 'white', f'<path d="{outline}"/>\n')
+assert np.mean(np.abs(np.asarray(render(app, 1024), dtype=float) - np.asarray(art))) < 2
 icons = {}
 for n in (16, 24, 32, 48, 64, 96, 128, 256, 512, 1024):
-    icon = render(app, max(1024, n * 2)).resize((n, n), Image.Resampling.LANCZOS)
+    icon = art.resize((n, n), Image.Resampling.LANCZOS)
+    # Lanczos ringing can leave faint alpha at the corners of small frames.
+    for x in (0, n - 1):
+        for y in (0, n - 1):
+            icon.putpixel((x, y), (0, 0, 0, 0))
     icons[n] = icon
     icon.save(assets / 'cosmos.png' if n == 512 else brand / f'{n}.png')
 sizes = [(n, n) for n in icons if n <= 256]

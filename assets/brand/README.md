@@ -1,9 +1,9 @@
 # Cosmos artwork
 
-Keep `source.png` byte-for-byte. From the repository root, in an isolated Python 3.12 environment:
+Use the black tile for all appearances. Keep `source.png` byte-for-byte: its alpha channel defines the rounded outline. Raster icons are resized directly from it; the SVG traces the outline and white mark separately. From the repository root, in an isolated Python 3.12 environment:
 
 ```sh
-python -m pip install pillow==13.0.0 numpy==2.5.5 potracer==0.0.4 resvg-py==0.5.0
+python -m pip install pillow==13.0.0 numpy==2.5.5 potracer==0.0.4 resvg-py==0.6.0
 python scripts/icons.py
 ```
 
