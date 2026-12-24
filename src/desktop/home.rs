@@ -350,6 +350,7 @@ impl Desk {
         if old == branch {
             return;
         }
+        self.save_reply = None;
         let images = self.attached().to_vec();
         let files = self.files().to_vec();
         let r = self.replies.items.entry(key(&self.id, old)).or_default();

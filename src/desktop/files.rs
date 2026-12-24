@@ -118,12 +118,6 @@ pub(super) fn merge(saved: &mut Vec<Attachment>, batch: Batch) -> Vec<Failure> {
     }
     failures
 }
-impl attachments::Attachments {
-    pub fn forget(&mut self, key: &Key) {
-        self.files.remove(key);
-        self.failures.remove(key);
-    }
-}
 impl Desk {
     // A remote reply is never a local selection, even if it claims to be one.
     pub(super) fn recalled_files(
@@ -246,7 +240,7 @@ impl Desk {
         let count = self.attached().len();
         let original = self.files().to_vec();
         let files = original.clone();
-        self.attachments.checking.insert(key.clone());
+        let generation = self.attachments.start_check(&key);
         cx.notify();
         cx.spawn_in(win, async move |this, cx| {
             let batch = cx
@@ -255,7 +249,9 @@ impl Desk {
                 .await;
             let _ = cx.update(|win, cx| {
                 this.update(cx, |d, cx| {
-                    d.attachments.checking.remove(&key);
+                    if !d.attachments.finish_check(&key, generation) {
+                        return;
+                    }
                     cx.notify();
                     if d.host != key.0
                         || d.id != key.1

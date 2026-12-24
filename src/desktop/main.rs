@@ -243,6 +243,43 @@ impl Prefs {
 // Give off-screen rows a scroll range until the virtual list measures them.
 const TIMELINE_ROW_HINT: Pixels = px(80.);
 
+#[derive(Default)]
+struct DirectoryBrowse {
+    generation: u64,
+    pending: Option<(usize, String)>,
+}
+
+impl DirectoryBrowse {
+    fn start(&mut self, host: usize, field: String) -> u64 {
+        self.generation += 1;
+        self.pending = Some((host, field));
+        self.generation
+    }
+
+    fn edited(&mut self, field: &str) {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|(_, expected)| expected != field)
+        {
+            self.pending = None;
+        }
+    }
+
+    fn complete(&mut self, generation: u64, host: usize, field: &str) -> bool {
+        if generation != self.generation
+            || self
+                .pending
+                .as_ref()
+                .is_none_or(|(n, expected)| *n != host || expected != field)
+        {
+            return false;
+        }
+        self.pending = None;
+        true
+    }
+}
+
 struct Desk {
     guide_open: bool,
     project_guide: bool,
@@ -280,6 +317,7 @@ struct Desk {
     images: HashMap<(usize, String), Vec<String>>,
     recalling: HashSet<(usize, String)>,
     directory: Option<cosmos_agent::Directory>,
+    directory_browse: DirectoryBrowse,
     marked: HashSet<(usize, String)>,
     tree: tree::Tree,
     edit: Entity<TextareaState>,
@@ -448,6 +486,9 @@ impl Desk {
             InputEvent::PressEnter { .. } => desk.act(Do::Confirm, win, cx),
             InputEvent::Change => {
                 desk.hits.clear();
+                if desk.menu == Menu::New {
+                    desk.directory_browse.edited(&desk.field.read(cx).value());
+                }
                 if desk.menu == Menu::Tree {
                     desk.tree.rebuild(&desk.field.read(cx).value());
                     if let Some(first) = desk.tree.rows.first() {
@@ -537,6 +578,7 @@ impl Desk {
             images: HashMap::new(),
             recalling: HashSet::new(),
             directory: None,
+            directory_browse: Default::default(),
             marked: HashSet::new(),
             tree: Default::default(),
             edit,
@@ -708,6 +750,33 @@ impl Desk {
             i.focus(win, cx);
         });
         self.capture_reply(cx);
+    }
+    fn browse_directory(&mut self, path: String, cx: &Context<Self>) {
+        if self.menu != Menu::New || self.host == 0 {
+            return;
+        }
+        let generation = self
+            .directory_browse
+            .start(self.host, self.field.read(cx).value().to_string());
+        if self.links[self.host]
+            .try_send(Intent::Browse { path, generation })
+            .is_err()
+        {
+            self.directory_browse.pending = None;
+            self.error = tr("Request not sent").into();
+        }
+    }
+    fn complete_directory_browse(
+        &mut self,
+        generation: u64,
+        host: usize,
+        cx: &Context<Self>,
+    ) -> bool {
+        self.menu == Menu::New
+            && host == self.host
+            && self
+                .directory_browse
+                .complete(generation, host, &self.field.read(cx).value())
     }
     fn request(&self, req: Request) {
         let _ = self.links[self.host].try_send(Intent::Call(req));
@@ -938,12 +1007,16 @@ impl Desk {
                         .iter()
                         .find(|s| s.id == d.id)
                         .is_some_and(|s| Some(s.last) != self.tree.cursor);
+                self.attachments
+                    .sync_sessions(n, &prev.data.sessions, &d.sessions);
                 prev.sidebar_order.refresh(&d.sessions);
                 prev.focused = d.sessions.iter().position(|v| v.id == d.id);
                 prev.data = d;
+                if n == self.host {
+                    self.sync_branch(win, cx);
+                }
                 if active {
                     self.sync_child(connected, win, cx);
-                    self.sync_branch(win, cx);
                     self.sync_question(win, cx);
                 }
                 self.reconcile(n, win, cx);
@@ -968,9 +1041,9 @@ impl Desk {
             Update::Result(reply, receipt) => {
                 let req = receipt.request;
                 let reply = *reply;
-                if let Some(dir) = reply.directory
-                    && n == self.host
-                    && self.menu == Menu::New
+                if let Some(generation) = receipt.browse
+                    && self.complete_directory_browse(generation, n, cx)
+                    && let Some(dir) = reply.directory
                 {
                     self.field
                         .update(cx, |i, cx| i.set_value(dir.path.clone(), win, cx));
@@ -982,6 +1055,7 @@ impl Desk {
                         cx.open_with_system(std::path::Path::new(&reply.text));
                     }
                     Request::DeleteSession { id, .. } => {
+                        self.attachments.forget(&(n, id.clone()));
                         self.machines[n].data.sessions.retain(|s| s.id != id);
                         self.prefs.seen.remove(&id);
                         self.prefs.seen_heads.remove(&id);
@@ -996,7 +1070,6 @@ impl Desk {
                         let key = (n, id);
                         self.drafts.remove(&key);
                         self.images.remove(&key);
-                        self.attachments.forget(&key);
                         self.questions.remove(&key);
                         self.recalling.remove(&key);
                     }
@@ -1106,6 +1179,11 @@ impl Desk {
                 self.machines[n].error = e;
             }
             Update::Error(e, receipt) => {
+                if let Some(generation) = receipt.browse
+                    && !self.complete_directory_browse(generation, n, cx)
+                {
+                    return;
+                }
                 if matches!(receipt.request, Request::SubAgent { .. }) {
                     self.child_response(n, &receipt.request, Err(&e), cx);
                     cx.notify();
@@ -1362,10 +1440,11 @@ impl Desk {
             }
             Do::File(a) => self.file_action(a, cx),
             Do::Attach => {
-                if self.sending() {
+                if !self.accepts_files() {
                     return;
                 }
                 let key = (self.host, self.id.clone());
+                let generation = self.attachments.generation(&key);
                 let paths = cx.prompt_for_paths(PathPromptOptions {
                     files: true,
                     directories: false,
@@ -1375,7 +1454,7 @@ impl Desk {
                 cx.spawn(async move |this, cx| {
                     if let Ok(Ok(Some(paths))) = paths.await {
                         let _ = this.update(cx, |desk, cx| {
-                            desk.attach(key, attachments::Input::Paths(paths), cx);
+                            desk.finish_picker(key, generation, paths, cx);
                         });
                     }
                 })
@@ -1413,6 +1492,7 @@ impl Desk {
                 self.id = id;
                 self.reveal_sidebar_group();
                 self.menu = Menu::Closed;
+                self.directory_browse.pending = None;
                 self.toggled.clear();
                 self.sidebar_resize = None;
                 self.restore_reply();
@@ -1589,6 +1669,7 @@ impl Desk {
                 }
                 self.hits.clear();
                 self.directory = None;
+                self.directory_browse.pending = None;
                 if menu == Menu::Dispatch {
                     self.task.update(cx, |f, cx| f.focus(win, cx));
                 }
@@ -1624,11 +1705,6 @@ impl Desk {
                         .unwrap_or_default(),
                     _ => String::new(),
                 };
-                if menu == Menu::New && self.host != 0 {
-                    self.request(Request::Browse {
-                        path: default.clone(),
-                    });
-                }
                 if matches!(menu, Menu::New | Menu::Rename(..) | Menu::Find | Menu::Tree) {
                     self.field.update(cx, |f, cx| {
                         f.set_placeholder(
@@ -1640,9 +1716,12 @@ impl Desk {
                             win,
                             cx,
                         );
-                        f.set_value(default, win, cx);
+                        f.set_value(default.clone(), win, cx);
                         f.focus(win, cx);
                     });
+                    if menu == Menu::New {
+                        self.browse_directory(default, cx);
+                    }
                 } else if menu == Menu::Closed {
                     if self.resume && self.machines[self.host].online {
                         self.restore_page(win, cx);
@@ -1848,7 +1927,7 @@ impl Desk {
             }
             Do::CloseError => self.error.clear(),
             Do::Browse(path) => {
-                self.request(Request::Browse { path });
+                self.browse_directory(path, cx);
             }
             Do::Setting(action) => self.setting(action, win, cx),
             Do::Config => cx.open_with_system(&home()),
@@ -1981,5 +2060,35 @@ mod layout_tests {
         assert!(!p.fold_intermediate && !p.auto_expand_work);
         let json = serde_json::to_value(&p).unwrap();
         assert!(json.get("other_layout").is_none() && json.get("showing_cosmos").is_none());
+    }
+}
+
+#[cfg(test)]
+mod directory_browse_tests {
+    use super::DirectoryBrowse;
+
+    #[test]
+    fn editing_the_path_revokes_pending_browse_even_if_original_text_returns() {
+        let mut browse = DirectoryBrowse::default();
+        let first = browse.start(1, "~".into());
+        assert!(!browse.complete(first, 1, "~/edited"));
+        browse.edited("~/edited");
+        browse.edited("~");
+        assert!(!browse.complete(first, 1, "~"));
+    }
+
+    #[test]
+    fn only_latest_browse_can_update_the_same_hosts_reopened_menu() {
+        let mut browse = DirectoryBrowse::default();
+        let old = browse.start(1, "~".into());
+        browse.pending = None;
+        let reopened = browse.start(1, "~".into());
+        assert!(!browse.complete(old, 1, "~"));
+        let newer = browse.start(1, "~".into());
+        assert!(!browse.complete(reopened, 1, "~"));
+        assert!(!browse.complete(newer, 2, "~"));
+        browse.edited("~"); // The menu's initial set_value may emit Change.
+        assert!(browse.complete(newer, 1, "~"));
+        assert!(!browse.complete(newer, 1, "~"));
     }
 }

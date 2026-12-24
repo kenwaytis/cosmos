@@ -84,12 +84,81 @@ fn clipboard_input(
 pub(super) struct Attachments {
     pub files: HashMap<Key, Vec<Attachment>>,
     pub failures: HashMap<Key, Vec<files::Failure>>,
-    pub checking: HashSet<Key>,
+    checking: HashSet<Key>,
+    // A key can be reused by another branch or a recreated session.
+    generations: HashMap<Key, u64>,
+    next_generation: u64,
     pub options: Option<String>,
     // Keep insertion order even when a second paste is much smaller.
     pending: HashMap<Key, VecDeque<Input>>,
     // Draft previews use indices as keys. Invalidate when indices can be reused.
     pub revision: u64,
+}
+
+impl Attachments {
+    pub(super) fn generation(&mut self, key: &Key) -> u64 {
+        *self.generations.entry(key.clone()).or_insert_with(|| {
+            self.next_generation += 1;
+            self.next_generation
+        })
+    }
+
+    pub(super) fn owns(&self, key: &Key, generation: u64) -> bool {
+        self.generations.get(key) == Some(&generation)
+    }
+
+    fn cancel(&mut self, key: &Key) {
+        self.generations.remove(key);
+        self.pending.remove(key);
+        self.checking.remove(key);
+    }
+
+    pub(super) fn forget(&mut self, key: &Key) {
+        self.cancel(key);
+        self.files.remove(key);
+        self.failures.remove(key);
+    }
+
+    pub(super) fn sync_sessions(&mut self, host: usize, old: &[Session], new: &[Session]) {
+        // Check background composers too: switching away and back must not
+        // revive a picker or a conversion from an earlier branch.
+        let stale: Vec<_> = self
+            .generations
+            .keys()
+            .filter(|(n, id)| {
+                *n == host
+                    && old.iter().find(|s| s.id == *id).is_some_and(|old| {
+                        new.iter()
+                            .find(|s| s.id == *id)
+                            .is_none_or(|new| host == 0 && old.personal && new.branch != old.branch)
+                    })
+            })
+            .cloned()
+            .collect();
+        for key in stale {
+            self.cancel(&key);
+        }
+    }
+
+    pub(super) fn start_check(&mut self, key: &Key) -> u64 {
+        self.checking.insert(key.clone());
+        self.generation(key)
+    }
+
+    pub(super) fn finish_check(&mut self, key: &Key, generation: u64) -> bool {
+        self.owns(key, generation) && self.checking.remove(key)
+    }
+
+    fn finish_load(&mut self, key: &Key, generation: u64) -> Option<Option<Input>> {
+        if !self.owns(key, generation) {
+            return None;
+        }
+        let next = self.pending.get_mut(key)?.pop_front();
+        if next.is_none() {
+            self.pending.remove(key);
+        }
+        Some(next)
+    }
 }
 
 impl Desk {
@@ -140,8 +209,37 @@ impl Desk {
             self.attach((self.host, self.id.clone()), input, cx);
         }
     }
+    fn accepts_attachment_target(&self, key: &Key) -> bool {
+        self.blanks
+            .find(&key.1)
+            .filter(|d| d.on(&self.hosts[key.0]))
+            .map_or_else(
+                || {
+                    self.machines[key.0]
+                        .data
+                        .sessions
+                        .iter()
+                        .any(|s| s.id == key.1)
+                },
+                |d| !d.sending,
+            )
+    }
+
+    pub(super) fn finish_picker(
+        &mut self,
+        key: Key,
+        generation: u64,
+        paths: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.attachments.owns(&key, generation) {
+            self.attach(key, Input::Paths(paths), cx);
+        }
+    }
+
     pub(super) fn attach(&mut self, key: Key, input: Input, cx: &mut Context<Self>) {
-        if matches!(&input,Input::Paths(v) if v.is_empty()) {
+        if !self.accepts_attachment_target(&key) || matches!(&input,Input::Paths(v) if v.is_empty())
+        {
             return;
         }
         if self.recalling.contains(&key) {
@@ -168,6 +266,7 @@ impl Desk {
             return;
         }
         pending.insert(key.clone(), VecDeque::new());
+        let generation = self.attachments.generation(&key);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let mut input = input;
@@ -177,6 +276,12 @@ impl Desk {
                     .spawn(async move { input.load() })
                     .await;
                 let Ok(Some(next)) = this.update(cx, |desk, cx| {
+                    let next = desk.attachments.finish_load(&key, generation)?;
+                    if !desk.accepts_attachment_target(&key) {
+                        desk.attachments.cancel(&key);
+                        cx.notify();
+                        return None;
+                    }
                     match result {
                         Loaded::Files(batch) => desk.append_files(&key, batch, cx),
                         Loaded::Image(url) => {
@@ -185,10 +290,6 @@ impl Desk {
                                 desk.error = diagnostic(&e.to_string());
                             }
                         }
-                    }
-                    let next = desk.attachments.pending.get_mut(&key)?.pop_front();
-                    if next.is_none() {
-                        desk.attachments.pending.remove(&key);
                     }
                     cx.notify();
                     next
@@ -248,10 +349,71 @@ fn append_checked(saved: &mut Vec<String>, urls: Vec<String>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Input, append_checked, clipboard_input, clipboard_url};
+    use super::{Attachments, Input, Session, append_checked, clipboard_input, clipboard_url};
     use gpui::{ClipboardEntry, ClipboardItem, ExternalPaths, Image, ImageFormat};
     use std::{io::Cursor, path::PathBuf};
     const PNG: &[u8] = include_bytes!("../../assets/cosmos.png");
+
+    #[test]
+    fn late_conversion_cannot_drain_replacement_queue_after_branch_switch() {
+        let mut state = Attachments::default();
+        let session = |branch| Session {
+            id: "personal".into(),
+            personal: true,
+            branch,
+            ..Default::default()
+        };
+        let key = (0, "personal".into());
+        let old = state.generation(&key);
+        state
+            .pending
+            .insert(key.clone(), [Input::Bytes(vec![1])].into());
+        state.sync_sessions(0, &[session(1)], &[session(2)]);
+        state.sync_sessions(0, &[session(2)], &[session(1)]);
+
+        let current = state.generation(&key);
+        state
+            .pending
+            .insert(key.clone(), [Input::Bytes(vec![2])].into());
+        assert!(
+            !state.owns(&key, old),
+            "old picker must not attach even after returning"
+        );
+        assert!(state.finish_load(&key, old).is_none());
+        assert!(
+            matches!(state.finish_load(&key, current), Some(Some(Input::Bytes(bytes))) if bytes == [2])
+        );
+        assert!(matches!(state.finish_load(&key, current), Some(None)));
+    }
+
+    #[test]
+    fn deleting_session_revokes_picker_and_preflight_without_touching_other_hosts() {
+        let mut state = Attachments::default();
+        let key = (0, "same-id".into());
+        let other = (1, "same-id".into());
+        let old = state.start_check(&key);
+        let other_generation = state.start_check(&other);
+        state.forget(&key);
+        let current = state.start_check(&key);
+        assert!(!state.owns(&key, old));
+        assert!(!state.finish_check(&key, old));
+        assert!(state.finish_check(&key, current));
+        assert!(state.finish_check(&other, other_generation));
+
+        state.sync_sessions(
+            0,
+            &[Session {
+                id: key.1.clone(),
+                ..Default::default()
+            }],
+            &[],
+        );
+        assert!(
+            !state.owns(&key, current),
+            "deletion from another client revokes the picker too"
+        );
+        assert!(state.owns(&other, other_generation));
+    }
 
     #[test]
     fn paste_prefers_native_images_and_leaves_text_alone() {

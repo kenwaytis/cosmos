@@ -13,6 +13,7 @@ pub enum Intent {
     Reconnect,
     Focus(String),
     Call(Request),
+    Browse { path: String, generation: u64 },
 }
 pub enum Update {
     Remote(anyhow::Result<transport::RemoteStatus>),
@@ -54,11 +55,16 @@ type Inbox = Receiver<(Intent, Bulk)>;
 type Selection = watch::Receiver<(u64, String)>;
 pub struct Receipt {
     pub request: Request,
+    pub browse: Option<u64>,
     _bulk: Bulk,
 }
 impl Receipt {
-    fn new(request: Request, _bulk: Bulk) -> Self {
-        Self { request, _bulk }
+    fn new(request: Request, _bulk: Bulk, browse: Option<u64>) -> Self {
+        Self {
+            request,
+            _bulk,
+            browse,
+        }
     }
 }
 fn heavy(req: &Request) -> bool {
@@ -163,7 +169,7 @@ async fn background(n: usize, host: &Host, req: Request, out: &Out, jobs: &Arc<S
                 n,
                 Update::Error(
                     "Too many operations · request not sent".into(),
-                    Receipt::new(tag, None),
+                    Receipt::new(tag, None, None),
                 ),
             ))
             .await;
@@ -185,22 +191,25 @@ async fn background(n: usize, host: &Host, req: Request, out: &Out, jobs: &Arc<S
         .await;
         let update = match result {
             Ok(Some(reply)) if matches!(tag, Request::Provider { .. }) => {
-                Update::Result(Box::new(reply), Receipt::new(tag, None))
+                Update::Result(Box::new(reply), Receipt::new(tag, None, None))
             }
             Ok(_) => return,
-            Err(e) => Update::Error(format!("{e:#}"), Receipt::new(tag, None)),
+            Err(e) => Update::Error(format!("{e:#}"), Receipt::new(tag, None, None)),
         };
         let _ = out.send((n, update)).await;
     });
 }
-async fn offline(n: usize, mut req: Request, bulk: Bulk, out: &Out) {
+async fn offline(n: usize, mut req: Request, bulk: Bulk, browse: Option<u64>, out: &Out) {
     if let Request::Provider { value, .. } = &mut req {
         *value = String::new();
     }
     let _ = out
         .send((
             n,
-            Update::Error("Offline · request not sent".into(), Receipt::new(req, bulk)),
+            Update::Error(
+                "Offline · request not sent".into(),
+                Receipt::new(req, bulk, browse),
+            ),
         ))
         .await;
 }
@@ -232,7 +241,8 @@ async fn pump(
                     Err(_) => return,
                     Ok((Intent::Retry | Intent::Reconnect,_)) => (),
                     Ok((Intent::Focus(_),_)) => unreachable!(),
-                    Ok((Intent::Call(req),bulk)) => offline(n, req, bulk,&out).await,
+                    Ok((Intent::Call(req),bulk)) => offline(n, req, bulk, None, &out).await,
+                    Ok((Intent::Browse { path, generation }, _)) => offline(n, Request::Browse { path }, None, Some(generation), &out).await,
                 },
                 result = &mut connecting => break result,
             }
@@ -246,7 +256,7 @@ async fn pump(
                 let (mut revision, mut after, mut delay) = (0, 0, 0);
                 loop {
                     let mut frame = None;
-                    let (req, bulk) = tokio::select! {
+                    let (req, bulk, browse) = tokio::select! {
                         biased;
                         changed = selection.changed() => {
                             if changed.is_err() { return; }
@@ -263,7 +273,8 @@ async fn pump(
                                 background(n, &host, req, &out, &jobs).await;
                                 continue;
                             }
-                            Ok((Intent::Call(req), bulk)) => (req, bulk),
+                            Ok((Intent::Call(req), bulk)) => (req, bulk, None),
+                            Ok((Intent::Browse { path, generation }, _)) => (Request::Browse { path }, None, Some(generation)),
                             Err(_) => return,
                         },
                         next = Frame::next(&credit, generation, if immediate { 0 } else { delay }) => {
@@ -272,7 +283,7 @@ async fn pump(
                             (Request::Sync {
                                 stream: cursor.clone(), id: focus.clone(), after, revision,
                                 contact: n == 0 && host.ssh.is_empty(),
-                            }, None)
+                            }, None, None)
                         }
                     };
                     let sync = frame.is_some();
@@ -284,7 +295,7 @@ async fn pump(
                                         n,
                                         Update::Error(
                                             "Unexpected sync reply".into(),
-                                            Receipt::new(req, bulk),
+                                            Receipt::new(req, bulk, browse),
                                         ),
                                     ))
                                     .await;
@@ -395,7 +406,10 @@ async fn pump(
                                 if out
                                     .send((
                                         n,
-                                        Update::Result(Box::new(reply), Receipt::new(req, bulk)),
+                                        Update::Result(
+                                            Box::new(reply),
+                                            Receipt::new(req, bulk, browse),
+                                        ),
                                     ))
                                     .await
                                     .is_err()
@@ -409,7 +423,10 @@ async fn pump(
                                 let _ = out
                                     .send((
                                         n,
-                                        Update::Error(format!("{e:#}"), Receipt::new(req, bulk)),
+                                        Update::Error(
+                                            format!("{e:#}"),
+                                            Receipt::new(req, bulk, browse),
+                                        ),
                                     ))
                                     .await;
                             }
@@ -452,7 +469,8 @@ async fn pump(
                         Err(_)=>return,
                         Ok((Intent::Retry | Intent::Reconnect,_))=>{backoff=1;break;},
                         Ok((Intent::Focus(_),_))=>unreachable!(),
-                        Ok((Intent::Call(req),bulk))=>offline(n,req,bulk,&out).await,
+                        Ok((Intent::Call(req),bulk))=>offline(n, req, bulk, None, &out).await,
+                        Ok((Intent::Browse { path, generation }, _)) => offline(n, Request::Browse { path }, None, Some(generation), &out).await,
                     }
                 }
             }
@@ -554,7 +572,7 @@ mod tests {
             let (Intent::Call(req), bulk) = rx.recv().await.unwrap() else {
                 panic!()
             };
-            offline(0, req, bulk, &out).await;
+            offline(0, req, bulk, None, &out).await;
         }
         assert!(send().is_err());
         assert!(
