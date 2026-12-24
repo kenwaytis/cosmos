@@ -404,13 +404,15 @@ impl Desk {
         let editable = blank.is_none() && self.machines[n].online;
         let selected = self.host == n && self.id == item.id;
         let state = self.status(n, item);
-        let tint = state.color(p);
+        let tint = state.row_color(p);
         let color = if selected {
             p.interaction.selected_foreground
         } else {
             p.foreground.primary
         };
-        let icon = if item.pinned && state == Status::Idle {
+        let icon = if state == Status::Running {
+            I::Play
+        } else if item.pinned && state == Status::Idle {
             I::Pin
         } else {
             state.icon()
@@ -436,7 +438,9 @@ impl Desk {
                 .font_weight(FontWeight::SEMIBOLD)
         })
         .when(!selected, |d| d.hover(move |e| e.bg(p.interaction.hover)))
-        .when(state.active(), |d| d.child(state.tide(clock.clone())))
+        .when(!matches!(state, Status::Idle | Status::Offline), |d| {
+            d.child(state.tide(clock.clone()))
+        })
         .when(state != Status::Idle, |d| {
             d.tooltip(move |w, cx| {
                 gpui_component::tooltip::Tooltip::new(tr(state.title())).build(w, cx)
@@ -451,20 +455,7 @@ impl Desk {
                     d.group_hover("session-row", |d| d.invisible())
                 })
                 .when(state != Status::Idle || item.pinned, |d| {
-                    d.text_color(tint).child(if state == Status::Running {
-                        gpui::svg()
-                            .path(icon.path())
-                            .size(px(14.))
-                            .flex_shrink_0()
-                            .text_color(tint)
-                            .with_timed_transformation(gpui::TimedTransformation::rotation(
-                                std::time::Duration::from_secs(1),
-                                gpui::Transformation::default(),
-                            ))
-                            .into_any_element()
-                    } else {
-                        glyph(icon, 14.).into_any_element()
-                    })
+                    d.text_color(tint).child(glyph(icon, 14.))
                 })
                 .when(
                     item.queued > 0 || (state == Status::Idle && blank.is_none()),

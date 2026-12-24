@@ -72,8 +72,14 @@ impl Status {
         matches!(self, Self::Running | Self::Waiting)
     }
 
-    // Keep dots fixed; move the light through them. Only visible rows arm the
-    // sidebar's shared clock, independent of the conversation's sweep clock.
+    pub(super) fn row_color(self, p: &Ink) -> Hsla {
+        match self {
+            Self::Running => p.status.info,
+            Self::Waiting | Self::Interrupted => p.status.warning,
+            _ => self.color(p),
+        }
+    }
+
     pub(super) fn tide(self, clock: Sweep) -> impl IntoElement {
         canvas(
             |_, _, _| (),
@@ -81,46 +87,73 @@ impl Status {
                 if b.is_empty() || !win.content_mask().bounds.intersects(&b) {
                     return;
                 }
-                let wait = self == Self::Waiting;
-                let period = if wait { 8.8 } else { 4.8 };
-                let phase = if cx.reduce_motion() {
+                let ink = self.row_color(cx.ink());
+                // Static markers and offscreen rows never arm the sidebar clock.
+                let time = if self.active() && !cx.reduce_motion() {
+                    clock.phase(win, cx)
+                } else {
                     0.
-                } else {
-                    clock.phase(win, cx) / period
                 };
-                let p = cx.ink();
-                let (base, peak) = if wait {
-                    (p.status.warning, p.status.waiting)
-                } else {
-                    (p.status.info, p.status.running)
-                };
-                let width = f32::from(b.size.width);
-                let height = f32::from(b.size.height);
-                let mut x = 4.;
-                while x < width - 4. {
-                    let angle = (x / 224. - phase) * std::f32::consts::TAU;
-                    let (wave, hue) = angle.sin_cos();
-                    let center = height * 0.5 + wave * if wait { 7. } else { 9. };
-                    let ink = base.blend(peak.alpha(0.45 + 0.4 * hue));
-                    let strength = 0.14 + 0.28 * x / width;
-                    let mut y = 3.;
-                    while y < height - 2. {
-                        let distance = (y - center).abs() / if wait { 15. } else { 11. };
-                        if distance < 1. {
-                            let alpha = strength * (1. - distance).powi(2);
-                            let bounds =
-                                Bounds::new(b.origin + point(px(x), px(y)), size(px(2.), px(2.)));
-                            win.paint_quad(fill(bounds, ink.alpha(alpha)).corner_radii(px(1.)));
+                let breath = (std::f32::consts::TAU * time / 3.).cos();
+                if self.active() {
+                    let (back, front, opacity) = if self == Self::Waiting {
+                        (0., 0., 0.12 + 0.05 * breath)
+                    } else {
+                        (time / 4., -time / 6., 0.19)
+                    };
+                    for (phase, height, alpha) in
+                        [(back, 30., opacity), (front, 23., opacity * 0.55)]
+                    {
+                        if let Ok(path) = wave(b, phase, height).build() {
+                            win.paint_path(path, ink.alpha(alpha));
                         }
-                        y += 3.4;
                     }
-                    x += 3.4;
+                }
+                let center = b.origin + point(px(16.), b.size.height / 2.);
+                let mut mark = |dy, w, h, radius, color| {
+                    let rect =
+                        Bounds::centered_at(center + point(px(0.), px(dy)), size(px(w), px(h)));
+                    win.paint_quad(fill(rect, color).corner_radii(px(radius)));
+                };
+                match self {
+                    Self::Running | Self::Completed => mark(0., 8., 8., 4., ink),
+                    Self::Waiting => mark(0., 8., 8., 4., ink.alpha(0.84 + 0.16 * breath)),
+                    Self::Failed => mark(0., 4., 14., 2., ink),
+                    Self::Interrupted => {
+                        mark(-5., 4., 7., 2., ink);
+                        mark(5., 4., 7., 2., ink);
+                    }
+                    Self::Stopped => mark(0., 7., 7., 2., ink),
+                    Self::Idle | Self::Offline => (),
                 }
             },
         )
         .absolute()
         .inset_0()
     }
+}
+
+// One wavelength per row. Round the lower corners inside the path because
+// the canvas is not clipped by the row's background radius.
+fn wave(b: Bounds<Pixels>, phase: f32, height: f32) -> PathBuilder {
+    let w = f32::from(b.size.width);
+    let h = f32::from(b.size.height);
+    let at = |x, y| b.origin + point(px(x), px(y));
+    let depth =
+        |t: f32| height * (0.47 + 0.4 * ((t + phase.fract()) * std::f32::consts::TAU).sin());
+    let radius = 6_f32.min(depth(0.)).min(w / 2.);
+    let mut path = PathBuilder::fill();
+    path.move_to(at(0., h - depth(0.)));
+    for i in 1..=48 {
+        let t = i as f32 / 48.;
+        path.line_to(at(w * t, h - depth(t)));
+    }
+    path.line_to(at(w, h - radius));
+    path.curve_to(at(w - radius, h), at(w, h));
+    path.line_to(at(radius, h));
+    path.curve_to(at(0., h - radius), at(0., h));
+    path.close();
+    path
 }
 
 #[derive(Default)]
