@@ -1,5 +1,6 @@
 //! Local path grants. Never open paths from history, clipboard text or a remote host.
 use super::*;
+use crate::media::Source;
 use FileLabel as F;
 use cosmos_agent::attachments::select;
 use gpui_kit_assets::IconName as I;
@@ -294,6 +295,9 @@ impl Desk {
         .detach();
     }
 }
+fn previewable(a: &Attachment) -> bool {
+    a.source == "local" && matches!(a.kind.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif")
+}
 fn attachment_size(a: &Attachment) -> String {
     match a.size {
         0..1024 => format!("{} B", a.size),
@@ -322,8 +326,83 @@ impl Desk {
         };
         format!("{}: {}{}", tr("Source"), source, status)
     }
-    pub(super) fn history_files(&self, mut item: Div, e: &Entry, cx: &Context<Self>) -> Div {
+    fn image_tile(&self, src: Source, id: String, cx: &Context<Self>) -> Div {
         let p = cx.ink();
+        let muted = p.foreground.muted;
+        div()
+            .group("image-tile")
+            .relative()
+            .flex_shrink_0()
+            .size(px(80.))
+            .rounded_lg()
+            .overflow_hidden()
+            .bg(p.surface.input)
+            .child(
+                img(Self::picture(Some(src.clone()), cx.weak_entity()))
+                    .id(id)
+                    .size_full()
+                    .object_fit(ObjectFit::Contain)
+                    .cursor_pointer()
+                    .with_loading(move || label(tr("Image"), muted).into_any_element())
+                    .with_fallback(move || {
+                        label(tr("Invalid or oversized image"), muted).into_any_element()
+                    })
+                    .on_click(cx.listener(move |d, _, _, cx| d.zoom(&src, cx))),
+            )
+    }
+    fn draft_tile(
+        &self,
+        src: Source,
+        index: usize,
+        file: Option<&Attachment>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let control = |id, icon, action| {
+            self.button(id, icon, "", action, cx)
+                .absolute()
+                .top_0()
+                .size(px(24.))
+                .px_0()
+                .bg(cx.ink().surface.canvas)
+                .rounded_full()
+                .invisible()
+                .group_hover("image-tile", |d| d.visible())
+        };
+        let mut tile = self.image_tile(src, format!("draft-image-{index}"), cx);
+        let remove = if let Some(a) = file {
+            if self.personal() {
+                tile = tile.child(
+                    control(
+                        ("authorize-image", index),
+                        I::SlidersHorizontal,
+                        Do::File(Action::Options(a.id.clone())),
+                    )
+                    .left_0(),
+                );
+            }
+            Do::File(Action::Remove(a.id.clone()))
+        } else {
+            Do::RemoveImage(index)
+        };
+        tile.child(control(("remove-image", index), I::X, remove).right_0())
+    }
+    pub(super) fn attachments(&self, mut item: Div, e: &Entry, cx: &Context<Self>) -> Div {
+        let p = cx.ink();
+        let mut strip = row()
+            .id(format!("history-images-{}", e.id))
+            .max_w_full()
+            .gap_2()
+            .overflow_x_scroll();
+        let n = e.data["images"].as_array().map_or(0, Vec::len);
+        let mut has_images = n > 0;
+        for index in 0..n {
+            let src = Source::Host(
+                self.host,
+                self.id.clone(),
+                cosmos_agent::ImageRef::Attachment { node: e.id, index },
+            );
+            strip = strip.child(self.image_tile(src, format!("attachment-{}-{index}", e.id), cx));
+        }
         for (index, value) in e.data["attachments"]
             .as_array()
             .into_iter()
@@ -334,6 +413,20 @@ impl Desk {
                 item = item.child(label(tr("Unsupported file or path"), p.status.warning));
                 continue;
             };
+            if e.kind == "user" && previewable(&a) {
+                let src = Source::Host(
+                    self.host,
+                    self.id.clone(),
+                    cosmos_agent::ImageRef::FilePreview { node: e.id, index },
+                );
+                strip = strip.child(self.image_tile(
+                    src,
+                    format!("history-image-{}-{index}", e.id),
+                    cx,
+                ));
+                has_images = true;
+                continue;
+            }
             let scope = if a.targets.is_empty() {
                 tr("This session only").to_owned()
             } else {
@@ -382,7 +475,7 @@ impl Desk {
                     )),
             );
         }
-        item
+        item.when(has_images, |d| d.child(strip))
     }
     fn target_choices(&self, i: usize, a: &Attachment, cx: &Context<Self>) -> Div {
         let p = cx.ink();
@@ -452,7 +545,7 @@ impl Desk {
             .failures
             .get(&(self.host, self.id.clone()))
             .map_or(&[][..], Vec::as_slice);
-        if files.is_empty() && errors.is_empty() {
+        if files.is_empty() && errors.is_empty() && self.attached().is_empty() {
             return area;
         }
         let p = cx.ink();
@@ -479,7 +572,33 @@ impl Desk {
                     .child(self.button(("skip", i), I::X, "", Do::File(Action::Dismiss(i)), cx)),
             );
         }
+        let mut strip = row()
+            .id("draft-images")
+            .w_full()
+            .gap_2()
+            .overflow_x_scroll();
+        let mut count = self.attached().len();
+        for index in 0..count {
+            let src = Source::Draft(self.host, self.id.clone(), self.attachments.revision, index);
+            strip = strip.child(self.draft_tile(src, index, None, cx));
+        }
+        let mut has_rows = !errors.is_empty();
         for (i, a) in files.iter().enumerate() {
+            if previewable(a) {
+                strip = strip.child(self.draft_tile(
+                    Source::File(Box::new(a.clone())),
+                    count,
+                    Some(a),
+                    cx,
+                ));
+                count += 1;
+                if self.personal() && self.attachments.options.as_ref() == Some(&a.id) {
+                    list = list.child(self.target_choices(i, a, cx));
+                    has_rows = true;
+                }
+                continue;
+            }
+            has_rows = true;
             let mut targets = row().id(("grant", i)).gap_1().overflow_x_scroll();
             let scope = if a.targets.is_empty() {
                 tr("This session only").into()
@@ -545,7 +664,8 @@ impl Desk {
                 ))
             },
         )
-        .child(list)
+        .when(count > 0, |d| d.child(strip))
+        .when(has_rows, |d| d.child(list))
     }
 }
 

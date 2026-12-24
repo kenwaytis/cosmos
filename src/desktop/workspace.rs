@@ -426,61 +426,6 @@ impl Desk {
             area = area.child(label(tr("Checking attachments…"), p.foreground.muted));
         }
         area = self.file_strip(area, cx);
-        if !self.attached().is_empty() {
-            let mut strip = row()
-                .id("draft-images")
-                .w_full()
-                .gap_2()
-                .overflow_x_scroll();
-            for index in 0..self.attached().len() {
-                let src = crate::media::Source::Draft(
-                    self.host,
-                    self.id.clone(),
-                    self.attachments.revision,
-                    index,
-                );
-                let muted = p.foreground.muted;
-                strip = strip.child(
-                    div()
-                        .relative()
-                        .flex_shrink_0()
-                        .size(px(80.))
-                        .rounded_lg()
-                        .overflow_hidden()
-                        .bg(p.surface.input)
-                        .child(
-                            img(Self::picture(Some(src.clone()), cx.weak_entity()))
-                                .id(("draft-image", index))
-                                .size_full()
-                                .object_fit(ObjectFit::Contain)
-                                .cursor_pointer()
-                                .with_loading(move || label(tr("Image"), muted).into_any_element())
-                                .with_fallback(move || {
-                                    label(tr("Invalid or oversized image"), muted)
-                                        .into_any_element()
-                                })
-                                .on_click(cx.listener(move |d, _, _, cx| d.zoom(&src, cx))),
-                        )
-                        .child(
-                            self.button(
-                                ("remove-image", index),
-                                I::X,
-                                "",
-                                Do::RemoveImage(index),
-                                cx,
-                            )
-                            .absolute()
-                            .top_0()
-                            .right_0()
-                            .size(px(24.))
-                            .px_0()
-                            .bg(p.surface.canvas)
-                            .rounded_full(),
-                        ),
-                );
-            }
-            area = area.child(strip);
-        }
         let input = col()
             .capture_action(cx.listener(Self::paste_image))
             .w_full();

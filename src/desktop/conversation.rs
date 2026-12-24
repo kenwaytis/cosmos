@@ -232,31 +232,6 @@ impl Desk {
             .child(grow())
             .child(self.button((key, ix), I::Copy, "", Do::Copy(text.to_owned()), cx))
     }
-    pub(super) fn attachments(&self, mut item: Div, e: &Entry, cx: &Context<Self>) -> Div {
-        item = self.history_files(item, e, cx);
-        let n = e.data["images"].as_array().map_or(0, Vec::len);
-        for index in 0..n {
-            let src = Source::Host(
-                self.host,
-                self.id.clone(),
-                cosmos_agent::ImageRef::Attachment { node: e.id, index },
-            );
-            let color = cx.ink().foreground.muted;
-            item = item.child(
-                img(Self::picture(Some(src.clone()), cx.weak_entity()))
-                    .id(format!("attachment-{}-{index}", e.id))
-                    .max_w_full()
-                    .object_fit(ObjectFit::Contain)
-                    .cursor_pointer()
-                    .with_loading(move || label(tr("Image"), color).into_any_element())
-                    .with_fallback(move || {
-                        label(tr("Invalid or oversized image"), color).into_any_element()
-                    })
-                    .on_click(cx.listener(move |d, _, _, cx| d.zoom(&src, cx))),
-            );
-        }
-        item
-    }
     fn markdown(&self, ix: usize, key: &str, text: &str, cx: &Context<Self>) -> Div {
         let host = self.host;
         let id = self.id.clone();

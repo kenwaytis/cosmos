@@ -608,6 +608,7 @@ pub struct Snapshot {
 #[serde(rename_all = "snake_case")]
 pub enum ImageRef {
     Attachment { node: i64, index: usize },
+    FilePreview { node: i64, index: usize },
     Workspace(String),
 }
 #[derive(Clone, Serialize, Deserialize)]

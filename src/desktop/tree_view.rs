@@ -529,11 +529,7 @@ impl Desk {
                     .child(text.to_owned()),
             );
         }
-        if self.personal() {
-            body = body.child(self.attachments(col(), e, cx));
-        } else {
-            body = body.child(self.history_files(col(), e, cx));
-        }
+        body = body.child(self.attachments(col(), e, cx));
         body = body.child(div().flex_shrink_0().child(e.text.clone()));
         if t.mode == Mode::Branch {
             return area.child(body).child(

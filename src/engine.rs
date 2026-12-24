@@ -512,6 +512,18 @@ impl Engine {
                             .context("Missing image")
                     })
                 }
+                ImageRef::FilePreview { node, index } => {
+                    // Never accept a preview path from the client or a delegated entry.
+                    let plan = self.lock().store.attachment_plan(&id, node)?;
+                    Box::new(move || {
+                        let entries = plan.load(|_| {})?;
+                        let e = &entries[0];
+                        ensure!(e.kind == "user", "Missing image");
+                        let a: attachments::Attachment =
+                            serde_json::from_value(e.data["attachments"][index].clone())?;
+                        crate::image_data_url(&a.preview_bytes()?)?.context("Invalid image")
+                    })
+                }
                 ImageRef::Workspace(path) => {
                     let session = self.lock().store.get(&id)?;
                     Box::new(move || workspace_image(&session, &path))

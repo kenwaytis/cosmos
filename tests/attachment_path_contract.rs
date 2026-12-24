@@ -747,3 +747,26 @@ fn cell_to_pi_handoff_retains_file_only_owner_and_prunes_sibling() {
     }
     lab.audit(&id, &[&hidden, &sibling], &[&hit]);
 }
+
+#[test]
+fn sent_image_preview_uses_the_journal_grant() {
+    let lab = Lab::new();
+    let id = token();
+    let path = lab.originals.join("预览.png");
+    let png = include_bytes!("../assets/cosmos.png");
+    fs::write(&path, png).unwrap();
+    let a = select(&path).unwrap();
+    lab.call(json!({"op":"attached","request":lab.start(&id),"attachments":[a]}));
+    lab.step(|body| {
+        assert!(!body.to_string().contains("data:image/"));
+        done()
+    });
+    let snap = lab.idle(&id);
+    let node = snap.entries.iter().find(|e| e.kind == "user").unwrap().id;
+    let reply =
+        lab.call(json!({"op":"image","id":id,"source":{"file_preview":{"node":node,"index":0}}}));
+    assert_eq!(
+        reply.text,
+        cosmos_agent::image_data_url(png).unwrap().unwrap()
+    );
+}

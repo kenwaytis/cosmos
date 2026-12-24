@@ -15,6 +15,7 @@ pub enum Source {
     Web(reqwest::Url),
     #[cfg(target_os = "linux")]
     Preview(String, String),
+    File(Box<Attachment>),
     Draft(usize, String, u64, usize),
 }
 impl Source {
@@ -37,6 +38,7 @@ impl Source {
         local: Option<String>,
     ) -> Result<Vec<u8>> {
         let data = match self {
+            Self::File(a) => return tokio::task::spawn_blocking(move || a.preview_bytes()).await?,
             Self::Draft(..) => local.context("Missing image")?,
             Self::Web(url) => return download(url).await,
             #[cfg(target_os = "linux")]
@@ -267,7 +269,7 @@ impl Desk {
             }
             Source::Host(n, ..) if !self.machines[*n].online => return None,
             Source::Host(n, ..) => *n,
-            Source::Web(_) => self.host,
+            Source::File(_) | Source::Web(_) => self.host,
             #[cfg(target_os = "linux")]
             Source::Preview(..) => 0,
         };

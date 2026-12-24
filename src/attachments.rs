@@ -153,6 +153,22 @@ impl Attachment {
         );
         Ok(())
     }
+    /// Display only. Bind both checks and the bounded read to the same handle.
+    pub fn preview_bytes(&self) -> Result<Vec<u8>> {
+        ensure!(
+            self.size <= crate::MAX_IMAGE_BYTES as u64,
+            "Image exceeds 8 MiB"
+        );
+        let mut file = self.checked()?;
+        let mut bytes = Vec::new();
+        (&mut file).take(self.size + 1).read_to_end(&mut bytes)?;
+        self.verify(&file)?;
+        ensure!(
+            bytes.len() as u64 == self.size && crate::image_mime(&bytes).is_some(),
+            "Invalid image"
+        );
+        Ok(bytes)
+    }
     fn checked(&self) -> Result<File> {
         ensure!(
             self.source == "local" && !self.path.is_empty(),
@@ -642,6 +658,21 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn preview_requires_original_local_image() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("图.png");
+        let png = include_bytes!("../assets/cosmos.png");
+        fs::write(&path, png)?;
+        let mut a = select(&path)?;
+        assert_eq!(a.preview_bytes()?, png);
+        a.source = "remote".into();
+        assert!(a.preview_bytes().is_err());
+        a.source = "local".into();
+        fs::write(path, b"replacement")?;
+        assert!(a.preview_bytes().is_err());
+        Ok(())
+    }
     #[tokio::test]
     async fn text_cursor_search_and_identity() -> Result<()> {
         let d = tempfile::tempdir()?;
