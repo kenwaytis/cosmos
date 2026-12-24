@@ -19,6 +19,13 @@ fn model_uses(
     {
         uses.entry(name.into()).or_default().push("Session title");
     }
+    if let Some(name) = data
+        .subagent_settings
+        .as_ref()
+        .and_then(|s| s.model.as_ref())
+    {
+        uses.entry(name.clone()).or_default().push("Sub Agents");
+    }
     for name in delegated {
         uses.entry(name.clone())
             .or_default()

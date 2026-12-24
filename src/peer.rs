@@ -13,46 +13,39 @@ fn with_attachments(mut list: Vec<Value>) -> Vec<Value> {
     }
     list
 }
-pub fn tools() -> Vec<Value> {
-    let string = json!({"type":"string"});
-    let number = json!({"type":"integer","minimum":0});
-    let tool = |name: &str, description: &str, mut props: Value, required: &[&str]| {
-        props["host"] = json!({"type":"string","description":"Optional authorized remote host name from list_sessions"});
-        json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":props,"required":required,"additionalProperties":false}})
-    };
-    let list = vec![
-        tool(
-            "list_sessions",
-            "Discover directly linked Cosmos sessions, agents and native model routes.",
-            json!({}),
-            &[],
-        ),
-        tool(
-            "read_session",
-            "Read public history on the active branch, optionally after a node. Omit session for self.",
-            json!({"session":string,"after":number,"limit":number}),
-            &[],
-        ),
-        tool(
-            "start_session",
-            "Start a connected peer in this workspace. Use an advertised agent id, optional model route, and a unique stable key for retries. Optional wait in seconds.",
-            json!({"agent":string,"model":string,"message":string,"key":string,"wait":number}),
-            &["agent", "message", "key"],
-        ),
-        tool(
-            "send_message",
-            "Send to a connected peer at its next step by default (steer), or after completion (follow). Use a stable unique key for retries. Optional wait in seconds. Never auto-reply in a loop.",
-            json!({"session":string,"message":string,"key":string,"wait":number,"mode":{"type":"string","enum":["steer","follow"]}}),
-            &["session", "message", "key"],
-        ),
-    ];
-    with_attachments(list)
+/// Derived by the Host, never deserialized from model arguments. Only full
+/// sessions receive a peer token. Child runs have no implicit attachment scope.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Identity {
+    Personal,
+    Coding,
+    SubAgent,
 }
-/// Stable per-role schemas for Cell, Pi and both MCP adapters. The flag
-/// selects documentation only; authorization always uses the live Host token.
-pub fn scoped(personal: bool) -> Vec<Value> {
-    if !personal {
-        return tools();
+impl Identity {
+    pub fn session(session: &Session) -> Self {
+        Self::full(session.personal)
+    }
+    pub fn full(personal: bool) -> Self {
+        if personal {
+            Self::Personal
+        } else {
+            Self::Coding
+        }
+    }
+    pub fn allows(self, name: &str) -> bool {
+        match self {
+            Self::Personal => is_tool(name),
+            Self::Coding => attachment_tool(name),
+            Self::SubAgent => false,
+        }
+    }
+}
+
+pub fn scoped(identity: Identity) -> Vec<Value> {
+    match identity {
+        Identity::Coding => return attachments::tools(),
+        Identity::SubAgent => return vec![],
+        Identity::Personal => {}
     }
     let string = json!({"type":"string"});
     let boolean = json!({"type":"boolean"});
@@ -138,21 +131,21 @@ pub fn personal_tool(name: &str) -> bool {
             | "add_workspace"
     )
 }
-pub fn is_tool(name: &str) -> bool {
-    matches!(
-        name,
-        "list_sessions"
-            | "read_session"
-            | "start_session"
-            | "send_message"
-            | "read_attachment"
-            | "search_attachment"
-    )
+pub fn attachment_tool(name: &str) -> bool {
+    matches!(name, "read_attachment" | "search_attachment")
 }
-pub fn extension(exe: &std::path::Path, personal: bool) -> Result<String> {
+pub fn is_tool(name: &str) -> bool {
+    personal_tool(name)
+        || attachment_tool(name)
+        || matches!(
+            name,
+            "list_sessions" | "read_session" | "start_session" | "send_message"
+        )
+}
+pub fn extension(exe: &std::path::Path, identity: Identity) -> Result<String> {
     Ok(include_str!("peer.mjs")
         .replace("__EXE__", &serde_json::to_string(exe)?)
-        .replace("__TOOLS__", &serde_json::to_string(&scoped(personal))?))
+        .replace("__TOOLS__", &serde_json::to_string(&scoped(identity))?))
 }
 async fn invoke(params: &Value) -> Result<String> {
     let token = std::env::var("COSMOS_PEER_TOKEN")?;
@@ -183,7 +176,18 @@ pub async fn serve(single: bool) -> Result<()> {
             }
             "ping" => json!({}),
             "tools/list" => {
-                json!({"tools":scoped(std::env::var("COSMOS_PERSONAL").is_ok_and(|v|v=="1"))})
+                // Even discovery requires a live capability. Ignore role hints in
+                // the environment and any client-supplied list parameters.
+                match invoke(&json!({"name":"tools/list","arguments":{}})).await {
+                    Ok(text) => serde_json::from_str(&text)?,
+                    Err(e) => {
+                        println!(
+                            "{}",
+                            json!({"jsonrpc":"2.0","id":r["id"],"error":{"code":-32000,"message":e.to_string()}})
+                        );
+                        continue;
+                    }
+                }
             }
             "tools/call" => {
                 let output = invoke(&r["params"]).await;
@@ -200,4 +204,34 @@ pub async fn serve(single: bool) -> Result<()> {
         println!("{}", json!({"jsonrpc":"2.0","id":r["id"],"result":result}));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn peer_schemas_match_identity_and_cannot_be_shadowed() -> Result<()> {
+        let cfg = Config::parse(&format!(
+            "{TEMPLATE}\n[[extensions]]\nslot='tool'\nname='discover'\ncommand='echo legacy'\ndescription='legacy'"
+        ))?;
+        for id in [Identity::Coding, Identity::Personal, Identity::SubAgent] {
+            let schemas = scoped(id);
+            assert!(!id.allows("start_routed_v1"));
+            for schema in scoped(Identity::Personal) {
+                let name = schema["name"].as_str().unwrap();
+                assert_eq!(id.allows(name), schemas.contains(&schema));
+                if id != Identity::SubAgent {
+                    let definitions = tools::scoped(&cfg, id);
+                    assert_eq!(
+                        definitions
+                            .iter()
+                            .filter(|t| t["function"]["name"] == name)
+                            .count(),
+                        usize::from(id.allows(name))
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
 }

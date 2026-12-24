@@ -106,6 +106,7 @@ struct Journal {
     queue_high: i64,
     provisional_title: bool,
     nodes: Vec<Index>,
+    observations: BTreeMap<i64, subagent::Summary>,
     seq: i64,
     end: u64,
     // A native cursor is a single-use lease, not a property of an ancestor.
@@ -211,6 +212,7 @@ impl Journal {
             queue_high: 0,
             provisional_title: false,
             nodes: vec![],
+            observations: Default::default(),
             receipts: BTreeMap::new(),
             chat_receipts: BTreeMap::new(),
             chat_tails: BTreeMap::new(),
@@ -377,6 +379,11 @@ impl Journal {
                     // Match the public projection used by external adapters. Never
                     // charge for the local path/identity, or add them to the text.
                     let handoff_bytes = e.text.len() + attachments::metadata(&attachments).len();
+                    if e.kind == subagent::native::KIND
+                        && let Ok(s) = serde_json::from_value(e.data["summary"].clone())
+                    {
+                        self.observations.insert(e.id, s);
+                    }
                     self.nodes.push(Index {
                         attachments,
                         handoff_bytes,
@@ -662,7 +669,7 @@ impl Journal {
         ids.retain(|&id| {
             matches!(
                 self.node(id).kind.as_str(),
-                "user" | "peer" | "wake" | "assistant" | "call" | "summary" | "tool"
+                "user" | "peer" | "wake" | "subagent" | "assistant" | "call" | "summary" | "tool"
             )
         });
         if let Some(i) = ids.iter().rposition(|&id| self.node(id).kind == "summary") {
@@ -1141,10 +1148,11 @@ impl Store {
     pub fn delta(&self, id: &str, after: i64) -> Result<(bool, ReadPlan)> {
         let l = self.log(id)?;
         let reset = after == 0 || after < l.session.branch || after > l.session.last;
-        Ok((
-            reset,
-            l.plan(l.path_to(l.session.head, if reset { 0 } else { after })),
-        ))
+        let mut path = l.path_to(l.session.head, if reset { 0 } else { after });
+        if !l.observations.is_empty() {
+            path.retain(|id| !l.observations.contains_key(id));
+        }
+        Ok((reset, l.plan(path)))
     }
     #[cfg(test)]
     fn entries(&self, id: &str, after: i64) -> Result<(bool, Vec<Entry>)> {
@@ -1174,6 +1182,53 @@ impl Store {
             head = n.parent;
         }
         Ok(allowed)
+    }
+    /// Resolve ownership from committed parent links, including after a jump.
+    pub fn child_projection(
+        &self,
+        id: &str,
+        history: &[subagent::Summary],
+        active: Option<i64>,
+    ) -> Vec<subagent::Summary> {
+        let Ok(log) = self.log(id) else { return vec![] };
+        if history.is_empty() && log.observations.is_empty() {
+            return vec![];
+        }
+        let mut branch = std::collections::HashSet::new();
+        let mut native = BTreeMap::new();
+        let mut node = log.session.head;
+        while node > 0 {
+            if !history.is_empty() {
+                branch.insert(node);
+            }
+            if let Some(s) = log.observations.get(&node) {
+                native.entry(&s.id).or_insert(s);
+            }
+            node = log.node(node).parent;
+        }
+        let mut out: Vec<_> = history
+            .iter()
+            .filter(|s| branch.contains(&s.node))
+            .cloned()
+            .collect();
+        for mut s in native.into_values().cloned() {
+            if s.state == "running" && Some(s.parent_run) != active {
+                s.state = "interrupted".into();
+                s.waiting = false;
+                s.activity.clear();
+            }
+            out.push(s);
+        }
+        out
+    }
+    pub fn native_events(&self, id: &str, agent: &str) -> Result<Option<ReadPlan>> {
+        let l = self.log(id)?;
+        if l.observations.is_empty() {
+            return Ok(None);
+        }
+        let mut ids = l.path_to(l.session.head, 0);
+        ids.retain(|n| l.observations.get(n).is_some_and(|s| s.id == agent));
+        Ok(Some(l.plan(ids)))
     }
     pub fn model_path(&self, id: &str) -> Result<ReadPlan> {
         self.log(id)?.context()
@@ -1347,38 +1402,6 @@ impl Store {
     }
     pub fn cursor(&self, id: &str, agent: &str) -> Result<Option<(String, i64)>> {
         Ok(self.log(id)?.native.get(agent).cloned())
-    }
-    // Page over visible owners, retaining any contiguous call nodes needed to
-    // reconstruct the owner. Never decode the rest of a long journal.
-    pub fn page(&self, id: &str, after: i64, limit: usize) -> Result<ReadPlan> {
-        let l = self.log(id)?;
-        let mut count = 0;
-        let path = l
-            .path_to(l.session.head, 0)
-            .into_iter()
-            .filter(|n| {
-                *n > after
-                    && matches!(
-                        l.node(*n).kind.as_str(),
-                        "user"
-                            | "peer"
-                            | "assistant"
-                            | "tool"
-                            | "summary"
-                            | "output"
-                            | "error"
-                            | "call"
-                    )
-            })
-            .skip_while(|n| l.node(*n).kind == "call")
-            .take_while(|n| {
-                if l.node(*n).kind != "call" {
-                    count += 1;
-                }
-                count <= limit
-            })
-            .collect();
-        Ok(l.plan(path))
     }
     /// Only fetch public owners; multi-megabyte private attachments and
     /// discarded tool results must not scale with the size of a long branch.

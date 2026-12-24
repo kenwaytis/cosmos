@@ -12,6 +12,8 @@ mod appearance;
 mod model_center;
 #[path = "remote_view.rs"]
 mod remote_view;
+#[path = "settings_subagents.rs"]
+mod subagents;
 #[path = "update_view.rs"]
 mod update_view;
 
@@ -113,6 +115,9 @@ fn picker(kind: Picker, value: &str, p: &Ink, cx: &Context<Desk>) -> Div {
                     | Picker::Model
                     | Picker::Visibility
                     | Picker::TitleModel
+                    | Picker::SubagentLimit
+                    | Picker::SubagentModel
+                    | Picker::SubagentEffort
                     | Picker::TitleEffort
             ) {
                 32.
@@ -735,6 +740,7 @@ impl Desk {
                 Page::Appearance => I::Palette,
                 Page::Models => I::Boxes,
                 Page::Agents => I::Orbit,
+                Page::Subagents => I::Layers,
                 Page::Hosts => I::Server,
                 Page::Keys => I::Keyboard,
                 Page::Updates => I::RefreshCw,
@@ -828,6 +834,7 @@ impl Desk {
                     Page::Appearance => self.appearance(&q, cx),
                     Page::Models => self.models(&q, cx),
                     Page::Agents => self.agents(&q, cx),
+                    Page::Subagents => self.subagent_settings(&q, cx),
                     Page::Hosts => self.connections(&q, cx),
                     Page::Keys => self.shortcuts(&q, cx),
                     Page::Cosmos
@@ -946,19 +953,22 @@ impl Desk {
                         })),
                 )
             })
-            .when(page == Page::Models && !search && sheet.is_none(), |s| {
-                let n = self.settings.scope;
-                s.child(picker(
-                    Picker::Host,
-                    if n == 0 {
-                        tr("This computer")
-                    } else {
-                        &self.hosts[n].name
-                    },
-                    p,
-                    cx,
-                ))
-            })
+            .when(
+                matches!(page, Page::Models | Page::Subagents) && !search && sheet.is_none(),
+                |s| {
+                    let n = self.settings.scope;
+                    s.child(picker(
+                        Picker::Host,
+                        if n == 0 {
+                            tr("This computer")
+                        } else {
+                            &self.hosts[n].name
+                        },
+                        p,
+                        cx,
+                    ))
+                },
+            )
             .child(self.button("close-settings", I::X, "", Do::Open(Menu::Closed), cx));
         // Keep search, nested editors and asynchronous refreshes from moving a
         // detail page. Each handle survives both tab changes and palette updates.
@@ -1074,7 +1084,7 @@ impl Desk {
             .overflow_y_scroll()
             .max_h(px(268.))
             .w(px(match kind {
-                Picker::Model | Picker::TitleModel => 386.,
+                Picker::Model | Picker::TitleModel | Picker::SubagentModel => 386.,
                 Picker::SendTiming => 292.,
                 _ => 222.,
             }))
@@ -1156,6 +1166,9 @@ impl Desk {
                     )
                 })
                 .collect(),
+            Picker::SubagentLimit | Picker::SubagentModel | Picker::SubagentEffort => {
+                self.subagent_options(kind)
+            }
             Picker::TitleModel => {
                 let data = &self.machines[selected].data;
                 let cat = &data.catalog;

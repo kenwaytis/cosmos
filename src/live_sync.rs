@@ -23,6 +23,8 @@ pub struct LivePatch {
     pub revision: u64,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub activities: Vec<(String, String)>,
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub child_activity: Vec<(String, String)>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) draft: Option<DraftTail>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -104,6 +106,12 @@ impl LivePatch {
             e.at = d.at;
             e.data = d.data;
         }
+        for (id, activity) in self.child_activity {
+            let Some(child) = s.subagents.iter_mut().find(|c| c.id == id) else {
+                return false;
+            };
+            child.activity = activity;
+        }
         for (id, label) in self.activities {
             if s.id == id {
                 s.live.action.clone_from(&label);
@@ -119,4 +127,30 @@ impl LivePatch {
         s.revision = self.revision;
         true
     }
+}
+
+#[test]
+fn child_activity_requires_the_same_projection_and_does_not_replace_parent_draft() {
+    let mut s = Snapshot {
+        id: "parent".into(),
+        revision: 5,
+        subagents: vec![subagent::Summary {
+            id: "job".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    s.live.text = "draft".into();
+    let patch = LivePatch {
+        id: "parent".into(),
+        base: 5,
+        revision: 6,
+        child_activity: vec![("job".into(), "read".into())],
+        ..Default::default()
+    };
+    assert!(!patch.changes_live());
+    assert!(patch.clone().apply(&mut s));
+    assert_eq!(s.subagents[0].activity, "read");
+    assert_eq!(s.live.text, "draft");
+    assert!(!patch.apply(&mut s));
 }

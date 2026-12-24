@@ -3,6 +3,7 @@ pub(crate) mod managed;
 mod network;
 mod routes;
 mod runtime;
+mod subagents;
 mod sync;
 mod title;
 use crate::{store::Store, tools::Progress, *};
@@ -45,6 +46,7 @@ struct Waiting {
     resume: tokio::sync::oneshot::Sender<()>,
 }
 struct Run {
+    children: subagents::Scope,
     changes: sync::Changes,
     directory_answer: Option<tokio::sync::oneshot::Sender<DirectoryChoice>>,
     declined: std::collections::HashSet<String>,
@@ -72,6 +74,7 @@ struct ProjectionKey {
     config_epoch: u64,
 }
 struct State {
+    archive: subagents::Archive,
     directory_revision: String,
     registry: runtime::Registry,
     transfers: HashMap<String, managed::Transfer>,
@@ -256,6 +259,7 @@ impl Engine {
         st.runs.insert(
             id.into(),
             Run {
+                children: Default::default(),
                 changes: Default::default(),
                 depth: 0,
                 steering_route: None,
@@ -284,6 +288,7 @@ impl Engine {
         let providers = providers::Providers::new(config.cell)?;
         let engine = Self {
             shared: Arc::new(Mutex::new(State {
+                archive: subagents::Archive::load()?,
                 registry: runtime::Registry::new(),
                 transfers: Default::default(),
                 proxy_jobs: Default::default(),
@@ -310,7 +315,6 @@ impl Engine {
             admission: Default::default(),
             route_gate: Default::default(),
         };
-        engine.launch_links();
         engine.launch_tasks();
         // Establish the upgrade watermark before admitting new user turns. A busy
         // workspace is retried by the idle scheduler; never block Host startup.
@@ -534,11 +538,17 @@ impl Engine {
                 ..Default::default()
             });
         }
-        if let Request::Mailbox { key, response } = req {
-            return self.mailbox(key, response).await;
+        if matches!(&req, Request::Mailbox { .. } | Request::Relay { .. }) {
+            anyhow::bail!("Legacy peer relay disabled");
         }
-        if let Request::Relay { key, packet } = req {
-            return self.relay(key, packet).await;
+        if let Request::SubAgent {
+            id,
+            agent,
+            after,
+            stop,
+        } = req
+        {
+            return self.child_detail(id, agent, after, stop).await;
         }
         if let Request::Peer {
             token,
@@ -741,6 +751,7 @@ impl Engine {
                         }
                     }
                     let mut snap = Snapshot {
+                        subagent_settings: Some(subagent::settings::load()),
                         directory_policy: Some(DirectoryPolicy {
                             revision: st.directory_revision.clone(),
                             full: st.config.full_project_access,
@@ -788,6 +799,8 @@ impl Engine {
                         }
                     }
                     if !id.is_empty() {
+                        snap.subagents = st.summaries(&id);
+                        snap.child_tokens = st.child_tokens(&id);
                         let (reset, plan) = st.store.delta(&id, after)?;
                         snap.reset = reset;
                         if !plan.is_empty() {
@@ -969,7 +982,12 @@ impl Engine {
             | Request::AgentTransfer { .. }
             | Request::Peer { .. }
             | Request::Mailbox { .. }
+            | Request::SubAgent { .. }
             | Request::Relay { .. } => unreachable!(),
+            Request::SetSubagentSettings { expected, settings } => {
+                let (catalog, models, _) = st.registry.catalog(&self.providers, &st.config);
+                subagent::settings::save(&expected, &settings, &catalog, &models)?;
+            }
             Request::DirectoryProbe { target } => return st.directory_probe(target),
             Request::DirectoryUpdate { revision, change } => {
                 st.directory_update(&revision, change)?
@@ -1262,6 +1280,7 @@ impl Engine {
                     "Disconnect linked sessions before deleting this session"
                 );
                 st.store.delete_session(&id, expected)?;
+                st.archive.delete(&id)?;
                 st.projections.remove(&id);
             }
             Request::Change { id, field, value } => {
@@ -1590,7 +1609,9 @@ impl Engine {
                 });
                 match admitted {
                     Ok(Some((item, selection))) => {
+                        let anchor = st.store.get(&id).expect("admitted session").head;
                         let run = st.runs.get_mut(&id).unwrap();
+                        run.children.begin(item.id, anchor);
                         run.depth = if item.mode == "wake" {
                             serde_json::from_str::<Value>(&item.text)
                                 .ok()
@@ -1658,6 +1679,7 @@ impl Engine {
                     }
                 }
             };
+            self.retire_children(&id).await;
             meter.pause();
             let changes = if let Some(before) = before {
                 let path = path.clone();
@@ -2032,6 +2054,9 @@ impl Engine {
                 }
                 remaining = rest;
             }
+            if self.collect_children(id, complete, cancel).await? {
+                continue;
+            }
             if complete {
                 let Some(input) = self.next_steer(turn)? else {
                     break;
@@ -2115,10 +2140,10 @@ impl Engine {
         } else {
             let progress = self.progress(id, &call.name, Some(&call.id));
             match serde_json::from_str::<Value>(&call.arguments) {
-                Ok(args)
-                    if crate::peer::is_tool(&call.name)
-                        || (s.personal && crate::peer::personal_tool(&call.name)) =>
-                {
+                Ok(args) if subagent::is_tool(&call.name) => {
+                    self.child_tool(s, node, &call.name, args, cancel).await
+                }
+                Ok(args) if crate::peer::is_tool(&call.name) => {
                     let token = self.lock().runs[id].token.clone();
                     self.peer(&token, &call.name, args).await.map(|r| r.text)
                 }

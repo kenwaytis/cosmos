@@ -15,6 +15,7 @@ enum Group {
 
 #[derive(Default)]
 pub(crate) struct Bar {
+    child_tokens: u64,
     key: (usize, String),
     data: Option<Box<Metrics>>,
     open: Option<Group>,
@@ -44,6 +45,7 @@ impl Bar {
     pub(super) fn configure(&mut self, desk: &Desk, width: Pixels, cx: &mut Context<Self>) {
         // conversation::column has 18 px of padding on each side.
         self.width = (width.min(px(712.)) - px(36.)).max(px(0.));
+        self.child_tokens = desk.data().child_tokens;
         let session = desk.current();
         let agent = session.and_then(|s| desk.data().agent(&s.model));
         self.external = agent
@@ -485,7 +487,25 @@ impl Render for Bar {
                     Group::Usage if let Some(native) = &self.external => native.card(p),
                     Group::Usage => col()
                         .gap_1()
-                        .child(item("Total tokens", count(u.total), None, p))
+                        .child(item(
+                            if self.child_tokens == 0 {
+                                "Total tokens"
+                            } else {
+                                "Parent model"
+                            },
+                            count(u.total),
+                            None,
+                            p,
+                        ))
+                        .when(self.child_tokens > 0, |d| {
+                            d.child(item("Sub Agents", count(self.child_tokens), None, p))
+                                .child(item(
+                                    "Total tokens",
+                                    count(u.total.saturating_add(self.child_tokens)),
+                                    None,
+                                    p,
+                                ))
+                        })
                         .child(item("Cache hit rate", rate.clone(), None, p))
                         .child(item("Input", count(u.input), None, p))
                         .child(item(

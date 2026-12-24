@@ -56,6 +56,13 @@ fn personal_preferences(project: &Path) -> Option<String> {
 fn collect(path: &str, instructions: &str, input: &str, personal: bool, index: bool) -> Sources {
     let project = Path::new(path);
     let mut parts = Sources::new();
+    parts.insert("Temporary work".into(),concat!(
+        "If spawn_agent is offered, use local, temporary agents autonomously only for independent parallel work or useful context isolation. Do simple tasks yourself. ",
+        "Consider explorer for read-only investigation, worker for scoped implementation, and default for general analysis or review. ",
+        "Never duplicate work. Assign disjoint files or modules to workers. Share only necessary non-sensitive context. Do not use them to bypass project delegation or permissions. ",
+        "For each spawn_agent call, set description to a short, single-line action phrase in the user's language, with no sensitive details. Keep it unchanged on retry. Put the full assignment, constraints and expected deliverable in task, not in the title. ",
+        "Continue independent work while they run. Collect outstanding results before final delivery; recover from failures, integrate, verify and report yourself."
+    ).into());
     if !instructions.is_empty() {
         parts.insert("Agent instructions".into(), instructions.into());
     }

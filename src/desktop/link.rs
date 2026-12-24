@@ -379,6 +379,7 @@ async fn pump(
                                         | Request::Extension { .. }
                                         | Request::Browse { .. }
                                         | Request::Search { .. }
+                                        | Request::SubAgent { stop: false, .. }
                                         | Request::Preview { .. }
                                         | Request::Tree { .. }
                                 ) {

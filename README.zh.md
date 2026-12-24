@@ -12,6 +12,8 @@
 
 ![Cosmos 对话树](docs/conversation-tree.png)
 
+**在 Cell 中并行工作。** 可以让个人智能体或工程会话派两个只读 explorer 分别检查实现和测试。在对话内展开任务组，查看工具记录或单独停止任务；按 Esc 回到父会话草稿。临时任务留在当前 Host，不占侧栏会话。只有个人智能体能通过模型工具委派长期工程会话。[设置与角色](docs/runtime.md#子智能体设置sub-agents) · [任务组](docs/subagents/dark-group.png) · [详情](docs/subagents/tools.png)
+
 ## 下载
 
 | 平台 | 下载 | 内容 |

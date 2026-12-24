@@ -59,18 +59,20 @@ pub(crate) enum Page {
     Appearance,
     Models,
     Agents,
+    Subagents,
     Hosts,
     Updates,
     Keys,
 }
 impl Page {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Cosmos,
         Self::Memory,
         Self::Context,
         Self::Delegation,
         Self::Models,
         Self::Agents,
+        Self::Subagents,
         Self::Hosts,
         Self::Usage,
         Self::Appearance,
@@ -102,6 +104,7 @@ impl Page {
             Self::Updates => "Updates",
             Self::Appearance => "Appearance",
             Self::Agents => "Agent management",
+            Self::Subagents => "Sub Agents",
             Self::Models => "Model center",
             Self::Hosts => "Hosts & connections",
             Self::Keys => "Keyboard shortcuts",
@@ -120,6 +123,9 @@ pub(crate) enum Picker {
     Model,
     TitleModel,
     TitleEffort,
+    SubagentLimit,
+    SubagentModel,
+    SubagentEffort,
 }
 #[derive(Clone)]
 pub(crate) enum Sheet {
@@ -141,6 +147,7 @@ pub(crate) enum Setting {
     QuickModel(usize, String, QuickChange),
     SelectModel(String),
     SelectAgent(String),
+    Subagents(usize, Box<Request>),
     ConfirmUninstall(String),
     ConfirmInstall(bool),
     Agent(usize, String, &'static str, String),
@@ -632,6 +639,19 @@ impl Desk {
             }
             Setting::ConfirmUninstall(version) => {
                 self.settings.uninstall_version = version;
+                return;
+            }
+            Setting::Subagents(n, request) => {
+                if self.menu != Menu::Settings(Page::Subagents) || self.settings.scope != n {
+                    return;
+                }
+                self.error.clear();
+                if !self.machines[n].online {
+                    self.error = tr("Offline · request not sent").into();
+                } else if self.links[n].try_send(Intent::Call(*request)).is_err() {
+                    self.error = tr("Request not sent").into();
+                }
+                self.focus.focus(w, cx);
                 return;
             }
             Setting::Agent(n, id, action, mut value) => {

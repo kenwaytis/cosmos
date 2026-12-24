@@ -12,14 +12,15 @@ pub type Progress = Arc<dyn Fn(String) + Send + Sync>;
 const CAP: usize = 48000;
 #[cfg(test)]
 pub fn definitions(cfg: &Config) -> Vec<Value> {
-    scoped(cfg, false)
+    scoped(cfg, peer::Identity::Coding)
 }
 pub(crate) fn purpose_schema() -> Value {
     json!({"type":"string", "maxLength":64,
         "description":"Short action phrase in the user's language for the chat activity label. Describe the purpose, not arguments, progress counts or results."})
 }
 
-pub fn scoped(cfg: &Config, personal: bool) -> Vec<Value> {
+pub fn scoped(cfg: &Config, identity: peer::Identity) -> Vec<Value> {
+    let personal = identity == peer::Identity::Personal;
     let mut list = vec![];
     let mut add = |name: &str, description: &str, schema: Value| {
         let mut schema = schema;
@@ -91,7 +92,7 @@ pub fn scoped(cfg: &Config, personal: bool) -> Vec<Value> {
             }}}
         }}),
     );
-    for tool in peer::scoped(personal) {
+    for tool in peer::scoped(identity) {
         add(
             tool["name"].as_str().unwrap(),
             tool["description"].as_str().unwrap(),
@@ -106,7 +107,11 @@ pub fn scoped(cfg: &Config, personal: bool) -> Vec<Value> {
         );
     }
     for e in cfg.extensions.iter().filter(|e| {
-        e.slot == "tool" && !(personal && (peer::personal_tool(&e.name) || e.name == chat::NAME))
+        identity != peer::Identity::SubAgent
+            && e.slot == "tool"
+            && !subagent::is_tool(&e.name)
+            && !peer::is_tool(&e.name)
+            && !(personal && e.name == chat::NAME)
     }) {
         add(
             &e.name,
@@ -116,6 +121,9 @@ pub fn scoped(cfg: &Config, personal: bool) -> Vec<Value> {
                 .and_then(|s| serde_json::from_str(s).ok())
                 .unwrap_or(json!({"type":"object","properties":{}})),
         );
+    }
+    if identity != peer::Identity::SubAgent && subagent::settings::load().enabled {
+        list.extend(subagent::definitions());
     }
     list
 }
@@ -420,6 +428,10 @@ pub async fn execute(
             .await
         }
         _ => {
+            ensure!(
+                !peer::is_tool(name) && !subagent::is_tool(name),
+                "Reserved Host tool"
+            );
             let ext = cfg
                 .extensions
                 .iter()
@@ -451,7 +463,7 @@ mod tests {
     fn memory_search_is_personal_only() -> Result<()> {
         let cfg = Config::parse(TEMPLATE)?;
         for personal in [false, true] {
-            let defs = scoped(&cfg, personal);
+            let defs = scoped(&cfg, peer::Identity::full(personal));
             let read = defs
                 .iter()
                 .find(|tool| tool["function"]["name"] == "read")

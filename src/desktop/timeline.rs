@@ -169,6 +169,13 @@ fn parts(e: &Entry) -> Vec<Block> {
     serde_json::from_value(e.data["blocks"].clone()).unwrap_or_default()
 }
 
+#[derive(PartialEq)]
+enum UpdateKind {
+    Structure,
+    Stream,
+    Detail,
+}
+
 #[derive(Default)]
 pub struct Timeline {
     pub rows: Vec<Row>,
@@ -183,6 +190,9 @@ pub struct Timeline {
     committed: usize,
     tail: Option<usize>,
     cards: HashMap<i64, Vec<Card>>,
+    // One inline disclosure per parent run, independent of task completion order.
+    pub child_runs: HashMap<usize, Vec<i64>>,
+    child_nodes: Vec<(i64, i64, bool)>,
     // The journal ordinal and slot survive draft hand-off and reused call IDs.
     // Thought ranges grow at the end while streaming. Their start is stable,
     // and in a separate namespace from tool slots in the same response.
@@ -236,6 +246,58 @@ impl Timeline {
                 }
             })
             .unwrap_or(first)
+    }
+
+    fn index_children(&mut self, s: &Snapshot, first: usize) -> usize {
+        if self.child_nodes.iter().copied().eq(s
+            .subagents
+            .iter()
+            .map(|c| (c.parent_run, c.node, c.state == "running")))
+        {
+            return first;
+        }
+        self.child_nodes = s
+            .subagents
+            .iter()
+            .map(|c| (c.parent_run, c.node, c.state == "running"))
+            .collect();
+        let old = std::mem::take(&mut self.child_runs);
+        let mut anchors = HashMap::new();
+        for &(run, node, _) in &self.child_nodes {
+            // The Host folds call nodes into assistant entries. Find the source
+            // by ordered node id, then resolve the precise work group by slot.
+            let Some(source) = s.entries.partition_point(|e| e.id <= node).checked_sub(1) else {
+                continue;
+            };
+            let end = self.rows.partition_point(|row| row.source <= source);
+            let start = self.rows[..end]
+                .partition_point(|row| row.source < source)
+                .saturating_sub(1);
+            let owner = self.rows[start..end]
+                .iter()
+                .rposition(|row| row.matches(s, node))
+                .map(|ix| start + ix)
+                // Native observations need not include a parent tool call.
+                .or_else(|| self.rows[..end].iter().rposition(|row| row.matches(s, run)));
+            if let Some(ix) = owner {
+                anchors
+                    .entry(run)
+                    .and_modify(|i: &mut usize| *i = (*i).min(ix))
+                    .or_insert(ix);
+            }
+        }
+        for (run, ix) in anchors {
+            self.child_runs.entry(ix).or_default().push(run);
+        }
+        for runs in self.child_runs.values_mut() {
+            runs.sort_unstable();
+        }
+        old.keys()
+            .chain(self.child_runs.keys())
+            .copied()
+            .min()
+            .unwrap_or(first)
+            .min(first)
     }
 
     /// Return the previous real message time and this message's own time.
@@ -388,13 +450,18 @@ impl Timeline {
     /// Returns the first row whose measured height may have changed.
     pub fn update_for_host(&mut self, s: &Snapshot, local: bool) -> usize {
         let chat = local && s.sessions.iter().any(|v| v.id == s.id && v.personal);
-        self.update_tail(s, chat, true)
+        self.update_tail(s, chat, UpdateKind::Structure)
     }
     // Stream patches cannot change session identity or personal routing.
     pub fn update_live(&mut self, s: &Snapshot) -> usize {
-        self.update_tail(s, self.personal, false)
+        self.update_tail(s, self.personal, UpdateKind::Stream)
     }
-    fn update_tail(&mut self, s: &Snapshot, chat: bool, structural: bool) -> usize {
+    /// Read-only child transcript: keep each step independently virtualized,
+    /// while sharing the exact same block validation and call/result pairing.
+    pub fn update_detail(&mut self, s: &Snapshot) -> usize {
+        self.update_tail(s, false, UpdateKind::Detail)
+    }
+    fn update_tail(&mut self, s: &Snapshot, chat: bool, update: UpdateKind) -> usize {
         if self.personal != chat {
             self.personal = chat;
             self.messages.clear();
@@ -454,6 +521,12 @@ impl Timeline {
             .enumerate()
         {
             let source = start + offset;
+            if matches!(
+                e.kind.as_str(),
+                "subagent" | cosmos_agent::subagent::native::KIND
+            ) {
+                continue;
+            }
             if chat
                 && e.kind == "summary"
                 && e.data["epoch"] == 1
@@ -518,7 +591,19 @@ impl Timeline {
             let before = self.rows.len();
             let mut empty_thought = false;
             if matches!(e.kind.as_str(), "assistant" | "summary" | "partial") {
-                for block in parts(e) {
+                let mut blocks = parts(e);
+                // Public traces can omit block metadata together with private
+                // reasoning. Pair portable calls before their results arrive.
+                if update == UpdateKind::Detail
+                    && blocks.is_empty()
+                    && let Some(calls) = e.data["calls"].as_array()
+                {
+                    if !e.text.is_empty() {
+                        blocks.push(Block::Text(0..e.text.len()));
+                    }
+                    blocks.extend((0..calls.len()).map(Block::Call));
+                }
+                for block in blocks {
                     let part = match block {
                         Block::Text(r) if e.text.get(r.clone()).is_some() => Part::Body(r),
                         Block::Thought(r)
@@ -578,7 +663,8 @@ impl Timeline {
             }
         }
         // Context extensions can report progress before streaming starts.
-        if s.live.draft.is_none()
+        if update != UpdateKind::Detail
+            && s.live.draft.is_none()
             && s.live.tools.is_empty()
             && !s.live.action.is_empty()
             && !s.entries.last().is_some_and(|e| e.kind == "command")
@@ -588,7 +674,11 @@ impl Timeline {
                 part: Part::Pending,
             });
         }
-        let mut first = dirty.min(self.project_chat(s, first));
+        let mut first = if update == UpdateKind::Detail {
+            dirty
+        } else {
+            dirty.min(self.project_chat(s, first))
+        };
         // The Host clears live tools before publishing the next draft. Bridge
         // that frame so auto-open work doesn't fold and immediately reopen.
         if s.live.draft.is_none()
@@ -623,7 +713,8 @@ impl Timeline {
         if self.rows.len() != old_len {
             first = first.min(dirty.saturating_sub(1));
         }
-        let first = if structural {
+        let first = if update == UpdateKind::Structure {
+            let first = self.index_children(s, first);
             self.update_cards(s, first)
         } else {
             first
@@ -690,7 +781,8 @@ impl Timeline {
             return false;
         };
         if matches!(row.part, Part::Work(_)) {
-            return auto_expand
+            return !self.child_runs.contains_key(&i)
+                && auto_expand
                 && self.work_active(
                     i,
                     s,

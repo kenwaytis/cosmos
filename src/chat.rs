@@ -167,8 +167,8 @@ mod tests {
         let cfg = Config::parse(&format!(
             "{TEMPLATE}\n[[extensions]]\nslot='tool'\nname='emit_chat'\ncommand='echo legacy'\ndescription='legacy'"
         ))?;
-        let personal = tools::scoped(&cfg, true);
-        assert_eq!(personal, tools::scoped(&cfg, true));
+        let personal = tools::scoped(&cfg, peer::Identity::Personal);
+        assert_eq!(personal, tools::scoped(&cfg, peer::Identity::Personal));
         let named = |v: &Value| v["function"]["name"] == NAME;
         let found: Vec<_> = personal.iter().filter(|t| named(t)).collect();
         assert_eq!(found.len(), 1);
@@ -183,7 +183,11 @@ mod tests {
                 .any(named)
         );
         assert!(!peer::is_tool(NAME));
-        assert!(!peer::scoped(true).iter().any(|t| t["name"] == NAME));
+        assert!(
+            !peer::scoped(peer::Identity::Personal)
+                .iter()
+                .any(|t| t["name"] == NAME)
+        );
         Ok(())
     }
 }

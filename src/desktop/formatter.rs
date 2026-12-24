@@ -42,15 +42,29 @@ pub fn clock(us: u64) -> String {
     let s = us / 1_000_000;
     format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }
-pub fn duration(us: u64) -> String {
-    let s = us / 1_000_000;
-    match s {
-        0 if us > 0 && us < 5000 => "<0.01s".into(),
-        0..=59 if us < 59_995_000 => format!("{}s", decimal(us as f64 / 1e6, 2)),
-        59 => "1m 0s".into(),
-        60..3600 => format!("{}m {}s", s / 60, s % 60),
-        _ => format!("{}h {}m {}s", s / 3600, s / 60 % 60, s % 60),
+/// Timeline labels only. Journal and telemetry samples retain their original units.
+pub fn execution_time(ms: u64, running: bool) -> gpui::SharedString {
+    let s = ms / 1000;
+    if s == 0 {
+        return if running { "0s" } else { "<1s" }.into();
     }
+    // Loading and streaming can repaint the same rows many times a second.
+    // Reuse GPUI text by whole second; never retain a map of past tasks.
+    thread_local! {
+        static LABELS: std::cell::RefCell<[(u64, gpui::SharedString); 32]> = Default::default();
+    }
+    LABELS.with_borrow_mut(|labels| {
+        let slot = &mut labels[s as usize % labels.len()];
+        if slot.0 != s {
+            let text = match s {
+                0..60 => format!("{s}s"),
+                60..3600 => format!("{}m {}s", s / 60, s % 60),
+                _ => format!("{}h {}m {}s", s / 3600, s / 60 % 60, s % 60),
+            };
+            *slot = (s, text.into());
+        }
+        slot.1.clone()
+    })
 }
 pub fn ttft(us: Option<u64>) -> String {
     us.map_or_else(
@@ -68,6 +82,30 @@ pub fn ttft(us: Option<u64>) -> String {
 mod tests {
     use super::*;
     #[test]
+    fn timeline_never_rounds_up() {
+        for ms in [0, 1, 999] {
+            assert_eq!(execution_time(ms, true), "0s");
+            assert_eq!(execution_time(ms, false), "<1s");
+        }
+        for (ms, expected) in [
+            (1000, "1s"),
+            (9999, "9s"),
+            (10000, "10s"),
+            (17280, "17s"),
+            (59999, "59s"),
+            (60000, "1m 0s"),
+            (92000, "1m 32s"),
+            (3599999, "59m 59s"),
+            (3600000, "1h 0m 0s"),
+            (5025000, "1h 23m 45s"),
+        ] {
+            for running in [true, false] {
+                assert_eq!(execution_time(ms, running), expected);
+            }
+        }
+    }
+
+    #[test]
     fn compact_units() {
         for (n, s) in [
             (0, "0"),
@@ -84,20 +122,6 @@ mod tests {
             (1000000000, "1B"),
         ] {
             assert_eq!(tokens(n), s);
-        }
-        for (ms, s) in [
-            (0, "0s"),
-            (1, "<0.01s"),
-            (820, "0.82s"),
-            (12400, "12.4s"),
-            (59000, "59s"),
-            (59999, "1m 0s"),
-            (60000, "1m 0s"),
-            (72000, "1m 12s"),
-            (133000, "2m 13s"),
-            (4995000, "1h 23m 15s"),
-        ] {
-            assert_eq!(duration(ms * 1000), s);
         }
         assert_eq!(clock(9_999_999), "00:00:09");
         assert_eq!(clock(60_000_000), "00:01:00");

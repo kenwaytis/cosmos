@@ -177,7 +177,15 @@ impl Engine {
                 let limit = args["limit"].as_u64().unwrap_or(12).clamp(1, 50) as usize;
                 let (s, plan) = {
                     let st = self.lock();
-                    let s = st.developer(id)?;
+                    // A local Personal turn may also inspect itself. Neither
+                    // operator packets nor remote hops carry a turn token.
+                    let s = if let Some(token) = token
+                        && st.sender(token)?.0 == id
+                    {
+                        st.store.get(id)?
+                    } else {
+                        st.developer(id)?
+                    };
                     let plan = st.store.public_page(
                         id,
                         after,
@@ -572,23 +580,8 @@ impl Engine {
             .lock()
             .destination(args["host"].as_str().unwrap_or("local"))?;
         if crate::peer::personal_tool(name) || matches!(name, "list_sessions" | "read_session") {
-            if name == "read_session"
-                && host.ssh.is_empty()
-                && args["session"].as_str().is_none_or(|s| s == source)
-            {
-                let origin = {
-                    let st = self.lock();
-                    let (_, r) = st.sender(token)?;
-                    Origin {
-                        sender: source.into(),
-                        agent: agent.into(),
-                        chain: vec![],
-                        token: Some(token.into()),
-                        grant: None,
-                        cancel: r.cancel.clone(),
-                    }
-                };
-                return self.dispatch_peer(origin, name, args).await;
+            if name == "read_session" && host.ssh.is_empty() && args.get("session").is_none() {
+                packet.args["session"] = json!(source);
             }
             let result = self.route(&host, packet, Some(token), vec![]).await?;
             self.lock().sender(token)?;

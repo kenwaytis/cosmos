@@ -18,6 +18,7 @@ pub mod i18n;
 pub mod peer;
 pub mod personal_files;
 mod providers;
+pub mod subagent;
 mod web;
 mod workspaces;
 pub use providers::{
@@ -571,6 +572,13 @@ pub struct ContactMessage {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Snapshot {
+    /// Cell child model usage across all branches, excluding native SDK totals.
+    #[serde(default)]
+    pub child_tokens: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subagents: Vec<subagent::Summary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent_settings: Option<subagent::settings::Settings>,
     #[serde(default)]
     pub directory_policy: Option<DirectoryPolicy>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -615,6 +623,16 @@ pub enum ImageRef {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
+    SubAgent {
+        id: String,
+        agent: String,
+        after: u64,
+        stop: bool,
+    },
+    SetSubagentSettings {
+        expected: subagent::settings::Settings,
+        settings: subagent::settings::Settings,
+    },
     DirectoryProbe {
         target: DirectoryTarget,
     },

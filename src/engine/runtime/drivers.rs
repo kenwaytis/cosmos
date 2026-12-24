@@ -1,6 +1,7 @@
 use super::*;
 use crate::{attachments, metrics::UsageRow};
 use anyhow::bail;
+mod observation;
 
 // The RPC and MCP adapters share the same Host grant. Never give native file
 // inputs, paths or private identity fields to a subprocess.
@@ -98,7 +99,7 @@ fn portable(entries: &[Entry], budget: usize) -> String {
         }
     }
     if truncated {
-        pieces.push("[History abbreviated. Use read_session for missing nodes.]".into());
+        pieces.push("[History abbreviated.]".into());
     }
     pieces.extend(recent.into_iter().rev());
     format!("{HEADER}\n{}\n\n", pieces.join("\n"))
@@ -157,7 +158,7 @@ impl Turn {
             let mut history = portable(&entries, budget);
             if omitted {
                 history.push_str(
-                    "Older history omitted. Use read_session with after/limit to retrieve it.\n",
+                    "Older history omitted. Ask the user if essential context is missing.\n",
                 );
             }
             Ok(history)
@@ -173,11 +174,8 @@ impl Turn {
         let mut cmd = self.driver.command()?;
         cmd.current_dir(tools::cwd(&self.session));
         let exe = std::env::current_exe()?;
-        let envs = ["COSMOS_PEER_TOKEN", "COSMOS_HOME"];
-        cmd.env(envs[0], &self.token).env(envs[1], home()).env(
-            "COSMOS_PERSONAL",
-            if self.session.personal { "1" } else { "0" },
-        );
+        cmd.env("COSMOS_PEER_TOKEN", &self.token)
+            .env("COSMOS_HOME", home());
         let resume = cursor.as_ref().map(|c| c.0.as_str());
         let model = &self.capability.id;
         let effort = &self.session.effort;
@@ -190,7 +188,7 @@ impl Turn {
                     .tempfile_in(home())?;
                 fs::write(
                     file.path(),
-                    crate::peer::extension(&exe, self.session.personal)?,
+                    crate::peer::extension(&exe, crate::peer::Identity::session(&self.session))?,
                 )?;
                 cmd.args(["--mode", "rpc", "-e"]).arg(file.path());
                 if explicit {
@@ -205,7 +203,8 @@ impl Turn {
                 }
             }
             Codex => {
-                cmd.arg("app-server");
+                // Process-local V1 depth limit. Codex V2 ignores this option.
+                cmd.args(["app-server", "-c", "agents.max_depth=1"]);
                 if !item.attachments.is_empty() {
                     cmd.args(["-c", "mcp_servers.cosmos.required=true"]);
                 }
@@ -215,7 +214,7 @@ impl Turn {
                         "-c",
                         "mcp_servers.cosmos.args=[\"peer-mcp\"]",
                         "-c",
-                        "mcp_servers.cosmos.env_vars=[\"COSMOS_PEER_TOKEN\",\"COSMOS_HOME\",\"COSMOS_PERSONAL\"]",
+                        "mcp_servers.cosmos.env_vars=[\"COSMOS_PEER_TOKEN\",\"COSMOS_HOME\"]",
                     ]);
             }
             Claude => {
@@ -241,6 +240,7 @@ impl Turn {
         }
         let mut rpc = Pipe::open(cmd)?;
         let mut stream = Stream {
+            observer: observation::Observer::new(item.id),
             pi_extension: extension.as_ref().map(|f| f.path()),
             needs_attachments: !item.attachments.is_empty(),
             personal_digest: digest,
@@ -276,7 +276,9 @@ impl Turn {
             row.record();
         }
         rpc.close().await;
-
+        // Disconnection ends observation, not necessarily the native task.
+        stream.observer.finish();
+        stream.observe()?;
         result?;
         ensure!(!cancel.is_cancelled(), "cancelled");
         let mut entry = stream.entry();
@@ -297,6 +299,7 @@ impl Turn {
     }
 }
 struct Stream<'a> {
+    observer: observation::Observer,
     pi_extension: Option<&'a Path>,
     needs_attachments: bool,
     personal_digest: String,
@@ -314,6 +317,19 @@ struct Stream<'a> {
     awaiting_usage: bool,
 }
 impl Stream<'_> {
+    fn observe(&mut self) -> Result<()> {
+        for event in self.observer.events() {
+            let mut st = self.engine.lock();
+            st.store.push(
+                &self.turn.session.id,
+                crate::subagent::native::KIND,
+                "",
+                event,
+            )?;
+            st.rev += 1;
+        }
+        Ok(())
+    }
     fn row(&self) -> UsageRow {
         UsageRow {
             source: "coding".into(),
@@ -587,6 +603,10 @@ impl Stream<'_> {
             } else {
                 rpc.next().await?
             };
+            if v["toolName"] == "subagent" {
+                self.observer.pi(&v);
+                self.observe()?;
+            }
             match text(&v["type"]) {
                 "extension_error"
                     if self.needs_attachments
@@ -636,11 +656,11 @@ impl Stream<'_> {
                     }
                 }
                 "tool_execution_start" => {
-                    self.call(
-                        text(&v["toolCallId"]),
-                        text(&v["toolName"]),
-                        &v["args"].to_string(),
-                    )?;
+                    let key = text(&v["toolCallId"]);
+                    let node = self.call(key, text(&v["toolName"]), &v["args"].to_string())?;
+                    if v["toolName"] == "subagent" {
+                        self.observer.call(key, node);
+                    }
                 }
                 "tool_execution_end" => self.result(
                     text(&v["toolCallId"]),
@@ -733,9 +753,13 @@ impl Stream<'_> {
             let v = self.next_interactive(rpc).await?;
             let p = &v["params"];
             let method = text(&v["method"]);
-            if p["threadId"].as_str().is_some_and(|t| t != self.native)
-                || p["turnId"].as_str().is_some_and(|t| t != self.turn_id)
-            {
+            if p["threadId"].as_str().is_some_and(|t| t != self.native) {
+                if v["id"].is_null() && self.observer.codex_child(method, p) {
+                    self.observe()?;
+                }
+                continue;
+            }
+            if p["turnId"].as_str().is_some_and(|t| t != self.turn_id) {
                 continue;
             }
             if !v["id"].is_null() && !method.is_empty() {
@@ -783,6 +807,26 @@ impl Stream<'_> {
             let key = text(&item["id"]);
             let name = text(&item["type"]);
             match method {
+                "item/started" | "item/completed"
+                    if matches!(name, "collabAgentToolCall" | "subAgentActivity")
+                        && !key.is_empty() =>
+                {
+                    let started = method == "item/started";
+                    if !self.observer.has_call(key) {
+                        let node = if name == "collabAgentToolCall" {
+                            self.call(key,name,&json!({"tool":item["tool"],"model":item["model"],"prompt":item["prompt"]}).to_string())?
+                        } else {
+                            // Activity is a notification, not another tool call.
+                            self.engine.lock().store.get(self.id())?.head
+                        };
+                        self.observer.call(key, node);
+                    }
+                    self.observer.codex(item, started);
+                    self.observe()?;
+                    if !started && name == "collabAgentToolCall" {
+                        self.result(key, name, text(&item["status"]), item["status"] == "failed")?;
+                    }
+                }
                 "item/started" if name == "userMessage" => {
                     if let Some(id) = item["clientId"]
                         .as_str()
@@ -865,7 +909,9 @@ impl Stream<'_> {
         }
     }
     async fn claude(&mut self, rpc: &mut Pipe, prompt: &str) -> Result<()> {
-        rpc.request(claude_init()).await?;
+        let mut init = claude_init();
+        init["request"]["forwardSubagentText"] = true.into();
+        rpc.request(init).await?;
         rpc.send(json!({"type":"user","message":{"role":"user","content":prompt},"parent_tool_use_id":null,"session_id":""})).await?;
         let mut ledger = ClaudeLedger::default();
         let mut streamed = false;
@@ -894,6 +940,10 @@ impl Stream<'_> {
                 );
             }
             ledger.observe(&v, || self.row());
+            if matches!(text(&v["type"]), "assistant" | "user" | "system") {
+                self.observer.claude(&v);
+                self.observe()?;
+            }
             if let Some(id) = v["session_id"].as_str() {
                 self.native = id.into();
             }
@@ -968,7 +1018,11 @@ impl Stream<'_> {
                                 let key = text(&block["id"]);
                                 let name = text(&block["name"]);
                                 tools.insert(key.to_owned(), name.to_owned());
-                                self.call(key, name, &block["input"].to_string())?;
+                                let node = self.call(key, name, &block["input"].to_string())?;
+                                if matches!(name, "Agent" | "Task") {
+                                    self.observer.claude_call(key, node, &block["input"]);
+                                    self.observe()?;
+                                }
                             }
                             "tool_result" => {
                                 let key = text(&block["tool_use_id"]);
@@ -1181,9 +1235,12 @@ mod tests {
     use super::*;
     #[test]
     fn attachment_cli_bridges_share_host_only_schemas() -> Result<()> {
-        for personal in [false, true] {
-            let tools = crate::peer::scoped(personal);
-            let pi = crate::peer::extension(Path::new("cosmos"), personal)?;
+        for identity in [
+            crate::peer::Identity::Coding,
+            crate::peer::Identity::Personal,
+        ] {
+            let tools = crate::peer::scoped(identity);
+            let pi = crate::peer::extension(Path::new("cosmos"), identity)?;
             assert!(pi.contains(&serde_json::to_string(&tools)?));
             for schema in attachments::tools() {
                 assert!(tools.contains(&schema));

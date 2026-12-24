@@ -209,7 +209,10 @@ fn native_scroll_into_long_answer() {
                     .unwrap();
                 for _ in 0..100 {
                     executor.timer(Duration::from_millis(20)).await;
-                    if list.bounds_for_item(1).is_some()
+                    // Scroll dispatch can update logical bounds before the first
+                    // prepaint. Do not close the window before sampling it.
+                    if first.get().is_some()
+                        && list.bounds_for_item(1).is_some()
                         && list
                             .bounds_for_item(2)
                             .is_some_and(|b| b.top() - list.viewport_bounds().top() == px(240.))

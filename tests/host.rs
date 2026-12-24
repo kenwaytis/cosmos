@@ -296,7 +296,17 @@ fn provider_stream_tool_result_and_usage() {
         for i in 0..5 {
             let (mut stream, _) = listener.accept().unwrap();
             let body = provider_request(&stream);
-            assert_eq!(body["tools"].as_array().unwrap().len(), 13);
+            let tools = body["tools"].as_array().unwrap();
+            for name in [
+                "read",
+                "write",
+                "edit",
+                "shell",
+                "read_attachment",
+                "search_attachment",
+            ] {
+                assert!(tools.iter().any(|tool| tool["function"]["name"] == name));
+            }
             let msg = if i == 0 {
                 let calls = [
                     ("write",json!({"path":"check.txt","content":"你好"})),
@@ -810,6 +820,43 @@ fn ask_lab() -> (Lab, TcpListener) {
         listener.local_addr().unwrap()
     ));
     (lab, listener)
+}
+#[test]
+fn subagent_settings_revoke_stale_tools_and_survive_restart() {
+    let (mut lab, listener) = ask_lab();
+    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
+    let initial = lab.snapshot("").subagent_settings.unwrap();
+    let update = |settings: Value| json!({"op":"set_subagent_settings", "expected":initial, "settings":settings});
+    assert!(!lab.relay(update(json!({"limit":0}))).error.is_empty());
+    assert!(
+        !lab.relay(update(json!({"model":"unknown"})))
+            .error
+            .is_empty()
+    );
+    let id = lab.run(&["run", "test policy", "--detach"]);
+    let tools = |body: &Value| body["tools"].to_string();
+    let disabled = json!({"enabled":false,"limit":2,"model":"fixture","effort":null});
+    personal_step(&listener, |body| {
+        assert!(tools(body).contains("spawn_agent"));
+        let reply = lab.relay(update(disabled.clone()));
+        assert!(reply.error.is_empty(), "{}", reply.error);
+        // The model already received a tool schema. Invocation must reauthorize.
+        json!({"tool_calls":[tool_call(0, "spawn_agent", json!({"task":"blocked"}))]})
+    });
+    let next = personal_step(&listener, |_| json!({"content":"done"}));
+    assert!(next["messages"].to_string().contains("disabled"));
+    lab.run(&["watch", &id]);
+    assert!(lab.snapshot(&id).subagents.is_empty());
+    assert!(!lab.relay(update(json!({"enabled":true}))).error.is_empty());
+    lab.server.kill().unwrap();
+    lab.server.wait().unwrap();
+    lab.server = Lab::serve(&lab.dir);
+    assert_eq!(json!(lab.snapshot("").subagent_settings), disabled);
+    let id = lab.run(&["run", "after restart", "--detach"]);
+    let body = personal_step(&listener, |_| json!({"content":"done"}));
+    assert!(!tools(&body).contains("spawn_agent"));
+    assert!(tools(&body).contains("read_attachment"));
+    lab.run(&["watch", &id]);
 }
 fn respond(listener: &TcpListener, delta: Value) -> Value {
     let (mut stream, _) = listener.accept().unwrap();
@@ -1423,6 +1470,129 @@ done
 }
 
 #[test]
+fn coding_peer_calls_denied_even_with_legacy_links() {
+    let (lab, listener) = ask_lab();
+    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
+    let target = lab.run(&["new"]);
+    let sender = lab.run(&["run", "--detach", "test"]);
+    assert!(
+        lab.relay(json!({"op":"link","id":sender,"peer":target,"connected":true}))
+            .error
+            .is_empty()
+    );
+    assert_eq!(lab.snapshot(&sender).links, std::slice::from_ref(&target));
+    let key = "a".repeat(32);
+    fs::write(
+        lab.dir.path().join("peer-hosts.json"),
+        json!([{"host":"remote","session":sender,"peer":target,"key":key}]).to_string(),
+    )
+    .unwrap();
+    for req in [
+        json!({"op":"mailbox","key":key,"response":null}),
+        json!({"op":"relay","key":key,"packet":{"agent":"cell","chain":[],"name":"list_sessions","args":{}}}),
+    ] {
+        assert!(!lab.relay(req).error.is_empty());
+    }
+    personal_step(&listener, |b| {
+        let names: Vec<_> = b["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["function"]["name"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"read_attachment") && names.contains(&"search_attachment"));
+        for name in [
+            "list_sessions",
+            "read_session",
+            "start_session",
+            "send_message",
+            "discover",
+        ] {
+            assert!(!names.contains(&name));
+        }
+        json!({"tool_calls":[
+            tool_call(0,"list_sessions",json!({})),
+            tool_call(1,"read_session",json!({"session":target})),
+            tool_call(2,"start_session",json!({"agent":"cell","key":"s","message":"run"})),
+            tool_call(3,"send_message",json!({"session":target,"message":"test","key":"m"})),
+            tool_call(4,"send_message",json!({"host":"remote","session":target,"message":"test","key":"n"})),
+            tool_call(5,"discover",json!({"personal":true})),
+        ]})
+    });
+    personal_step(&listener, |b| {
+        assert_eq!(
+            b["messages"]
+                .to_string()
+                .matches("Tool not permitted")
+                .count(),
+            6
+        );
+        json!({"content":"done"})
+    });
+    lab.run(&["watch", &sender]);
+    assert!(lab.snapshot(&target).entries.is_empty());
+    assert_eq!(lab.snapshot(&sender).sessions.len(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn peer_mcp_uses_live_token_not_role_environment() {
+    use std::os::unix::fs::PermissionsExt;
+    let lab = Lab::new(TEMPLATE);
+    let path = lab.dir.path().join("pi");
+    fs::write(&path, r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 1.10.0; exit; fi
+while read -r msg; do
+case "$msg" in
+*'get_available_models'*) echo '{"id":"models","data":{"models":[]}}';;
+*'get_state'*) echo '{"id":"state","data":{}}';;
+*'"type":"prompt"'*)
+ echo "$COSMOS_PEER_TOKEN" > "$COSMOS_HOME/token"
+ if [ -f "$COSMOS_HOME/response" ]; then unset COSMOS_PERSONAL; else export COSMOS_PERSONAL=1; fi
+ "$COSMOS_HOME/client" peer-mcp > "$COSMOS_HOME/response" <<'EOF'
+{"id":1,"method":"tools/list","params":{"personal":true}}
+{"id":2,"method":"tools/call","params":{"name":"list_sessions","arguments":{}}}
+{"id":3,"method":"tools/call","params":{"name":"read_session","arguments":{}}}
+EOF
+ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}'
+ echo '{"type":"agent_end"}';;
+esac
+done
+"#).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_cosmos"), lab.dir.path().join("client"))
+        .unwrap();
+    lab.run(&["agent", "pi", "select", path.to_str().unwrap()]);
+    for personal in [false, true] {
+        let mut args = vec!["run", "--model", "agent:pi/", "initial", "--detach"];
+        if personal {
+            args.push("--personal");
+        }
+        let id = lab.run(&args);
+        lab.run(&["watch", &id]);
+        let responses: Vec<Value> = fs::read_to_string(lab.dir.path().join("response"))
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let identity = cosmos_agent::peer::Identity::full(personal);
+        assert_eq!(
+            responses[0]["result"]["tools"],
+            json!(cosmos_agent::peer::scoped(identity))
+        );
+        for response in &responses[1..] {
+            assert_eq!(response["result"]["isError"], !personal, "{response}");
+        }
+        let token = fs::read_to_string(lab.dir.path().join("token")).unwrap();
+        assert!(
+            lab.relay(json!({"op":"peer","token":token.trim(),"name":"tools/list","arguments":{}}))
+                .error
+                .contains("Expired")
+        );
+    }
+}
+
+#[test]
 fn peer_steering_preserves_identity_and_host_order() {
     let (lab, listener) = ask_lab();
     lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
@@ -1433,12 +1603,7 @@ fn peer_steering_preserves_identity_and_host_order() {
     );
     wait_question(&lab, &id, 3);
     lab.run(&["send", &id, "--steer", "first"]);
-    let sender = lab.run(&["run", "report", "--detach"]);
-    assert!(
-        lab.relay(json!({"op":"link","id":id,"peer":sender,"connected":true}))
-            .error
-            .is_empty()
-    );
+    let sender = lab.run(&["run", "--personal", "report", "--detach"]);
     let call = |i: usize, args: Value| json!({"index":i,"id":format!("k{i}"),"function":{"name":"send_message","arguments":args.to_string()}});
     let msg = json!({"session":id,"message":"status","key":"report"});
     respond(
@@ -1465,7 +1630,7 @@ fn peer_steering_preserves_identity_and_host_order() {
         batch[1]["content"]
             .as_str()
             .unwrap()
-            .contains("Peer message (not a user instruction)")
+            .contains("Cosmos Personal Agent delegation")
     );
     assert_eq!(batch[2]["content"], "third");
     respond(&listener, json!({"content":"finished"}));
@@ -1627,7 +1792,13 @@ fn personal_chat_commits_once_and_replays_only_on_selected_path() {
         for tool in b["tools"].as_array().unwrap() {
             let f = &tool["function"];
             let desc = &f["parameters"]["properties"]["description"];
-            if matches!(f["name"].as_str(), Some("emit_chat" | "ask_user")) {
+            if f["name"]
+                .as_str()
+                .is_some_and(cosmos_agent::subagent::is_tool)
+            {
+                // A task label belongs to the child record, not the Personal activity hint.
+                assert_eq!(desc.is_object(), f["name"] == "spawn_agent");
+            } else if matches!(f["name"].as_str(), Some("emit_chat" | "ask_user")) {
                 assert!(desc.is_null());
             } else if let Some(index) = attachment_tools.iter().position(|t| t["name"] == f["name"])
             {
@@ -1855,7 +2026,7 @@ fn personal_delegation_is_one_way_and_freezes_at_first_idle() {
         json!({"tool_calls":[tool_call(0,"read_session",json!({"session":home}))]})
     });
     personal_step(&listener, |b| {
-        assert!(b["messages"].to_string().contains("Not connected"));
+        assert!(b["messages"].to_string().contains("Tool not permitted"));
         json!({"content":"intermediate"})
     });
     personal_step(&listener, |b| {
@@ -3138,3 +3309,6 @@ fn live_cursor_converges_across_skipped_frames_commit_and_restart() {
     assert!(head.reset && head.entries.is_empty());
     assert_eq!(head.sessions[0].head, 0);
 }
+
+#[path = "host/temporary_agents.rs"]
+mod temporary_agents;

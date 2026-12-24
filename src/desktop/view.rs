@@ -3,6 +3,8 @@ pub(super) mod personal_panel;
 use super::*;
 #[path = "session_status.rs"]
 mod session_status;
+#[path = "subagents.rs"]
+pub(super) mod subagents;
 use session_status::{Status, Summary};
 #[path = "metrics_bar.rs"]
 mod metrics_bar;
@@ -255,6 +257,8 @@ impl Desk {
         let p = cx.ink();
         let tip = match icon {
             I::House => "Cosmos",
+            I::ChevronLeft if matches!(action, Do::Child(_)) => "Previous Sub Agent",
+            I::ChevronRight if matches!(action, Do::Child(_)) => "Next Sub Agent",
             I::Undo2 if matches!(action, Do::Select(..)) => "Source chat",
             I::Plus if matches!(action, Do::File(_)) => "Delegation access",
             I::Plus if matches!(action, Do::Attach) => tr("Attach files by reference"),

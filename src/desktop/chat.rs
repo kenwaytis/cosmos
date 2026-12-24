@@ -1,6 +1,7 @@
 //! Shared Agent conversation surface. List indices always address Timeline.rows,
 //! including while a draft is being replaced by its journal record.
 use super::*;
+use crate::formatter::execution_time;
 use crate::timeline::Row;
 use chrono::{DateTime, Datelike, Local, NaiveDate};
 use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
@@ -215,10 +216,6 @@ fn step_count(group: &[Row], active: bool, phase: impl Fn(&Row) -> Phase) -> usi
         .count()
 }
 
-fn elapsed(ms: u64) -> String {
-    crate::formatter::duration(ms.saturating_mul(1000))
-}
-
 // The response timestamp is the request start. Only infer an interval for
 // a leading thought when its following call has a measured execution time.
 fn thought_duration(group: &[Row], sub: usize, s: &Snapshot) -> Option<u64> {
@@ -244,9 +241,9 @@ fn thought_duration(group: &[Row], sub: usize, s: &Snapshot) -> Option<u64> {
 }
 
 // Use journal time and measured tool latency, not the wall clock at replay.
-fn work_duration(group: &[Row], s: &Snapshot) -> Option<u64> {
+fn work_duration(group: &[Row], s: &Snapshot, live_now: Option<i64>) -> Option<u64> {
     let mut start = i64::MAX;
-    let mut end = 0;
+    let mut end = live_now.unwrap_or_default();
     let mut longest = 0;
     for row in group {
         if let Some(e) = row.entry(s).filter(|e| e.at > 0) {
@@ -263,7 +260,7 @@ fn work_duration(group: &[Row], s: &Snapshot) -> Option<u64> {
         }
     }
     let ms = longest.max(end.saturating_sub(start).max(0) as u64);
-    (ms > 0).then_some(ms)
+    (ms > 0 || (live_now.is_some() && start != i64::MAX)).then_some(ms)
 }
 
 impl Desk {
@@ -340,6 +337,7 @@ impl Desk {
         &self,
         ix: usize,
         viewport: Viewport,
+        width: Pixels,
         cx: &Context<Self>,
     ) -> AnyElement {
         let s = self.data();
@@ -445,6 +443,11 @@ impl Desk {
                 }),
             Part::Thought(_) => unreachable!("thought is projected as work"),
         };
+        if let Some(runs) = self.timeline.child_runs.get(&ix) {
+            for &run in runs {
+                item = item.child(self.child_card(ix, run, width, cx));
+            }
+        }
         // Place the launch after its input's first work disclosure when available.
         // Keep receipts within an existing row to preserve journal anchors.
         if self.personal() {
@@ -637,6 +640,23 @@ impl Desk {
             return self.report(item, ix, group, cx);
         }
         let running = self.running_chat();
+        if !open
+            && self.timeline.child_runs.contains_key(&ix)
+            && group.iter().all(|r| {
+                matches!(r.part, Part::Tool { .. })
+                    && cosmos_agent::subagent::is_tool(self.timeline.row_tool(r, s, running).name)
+                    && self.timeline.step_phase(r, s, running) != Phase::Failed
+            })
+        {
+            // Keep an explicit route to the original tool journal, without
+            // announcing each successful scheduling call a second time.
+            return item.child(
+                self.disclosure(ix, cx)
+                    .text_color(p.foreground.muted)
+                    .child(glyph(I::ChevronRight, 12.))
+                    .child(tr("Tool log")),
+            );
+        }
         let active = self.timeline.work_active(ix, s, running);
         let phase = |r: &Row| self.timeline.step_phase(r, s, running);
         let focus = group
@@ -680,8 +700,8 @@ impl Desk {
                     p.foreground.secondary,
                     if matches!(focus.part, Part::Body(_)) {
                         tr("Context summary").to_owned()
-                    } else if let Some(ms) = work_duration(group, s) {
-                        tr("Worked for {time}").replace("{time}", &elapsed(ms))
+                    } else if let Some(ms) = work_duration(group, s, None) {
+                        tr("Worked for {time}").replace("{time}", &execution_time(ms, false))
                     } else {
                         tr("Completed").to_owned()
                     },
@@ -697,11 +717,13 @@ impl Desk {
             (_, true) => tr("{n} steps completed").replace("{n}", &count.to_string()),
             (_, false) => tr("{n} steps").replace("{n}", &count.to_string()),
         };
-        if active && let Some(ms) = work_duration(group, s) {
+        if active
+            && let Some(ms) = work_duration(group, s, Some(chrono::Utc::now().timestamp_millis()))
+        {
             if !meta.is_empty() {
                 meta.push_str(" · ");
             }
-            meta.push_str(&elapsed(ms));
+            meta.push_str(&execution_time(ms, true));
         }
         let pill = self
             .disclosure(ix, cx)
@@ -843,7 +865,7 @@ impl Desk {
                 )
                 .child(grow())
                 .when_some(time, |d, ms| {
-                    d.child(label(elapsed(ms), p.foreground.secondary).flex_shrink_0())
+                    d.child(label(execution_time(ms, live), p.foreground.secondary).flex_shrink_0())
                 })
                 .when_some(key, |d, key| {
                     d.cursor_pointer()
@@ -1228,10 +1250,11 @@ mod tests {
                 preview: String::new(),
             },
         });
-        assert_eq!(work_duration(&group, &s), Some(1_000));
+        assert_eq!(work_duration(&group, &s, None), Some(1_000));
+        assert_eq!(work_duration(&group, &s, Some(10_999)), Some(9_999));
         s.entries[0].at = 0;
-        assert_eq!(work_duration(&group, &s), Some(800));
-        assert_eq!(work_duration(&[], &s), None);
+        assert_eq!(work_duration(&group, &s, None), Some(800));
+        assert_eq!(work_duration(&[], &s, None), None);
     }
 
     #[test]

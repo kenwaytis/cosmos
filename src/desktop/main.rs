@@ -66,6 +66,7 @@ enum Menu {
 }
 #[derive(Clone)]
 enum Do {
+    Child(view::subagents::Action),
     Guide(bool),
     ProjectGuide,
     CancelLogin(usize),
@@ -249,6 +250,8 @@ struct Desk {
     pa_panel: personal_panel::Panel,
     usage_view: usage_view::UsageView,
     dock: view::task_dock::Dock,
+    reader: Option<view::subagents::Reader>,
+    child_folds: HashMap<i64, bool>,
     media: media::Media,
     documents: targets::Documents,
     copied: Option<Task<()>>,
@@ -498,6 +501,8 @@ impl Desk {
             pa_panel: personal_panel::Panel::new(win, cx),
             usage_view: usage_view::UsageView::new(win, cx),
             dock: Default::default(),
+            reader: None,
+            child_folds: HashMap::new(),
             media: Default::default(),
             documents: Default::default(),
             copied: None,
@@ -729,6 +734,8 @@ impl Desk {
                     return;
                 }
                 let activity = !patch.activities.is_empty();
+                let child =
+                    !patch.child_activity.is_empty() && self.host == n && self.id == patch.id;
                 let live = patch.changes_live() && self.host == n && self.id == patch.id;
                 let data = &mut self.machines[n].data;
                 if !patch.apply(data) {
@@ -747,7 +754,7 @@ impl Desk {
                         self.list.remeasure_items(first..common);
                     }
                 }
-                if !activity && !live {
+                if !activity && !live && !child {
                     return;
                 }
                 if !activity {
@@ -935,6 +942,7 @@ impl Desk {
                 prev.focused = d.sessions.iter().position(|v| v.id == d.id);
                 prev.data = d;
                 if active {
+                    self.sync_child(connected, win, cx);
                     self.sync_branch(win, cx);
                     self.sync_question(win, cx);
                 }
@@ -969,6 +977,7 @@ impl Desk {
                     self.directory = Some(dir);
                 }
                 match req {
+                    Request::SubAgent { .. } => self.child_response(n, &req, Ok(&reply.text), cx),
                     Request::PersonalFolder if n == 0 && !reply.text.is_empty() => {
                         cx.open_with_system(std::path::Path::new(&reply.text));
                     }
@@ -1097,6 +1106,11 @@ impl Desk {
                 self.machines[n].error = e;
             }
             Update::Error(e, receipt) => {
+                if matches!(receipt.request, Request::SubAgent { .. }) {
+                    self.child_response(n, &receipt.request, Err(&e), cx);
+                    cx.notify();
+                    return;
+                }
                 let req = Some(receipt.request);
                 let (req, files) = match req {
                     Some(Request::Attached {
@@ -1177,6 +1191,7 @@ impl Desk {
             self.settings.picker = None;
         }
         match action {
+            Do::Child(action) => self.child_action(action, win, cx),
             Do::InspectHit(id, seq) => {
                 self.act(Do::Select(self.host, id), win, cx);
                 self.act(Do::Tree(tree::Action::Locate(seq)), win, cx);
@@ -1368,6 +1383,8 @@ impl Desk {
             }
             Do::RemoveImage(index) => self.remove_image(index),
             Do::Select(n, id) => {
+                self.reader = None;
+                self.child_folds.clear();
                 self.guide_open = false;
                 self.project_guide = false;
                 self.save_reply = None;
@@ -1414,6 +1431,7 @@ impl Desk {
                 });
                 let data = &mut self.machines[n].data;
                 data.entries.clear();
+                data.subagents.clear();
                 data.id.clear();
                 data.live = Default::default();
                 data.queue.clear();
@@ -1611,10 +1629,7 @@ impl Desk {
                         path: default.clone(),
                     });
                 }
-                if matches!(
-                    menu,
-                    Menu::New | Menu::Rename(..) | Menu::Find | Menu::Tree | Menu::Links
-                ) {
+                if matches!(menu, Menu::New | Menu::Rename(..) | Menu::Find | Menu::Tree) {
                     self.field.update(cx, |f, cx| {
                         f.set_placeholder(
                             if menu == Menu::Tree {

@@ -6,6 +6,7 @@ use super::*;
 pub(super) struct Changes {
     pub draft: u64,
     pub action: u64,
+    pub children: HashMap<String, u64>,
     pub text: u64,
     pub tools: HashMap<String, u64>,
 }
@@ -77,7 +78,10 @@ impl State {
         }
         if c.revision != self.rev {
             let patch = self.patch(c)?;
-            if patch.changes_live() || !patch.activities.is_empty() {
+            if patch.changes_live()
+                || !patch.activities.is_empty()
+                || !patch.child_activity.is_empty()
+            {
                 reply.patch = Some(Box::new(patch));
             }
         }
@@ -101,6 +105,14 @@ impl State {
         };
         for (id, run) in &self.runs {
             run.changes.project(&mut p, c, id, &run.live)?;
+            if id == &c.id {
+                for (key, rev) in &run.changes.children {
+                    if *rev > c.revision {
+                        p.child_activity
+                            .push((key.clone(), run.children.activity(key)?.to_owned()));
+                    }
+                }
+            }
         }
         Some(p)
     }

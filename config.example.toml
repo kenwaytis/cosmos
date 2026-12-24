@@ -1,5 +1,7 @@
 # ~/.cosmos/config.toml — each machine owns its models, keys and tools.
 # `cosmos reload` applies changes between turns. The desktop default overrides list order.
+# Settings > Sub Agents writes a separate COSMOS_HOME/subagents.json on each Host.
+# Defaults (JSON, not TOML): {"enabled":true,"limit":4,"model":null,"effort":null}
 # Manage project access per Host in Settings > Hosts & connections.
 # On demand (default) asks in chat even when no directories are approved.
 # The preferred location alone never grants access.

@@ -431,7 +431,7 @@ fn peer_receipts_are_atomic_and_not_user_messages() -> Result<()> {
     let store = Store::at(dir.path())?;
     assert!(store.received(&id, "key", "review")?);
     assert!(store.received(&id, "key", "reuse").is_err());
-    let page = store.page(&id, 1, 1)?.load(|_| {})?;
+    let page = store.public_page(&id, 1, 1, false, None)?.load(|_| {})?;
     assert_eq!(page.len(), 1);
     assert_eq!(page[0].kind, "peer");
     let entries = store.context(&id)?;
@@ -910,5 +910,27 @@ fn attachment_only_handoff_is_budgeted_and_respects_cursor() -> Result<()> {
     let history = plan.load(|_| {})?;
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].id, 15);
+    Ok(())
+}
+
+#[test]
+fn native_child_activity_is_scoped_to_the_observed_turn_and_branch() -> Result<()> {
+    let (dir, mut store, id) = session()?;
+    store.push(&id, "user", "request", Value::Null)?;
+    let data = json!({"summary":{"id":"native:pi:1:2:0","node":1,"state":"running","parent_run":1,"waiting":true},"task":"private side task"});
+    store.push(&id, subagent::native::KIND, "", data)?;
+    assert_eq!(
+        store.child_projection(&id, &[], Some(1))[0].state,
+        "running"
+    );
+    assert_eq!(store.entries(&id, 0)?.1.len(), 1);
+    assert_eq!(store.context(&id)?.len(), 1);
+    drop(store);
+    let mut store = Store::at(dir.path())?;
+    let current = store.child_projection(&id, &[], None);
+    assert_eq!(current[0].state, "interrupted");
+    assert!(!current[0].waiting);
+    store.jump(&id, 1)?;
+    assert!(store.child_projection(&id, &[], Some(2)).is_empty());
     Ok(())
 }

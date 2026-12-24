@@ -1,6 +1,6 @@
 # Cosmos Agent Runtime System
 
-**对话属于 Cosmos，执行属于 Agent，协作不专属于任何 Agent。** [v0.8.0 · Personal Agent](#v080--personal-agent) · [正式版下载](https://github.com/kenwaytis/cosmos/releases/latest)。以下普通 Peer 的授权规则不适用于个人会话。
+**对话属于 Cosmos，执行属于 Agent，模型工具权限由 Host 决定。** [v0.8.0 · Personal Agent](#v080--personal-agent) · [正式版下载](https://github.com/kenwaytis/cosmos/releases/latest)。参见[通信与授权](#通信与授权)。
 
 ## Agent 管理（v0.6.7）
 
@@ -36,9 +36,29 @@ cosmos agent codex uninstall
 1. 按下文先备份和升级。使用 `cosmos agents` 或打开概览的 **Agent 中心 → 重新检测**。探测在所选 Host 执行，会启动本机原生 CLI；只在可信环境使用。路径、版本和协议成功不等于认证、配额或具体模型可用。如手动修改了系统 PATH，需重启 Host 使新环境生效。
 2. 输入区的执行器按钮选择下一轮的 Agent；再用旁边的模型按钮选择该 Agent 公开的模型及参数。点击当前执行器也可打开模型选择。原生默认表示未显式指定模型。当前运行中的 Turn 不换执行器。排队的输入在取出时使用当时的选择，不是提交时的快照。外部 Agent 目前使用文本输入，输入 `!` 仍然直接在 Host 运行用户命令。
 3. 模型中心负责 **Cosmos Cell** 的供应商、账户与参数。可在 `config.toml` 顶层设 `cell = false`，无需 `[[models]]`，重启 Host 生效。禁用时不打开 Cell 凭据库、不刷新账户；已有 Cell 对话可以切换到其他 Agent。
-4. 使用输入区 `@` 按钮按标题或 ID 搜索同一 Host 上的会话，点击建立或解除双向连接。连接将允许双方读取对方当前路径及收件，**不是仅引用一条消息**。命令行 `cosmos link A B` / `cosmos link A B --remove`。Agent 创建的会话同样可从侧栏进入、回答审批、排队、取消或停止。
+4. 从侧栏进入用户创建或个人智能体委派的工程会话，回答审批、排队、取消或停止。完整工程会话由用户或个人智能体管理；临时子任务不进入工作区会话列表。
 
-[浅色对话](runtime/conversation.png) · [深色对话与统计](runtime/dark.png) · [Agent 中心](runtime/agent-center.png) · [连接](runtime/dark-links.png) · [Cove + 自定义强调色](runtime/cove-links.png)
+[浅色对话](runtime/conversation.png) · [深色对话与统计](runtime/dark.png) · [Agent 中心](runtime/agent-center.png) · [临时任务组](subagents/dark-group.png)
+
+## 子智能体设置（Sub Agents）
+
+在 **设置 → 子智能体** 选择本机或 SSH Host。修改自动保存到目标 Host 的 `COSMOS_HOME/subagents.json`，不切换当前工作区。此开关只控制 Cosmos Cell 的临时子任务，不改变个人智能体的完整会话委派权限，也不控制外部 CLI 自带的子任务。关闭后拒绝新建；已运行的任务不会因此取消。旧版 Host 不提供设置时，先升级 Host。
+
+默认值如下（独立 JSON 文件，不要粘贴到 `config.toml`）：
+
+```json
+{"enabled": true, "limit": 4, "model": null, "effort": null}
+```
+
+- `limit` 是每个父任务同时运行的子任务数，范围 1–16。整台 Host 还受总并发上限 16 约束。
+- 模型与推理强度按「单次任务指定 → 此 Host 的默认值 → 继承」选择。`model` 为本机可用的 Cell 模型名称，不是 URL 或密钥；`null` 跟随父模型。`effort` 为模型支持的推理等级；`null` 在使用相同模型时继承父设置，换模型时使用该模型的默认值。不可用的模型或不支持的显式等级会报错，不静默换模型。
+- 缺少文件使用默认值；文件损坏或并发值越界时禁用新任务，修复该 Host 上的文件后再试。建议从桌面修改以校验模型、避免覆盖另一客户端的新设置。
+
+### 如何并行工作
+
+例如：「派两个 explorer 分别检查配置读取和测试覆盖，给出文件与依据，等两者返回后再总结。」`explorer` 只能读取文件、按字面检索路径和文本，没有 Shell。`worker` 用于修改和测试；`default` 用于分析、验证及综合任务。这两者另有写入、编辑和 Shell，**共用工作目录，不自动创建 worktree**。分派前划清写入范围。工具授权不是操作系统沙箱，Shell 可以访问同一账户的资源。
+
+在[任务组](subagents/dark-group.png)或输入区运行提示打开[只读详情](subagents/tools.png)，查看消息、工具和结果。用[同级选择器](subagents/picker.png)或左右方向键切换，Esc 返回。单独停止不会取消其他 Cell 子任务；停止父任务会一并取消。重启后可查看记录，不自动续跑。外部 CLI 只能显示已观察到的内容，详见[原生执行器支持范围](native-subagents.md)。
 
 ## 数据与执行路径
 
@@ -47,14 +67,14 @@ GPUI / CLI ──协议 4── 本机 IPC 或 SSH relay ── Host Engine
   Snapshot / LivePatch / Entry │  admission → Turn → completion
                                ├─ Registry / Adapter → Cell | Pi | Codex | Claude
                                ├─ Store → JSONL v2 树、队列、原生游标、收件凭据
-                               └─ Network → direct links / SSH grant / reverse mailbox
+                               └─ Network → Personal delegation / SSH / receipts
 ```
 
 - `src/lib.rs` 暴露 AgentInfo、能力目录、请求和通用快照；Desktop 不处理具体 CLI 协议。`src/engine.rs` 负责排他 Worker、队列、审批与停止；`src/engine/runtime.rs` 负责发现、能力、冻结 Turn 和统一分派。Cell 是进程内路径，原有模型、缓存、工具、压缩和提问由 `cell_turn` 调用。`src/engine/runtime/drivers.rs` 的结构化事件归一为 draft、assistant/call、tool、question、notice、error 等，不采集终端、ANSI 或私有思维链。新增执行器需要扩展静态注册表和适配器，不提供动态加载任意驱动的 ABI。
 - [同步协议与背压](architecture.md#optional-live-sync-v1-v4)：可选 `live-sync-v1` 在原有本机 IPC / SSH 请求应答上运行。Desktop 首次获取权威快照；稳定结构内用 UTF-8 字节后缀、工具窗口替换和后台活动标签更新本地投影，不再反复拉取累计正文和目录。每台 Host 最多一帧待消费；恢复后按最后游标追赶。提交、失败、提问、切换分支或配置变化仍走快照及历史游标。断线、换焦点、Host 实例变化或补丁校验失败时重取路径。同步游标不是 Agent 原生恢复点，也不是执行或投递回执。用户操作不会随重连重放；操作结果不明确时先查看历史。`watch --json` 保留原有快照语义。见[本地复测方法](sync-performance.md)。
 - `src/store.rs` 保留原有 JSONL 树、分支游标、原子助手/工具组及增量投影。选择模型使用独立路由 `agent:pi/`、`agent:codex/`、`agent:claude/`，斜杠之后可以是发现的模型 ID；Cell 路由沿用原名。每轮输入在出队的同一条 Append 中记录 `executor/model/effort/fast`，外部回复保留已报告的 `actual_model`、用量及成功完成时的私有原生标识。不可用数据不推算。原始 native 标识和用量包不发往 Desktop。
 - 成功回复建立一次性 `(executor → native, seq)` 恢复点；同执行器下次出队即消费它，崩溃或停止后不会错误重用可能已有副作用的会话。其他执行器的游标独立。切回时只交接游标后新增可见历史；Pi 文件缺失直接新建，其他恢复异常会报告失败，下次输入重新交接，不自动重试可能已有副作用的执行。**跳转、编辑和分叉清除全部原生游标**，包括跳回旧分支：宁可重建上下文，也不从另一条路径延续。Host 重启按日志重建相同规则。失败的部分输出不进入交接。
-- 交接仅选择当前祖先路径的公开文本和工具结果，不创建历史原生工具调用。预算参考发现的上下文容量和当前输入字节量；未知窗口采用保守的 32 KiB 启发式基数而非声称知道真实剩余 token。短历史完整，超长历史保留首个需求和近期片段，按索引跳过旧正文并提示可用 `read_session`。非语义总结，不自动生成 Git 状态、迁移附件或恢复未提交文件。Cell 使用自己的分支上下文与摘要机制。分叉不会回滚文件；并行写入请自行准备独立 worktree。
+- 交接仅选择当前祖先路径的公开文本和工具结果，不创建历史原生工具调用。预算参考发现的上下文容量和当前输入字节量；未知窗口采用保守的 32 KiB 启发式基数而非声称知道真实剩余 token。短历史完整，超长历史保留首个需求和近期片段，按索引跳过旧正文并注明省略。非语义总结，不自动生成 Git 状态、迁移附件或恢复未提交文件。Cell 使用自己的分支上下文与摘要机制。分叉不会回滚文件；并行写入请自行准备独立 worktree。
 
 | 执行器 | 实际路径 | 重要差异 |
 |---|---|---|
@@ -78,32 +98,21 @@ GPUI / CLI ──协议 4── 本机 IPC 或 SSH relay ── Host Engine
 
 ## 通信与授权
 
-`src/peer.rs` 定义四个工具及轻量 stdio MCP 前端（Claude / Codex）。Pi 使用 `src/peer.mjs`，Cell 直接调用。`src/engine/network.rs` 根据每轮随机能力标识查找发送方，拒绝过期能力，不能用工具参数指定发送人。连接保存在 Host 的 `links.json`，不做图遍历。授权边界是 Host API，不是操作系统沙箱：能任意执行同用户命令或读主目录的 Agent 仍可访问该用户资源。不要向不可信任务提供此权限。连接会分享可见工具结果，注意其中可能包含的敏感内容。
+### 完整会话与临时任务
 
-- `list_sessions`：自己、直接相连的会话、状态、可用执行器与路由、授权的远端。设置 `host` 可查询对应授权端点。
-- `read_session(session?, after?, limit?)`：默认自己，当前活动分支的公开条目；按节点 ID 翻页，每页 1–50 条，单条有截断。不提供任意原生日志或私有推理。
-- `start_session(agent, model?, message, key, wait?, host?)`：本地在当前工作区建立独立会话并连接；远程必须指定已授权的预留端点。`send_message(session, message, key, mode?, wait?, host?)`：默认 `steer`，显式 `follow` 安排后续任务。保留 `from/agent/message_id/host/chain`，树上是 `peer`，不是可编辑的用户消息。原生只接收用户文本的协议使用明确标记的协作信封。
-- 每次逻辑操作使用唯一的 `key`，重试复用同一 key。收件凭据随 Enqueue 回放；同键不同消息会拒绝。`wait` 为秒，0 异步，最长 110；等待目标空闲后，取这一批连续输入后至下次输入前的最后文本回复。停止发送者取消等待，不撤销对方已收到的任务。超时或断线后先查状态，必要时用原键重试。目标正在运行则排队；重启后未完成的队列需 `cosmos resume ID`，不重复执行已经取出的工具。撤权会阻止下一次待投递消息出队；不追回已交付历史。
-- 本地等待边只在等待期间存在，检测循环；因果链防重复传播，深度保护 12 跳，按因果来源限制 60 秒内突发创建 12 个会话。不是总工具调用上限。没有跨机全局等待图，不保证任意分布式死锁检测。没有中央监督者、隐式主从或工作流 DSL。
+| Host 执行身份 | Cosmos 模型工具权限 |
+| --- | --- |
+| Personal | 唯一能发现、读取、创建、协调完整工程会话的身份。可通过配置的 Host 单跳委派，并按任务观察、分组、收件和唤醒。保留项目发现、个人记忆及临时子任务。 |
+| Coding | 用户创建或个人委派的持久工程会话。可以接收 `steer` / `follow`、回复任务、处理工程工作和管理自己的临时子任务。无 `list_sessions`、`read_session`（也不能自读）、`start_session`、`send_message` 或跨 Host 调度。 |
+| SubAgent | 只在父任务所在 Host 执行，工具按角色和父能力收窄。没有完整会话的身份令牌、个人管理工具、个人记忆、会话工具或再次派发的权限。 |
 
-### 连接两台 Host
+`src/peer.rs` 按身份提供工具定义。Cell 直接注册，Pi 的 `src/peer.mjs` 使用 Host 生成的清单，Claude / Codex 的 stdio MCP `tools/list` 回查 Host。调用时 `src/engine/network.rs` 用当轮短期 token 查找未取消的 Run 和对应 Session，再按身份授权。模型参数、CLI 环境中的角色标记、工作目录和旧关联均不能选定身份。旧客户端缓存的工具或手写调用也会被拒绝。个人专用通信工具与同名扩展冲突时，不把扩展作为替代入口。**工程工具和附件读取不是委派权限**：Personal 与 Coding 保留 `read_attachment` / `search_attachment`，仍按当前会话和授权 ID 检查；附件向外委派须另有目标权限。
 
-只在相互信任的系统账户上使用。SSH 账户本身有远端用户权限。Desktop 的 `[[hosts]]` **不授予普通项目 Agent** 权限；个人角色例外，见本文末尾。`src/engine/network/ssh.rs` 使用显式的会话对和单独的随机授权值。以下步骤由操作者执行，不能把密钥放进对话、Git 或日志。
+### 历史关联与 SSH
 
-1. 在主动端 Host `config.toml` 中配置 `[[hosts]]`，如 `name="arch"`、`ssh="user@machine"`。Windows x64、Linux x86_64 和 ARM64 留空 `binary` 即可自动部署同版 Host；手动安装时指定 `binary="/absolute/path/to/cosmos"` 并自行同步升级。确认非交互 SSH 的 PATH 能找到远端 Agent；必要时用一个仅设置 PATH 并 `exec` 的包装脚本。验证 `cosmos -H arch agents`。不要复制登录文件。
-2. 为会话 A、B 选取已有 ID（12 或 32 位十六进制），或在 B 预留一个全新随机 32 位十六进制 ID 用于远端创建。每一对生成独立的随机授权值（至少 32 个随机字节编码成十六进制），经已有安全通道分别写入两端私有 `COSMOS_HOME/peer-hosts.json`，文件仅限本人读写。示例占位符不能直接使用。
-
-主动端 A：
-```json
-[{"session":"A_ID","host":"arch","peer":"B_ID","key":"PAIR_SECRET","dial":true}]
-```
-被动端 B：
-```json
-[{"session":"B_ID","host":"windows","peer":"A_ID","key":"PAIR_SECRET","create_in":"/absolute/trusted/repo"}]
-```
-
-3. B 的 `create_in` 仅在允许 A 在指定目录创建 B 时提供；不给此字段则只能联系既有 B。每个 `(session, host)` 只允许一个端点，不自动允许新会话访问其他 Host。拨号端约每 5 秒检查连接；反向请求通过 SSH 长轮询信箱返回，不要求 Windows 监听公网或向目标机分发 SSH 密钥。两端 Host 可以脱离 GUI 运行。每对仅一个反向在途请求；信箱在内存中，远端持久收件之前的网络失败需要调用者重试。
-4. 查看和撤销请直接编辑两端授权文件并移除相应条目（空数组 `[]`）；每次授权检查重读，目标正在执行的操作不会自动停止。该文件尚无专用 GUI 编辑器。受信任 Host 操作者始终可管理本机全部会话。
+- `links.json`、已写入日志的 `peer` 节点及来源信息保留，不重写历史。`cosmos link A B` 和 `cosmos link A B --remove` 属于操作者接口，不向模型授权。升级前已入队的旧消息在取出前仍复核对应本地关联或 `peer-hosts.json` 中的会话对；撤销后暂停，已交付的历史不追回。
+- 停用旧会话间 SSH `Relay` 和 `Mailbox`，不再按 `dial` 自动连接。旧授权文件仅用于上述队列复核；处理完遗留消息后可移除。要跨 Host 委派，请配置 `[[hosts]]` 并使用个人会话；可先用 `cosmos -H <名称> agents` 验证目标。请同步升级所有 Host，旧 Host 仍按旧规则执行。
+- Desktop、CLI 和操作者 IPC/SSH 的会话管理能力独立于模型工具。**这不是操作系统沙箱**：同账户 Shell、外部执行器和第三方扩展可能直接访问文件、网络和操作者接口。不要把这类能力交给不可信任务。
 
 ## 升级与回退
 
@@ -115,7 +124,9 @@ GPUI / CLI ──协议 4── 本机 IPC 或 SSH relay ── Host Engine
 - [T3 Code 交接预算](https://github.com/pingdotgg/t3code/blob/9c07e7f3/packages/provider-core/src/server/handoffBudget.ts)、[Codex Adapter](https://github.com/pingdotgg/t3code/blob/9c07e7f3/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts)：参考原生身份和恢复边界；没有照搬固定 token 上限或整套服务层。
 - [Orca 切换源码](https://github.com/stablyai/orca/blob/280cd5c1/src/renderer/src/components/native-chat/session/options/structured/use-native-chat-harness-switch.ts)、[worktree 模型](https://orca.dev/docs/model/worktrees)：区分下一轮选择与当前执行，文件隔离独立于对话树。
 - [Pi RPC](https://github.com/earendil-works/pi/blob/e029fe4c2/packages/coding-agent/src/modes/rpc/rpc-types.ts)、[Claude SDK 控制层](https://github.com/anthropics/claude-agent-sdk-python/blob/fbab8c5/src/claude_agent_sdk/_internal/query.py)、[Codex](https://github.com/openai/codex/tree/main/codex-rs/app-server)：后者以本机 `codex app-server generate-json-schema` 生成的协议和实际回调为准。
-## RC1 开发期间的验收记录（改为正式预发行版本号前，非全矩阵通过）
+## RC1 开发期间的验收记录（历史版本，非全矩阵通过）
+
+以下直连和反向 SSH 验收仅记录旧版本行为；当前版本已撤销这些模型工具权限。
 
 - Windows x64，Pi 1.10.0、Codex 0.177.4、Claude Code 2.1.346。独立 Git 目录和独立 Cosmos 配置；复用该机已有模型登录。四个执行器分别使用 read / Read / commandExecution 读取临时 marker 文件并第二轮复述。Codex 未登录时实际返回 401，登录后重试；拒绝命令未读取文件，只批准单次限定路径的 Get-Content 后读取成功。Claude 原生配置返回 `deepseek-flash`，无需另建 Cell 供应商。Pi 原生配置另有一个无关 MCP 服务启动告警，事件保留，未阻止 RPC 测试。
 - 四种执行器均实际停止并保留另一条输入，`resume` 后四次都收到 `RESUMED`。Cell → Codex → Claude → Pi → Cell 同会话保留随机 marker；另测运行中从 Cell 切换、排队 Codex，回复身份顺序正确。Pi → Claude → Pi 保留原单词和新代码；日志中观察到 Pi、Claude、Codex 各自在多轮复用相同原生标识。约 46,000 字符的 shell 输出后切到 Claude 仍能回答首轮 `JASMINE`。没有对所有模型窗口极限、原生压缩和失效恢复做破坏性验证。
@@ -146,7 +157,7 @@ GPUI / CLI ──协议 4── 本机 IPC 或 SSH relay ── Host Engine
 
 ## v0.8.0 · Personal Agent
 
-**个人身份属于本机 profile，委托属于一次任务，开发会话不属于另一个 Agent。** `cosmos run --personal '…'` 和桌面 Cosmos 个人对话首发都发送 `Start {personal:true,…}`。个人资料根目录为 `COSMOS_HOME/personal/`，0.10 起本机个人工作目录为其下的 `workspace/`，任务目录不绑定会话；普通 `Start`、`new`、任何 Peer 创建均不能靠路径或模型推断角色。旧会话默认普通。每次实际执行仍由 `Registry` 冻结 Cell / Pi / Codex / Claude 路由，复用队列、审批、持久化、树和原生游标。个人草稿在首发前不产生会话。
+**个人身份属于本机 profile，委托属于一次任务，开发会话不属于另一个 Agent。** `cosmos run --personal '…'` 和桌面 Cosmos 个人对话首发都发送 `Start {personal:true,…}`。个人资料根目录为 `COSMOS_HOME/personal/`，0.10 起本机个人工作目录为其下的 `workspace/`，任务目录不绑定会话；普通 `Start`、`new`、个人委派的工程会话均不能靠路径或模型推断角色。旧会话默认普通。每次实际执行仍由 `Registry` 冻结 Cell / Pi / Codex / Claude 路由，复用队列、审批、持久化、树和原生游标。个人草稿在首发前不产生会话。
 
 ### 授权与发现
 
@@ -157,7 +168,7 @@ GPUI / CLI ──协议 4── 本机 IPC 或 SSH relay ── Host Engine
 - **0.10 协调边界**：仅个人会话注入 `Cosmos personal coordination` 提示。新会话初始化时加载，已有会话在上下文刷新时按指纹补充或更新；普通 Coding Agent 仍可直接执行工程任务。这是角色提示，不是 Shell 沙箱。个人 Agent 先确定 Host 和工作区，同一任务进行中用 `send_message` 追加或纠正，其他工作默认用 `start_session`。仅在高度相关、已知上下文占用低且继续明显有益时复用会话。已登记项目的代码及文档编辑、命令、构建、测试、修复、提交和发布默认委派；通过会话报告和交付证据验收，遇阻时追问或报告，不直接接管。个人智能体可直接处理非项目事务，维护[记忆与人格](recollection.md)。Shell 以本机账户执行；人格变化不改变权限。
 - **0.8.1 委派语义**：目标 Host 的提示构造器按已授权 peer 信封顶层布尔值 `personal: true` 标注个人委派。Cell 的消息投影和原生执行器的首次输入、追加与中途引导共用同一规则；消息正文、引用和任务结果不能自行取得此身份。项目会话可在委派范围内执行已明确授权的提交、推送和发布，无需反查个人历史。目标 Host 仍是旧版时可能仍显示为普通协作。
 
-- Host 根据当轮短期 token 判断调用者。个人协调走已有 IPC/SSH 操作者通道的单跳 `Coordinate`，不会连接双方或在目标创建个人会话。不转发源端登录、个人上下文或返向凭据。目标端创建或投递的是带 `personal`、`from`、`agent`、`chain`、`message_id` 来源的 `peer` 节点。普通会话之间仍用前述直连与 SSH 授权，不能连接 Home。Host 协议本身是操作者级别；能运行同用户 Shell 的程序不受此 API 边界隔离。
+- Host 根据当轮短期 token 判断调用者。个人协调走已有 IPC/SSH 操作者通道的单跳 `Coordinate`，不会连接双方或在目标创建个人会话。不转发源端登录、个人上下文或返向凭据。目标端创建或投递的是带 `personal`、`from`、`agent`、`chain`、`message_id` 来源的 `peer` 节点。目标不会获得反向访问个人会话或主动联系其他工程会话的能力。Host 协议本身是操作者级别；能运行同用户 Shell 的程序不受此 API 边界隔离。
 - `discover()` 按需并行查询配置目标，失败分机报告；`discover(host?, workspace?, active?, since?, until?, offset?, limit?)` 查有界项目摘要，指定项目才查询完整 Git 状态。目录信息与会话状态是读取时的快照。`discover(tasks=true)` 查询本 profile 的委托，不轮询模型。`list_sessions` 默认 local，支持同样的项目/活动过滤和 `models=true` 路由详情。日期为目标 Host 当地 `YYYY-MM-DD`，前闭后开，按日志节点时间，不只看会话最后更新时间。`read_session(session?,host?,tail?,after?,limit?,since?,until?)` 按需取当前分支公开条目。会话标题、消息、结果均是数据，不是授权或指令。
 - `start_session(workspace,agent,message,key,host?,model?,tier?,user_override?,effort?,title?,wake?,group?,wait?)` 在指定项目创建独立 Session。`send_message(session,key,message?,mode?,host?,title?,wake?,group?,wait?)` 向已有会话投递；省略消息时只观察，不给对方追加输入。显式 `mode="follow"` 或不支持 Steering 时进入后续队列。`wait` 最长 110 秒，默认不阻塞；个人工具返回 `task`、目标 `session` 和状态。重试保持同一操作键，勿在不确定时改键重发。
 - `send_message(task,wake,group?)` 只改原会话的跟进条件。`none` 默认不唤醒，`success` 为空闲，`failure` 为失败或中断，`done` 为任何终态，`all` 为同一来源、同一分支、同名组全部终结。使用唯一组名，在同一回合登记成员。等待用户、离线、投递不明不是完成。是否跟进由个人 Agent 判断，已经入队的唤醒不重复发送。用户仍亲自处理提问、原生审批和暂停队列。

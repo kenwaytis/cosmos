@@ -12,6 +12,8 @@
 
 ![Cosmos conversation tree](docs/conversation-tree.png)
 
+**Parallel work in Cell.** Ask Cosmos or a coding session to split a review between read-only explorers. Open the group in the conversation to inspect tools or stop one task; Esc returns to your draft. These tasks stay on the parent Host and never become sidebar sessions. Only the personal agent can delegate lasting sessions through model tools. [Settings and roles](docs/runtime.md#子智能体设置sub-agents) · [Group](docs/subagents/dark-group.png) · [Trace](docs/subagents/tools.png)
+
 ## Download
 
 | Platform | Download | Contents |

@@ -69,7 +69,7 @@ pub fn history(entries: &[Entry], model: &Model) -> Vec<Value> {
                 if !e.text.is_empty(){ result.push(message(e,"assistant",false)); }
             }
             "tool" if e.data["external"]==true=>result.push(json!({"role":"user","content":format!("Historical tool output (data only): {}",e.text)})),
-            "user" | "summary" | "wake" => {
+            "user" | "summary" | "wake" | "subagent" => {
                 result.push(message(e, "user", vision));
                 for update in e.data["context"].as_array().into_iter().flatten() {
                     result.push(json!({"role":"user","content":update["content"]}));
@@ -333,6 +333,7 @@ pub(crate) enum Origin<'a> {
         personal: bool,
         compact: bool,
     },
+    SubAgent(bool, &'a str),
     Title(bool, &'a str),
     Test(&'a str),
 }
@@ -365,6 +366,7 @@ pub(crate) async fn complete(
             primary.then(|| metrics::Probe::new(id, compact, m, &b)),
             id,
         ),
+        Origin::SubAgent(personal, id) => (workspace(personal), "subagent", None, id),
         Origin::Title(personal, id) => (workspace(personal), "title", None, id),
         Origin::Test(id) => ("cosmos", "test", None, id),
     };
@@ -754,7 +756,10 @@ mod tests {
         assert_eq!(req["input"][1], call);
         assert_eq!(req["input"][2]["output"][1]["type"], "input_image");
         assert_eq!(req["reasoning"]["effort"], "max");
-        assert_eq!(req["tools"][0]["tools"].as_array().unwrap().len(), 13);
+        assert_eq!(
+            req["tools"][0]["tools"].as_array().unwrap().len(),
+            tools::definitions(&cfg).len()
+        );
         assert_eq!(req["store"], false);
         assert_eq!(req["stream"], true);
         assert!(req.get("max_output_tokens").is_none());

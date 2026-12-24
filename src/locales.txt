@@ -467,7 +467,7 @@ Agent center|Agent 中心|Agent 中心|エージェントセンター
 Choose the agent for the next turn|为下一轮选择执行器|為下一輪選擇執行器|次のターンのエージェントを選択
 Detect models|检测模型|偵測模型|モデルを検出
 Session connections|会话连接|工作階段連線|セッション接続
-Linked agents can read and message each other|连接后双方可互读历史和发送消息|連線後雙方可互讀歷史和傳送訊息|接続した相手は履歴を読み、メッセージを送信できます
+Legacy links only authorize queued deliveries|旧连接仅用于验证历史排队消息|舊連線僅用於驗證歷史排隊訊息|以前の接続は配信待ちメッセージの確認にのみ使用されます
 Last turn|上一轮|上一輪|前回のターン
 Cache read|缓存读取|快取讀取|キャッシュ読み取り
 Connect|连接|連線|接続
@@ -1153,3 +1153,23 @@ Click a shortcut to change it. Esc cancels recording.|点击快捷键即可修�
 Press a shortcut…|请按下新的快捷键…|請按下新的快速鍵…|新しいショートカットを押してください…
 Shortcut already in use|快捷键已被占用|快速鍵已被使用|ショートカットが使用されています
 Use a modifier or a function key|请使用组合键或 F1–F24 功能键|請使用組合鍵或 F1–F24 功能鍵|修飾キーを組み合わせるか、F1～F24 を使用してください
+{n} subagents|{n} 个子智能体|{n} 個子智慧體|サブエージェント {n} 件
+All running|全部运行中|全部執行中|すべて実行中
+All completed|全部完成|全部完成|すべて完了
+All failed|全部失败|全部失敗|すべて失敗
+All cancelled|全部取消|全部取消|すべてキャンセル済み
+All interrupted|全部中断|全部中斷|すべて中断
+All waiting|全部等待中|全部等候中|すべて待機中
+Sub Agents|子智能体|子智慧體|サブエージェント
+These settings apply to new Cosmos Cell tasks on this Host, not to external agents.|设置只对本主机上新建的 Cosmos Cell 子任务生效，不影响外部 Agent。|設定僅適用於此主機新建的 Cosmos Cell 子任務，不影響外部 Agent。|このホストの新しい Cosmos Cell サブタスクにのみ適用され、外部エージェントには影響しません。
+Parallel limit per parent|每个父智能体的并发上限|每個父智慧體的並行上限|親エージェントごとの同時実行数
+Same as parent|跟随父智能体|跟隨父智慧體|親エージェントと同じ
+Update Host to configure Sub Agents|请更新 Host 以配置子智能体|請更新 Host 以設定子智慧體|サブエージェントの設定には Host の更新が必要です
+Invalid Sub Agent limit|子智能体并发上限无效|子智慧體並行上限無效|サブエージェントの同時実行数が無効です
+Check subagents.json on the Host|请检查主机上的 subagents.json|請檢查主機上的 subagents.json|ホストの subagents.json を確認してください
+Assignment|任务指令|任務指令|依頼内容
+Parent waiting|父智能体等待中|父智慧體等候中|親が待機中
+Previous Sub Agent|上一个子智能体|上一個子智慧體|前のサブエージェント
+Next Sub Agent|下一个子智能体|下一個子智慧體|次のサブエージェント
+Parent model|父模型|父模型|親モデル
+Tool log|工具记录|工具記錄|ツール履歴

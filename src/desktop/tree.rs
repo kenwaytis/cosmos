@@ -159,18 +159,20 @@ impl Tree {
         for (index, n) in self.nodes.iter().enumerate() {
             let forks = self.children.get(&n.id).map_or(0, Vec::len);
             let parent = nearest.get(&n.parent).copied();
-            let matched = match self.filter {
-                Filter::All => true,
-                Filter::Forks => forks > 1,
-                Filter::Failed => n.failed,
-            } && if let Some(key) = q.strip_prefix('#') {
-                key.parse::<i64>() == Ok(n.id)
-            } else {
-                q.is_empty()
-                    || n.preview.to_lowercase().contains(&q)
-                    || n.kind.contains(&q)
-                    || crate::tr(&n.kind).to_lowercase().contains(&q)
-            };
+            let matched = n.kind != "native_agent"
+                && match self.filter {
+                    Filter::All => true,
+                    Filter::Forks => forks > 1,
+                    Filter::Failed => n.failed,
+                }
+                && if let Some(key) = q.strip_prefix('#') {
+                    key.parse::<i64>() == Ok(n.id)
+                } else {
+                    q.is_empty()
+                        || n.preview.to_lowercase().contains(&q)
+                        || n.kind.contains(&q)
+                        || crate::tr(&n.kind).to_lowercase().contains(&q)
+                };
             let collapsed = !self.details
                 && q.is_empty()
                 && self.filter == Filter::All

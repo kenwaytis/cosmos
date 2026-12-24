@@ -1,5 +1,11 @@
 # What has been exercised
 
+## Sub Agents · Desktop
+
+Linux x86-64, Xvfb/Mesa, disposable `COSMOS_HOME`, local Host and loopback SSE model fixture. Started a Coding turn with parallel explorer and worker calls. Verified one inline group and the running shortcut in the composer, parent waiting, per-agent time and token labels, read-only details, expandable `read` arguments/output, and sibling navigation. Stopping the worker left the explorer running; Esc restored the unsent parent draft. The explorer's final Markdown appeared in the open reader. Restarting both Host and Desktop recovered the folded group and both traces, including the cancelled state. Checked Chinese light and English dark windows and the 680×500 layout. These checks do not cover a paid provider, external runtime, SSH or another OS.
+
+Local Linux validation (debug binaries): `cargo test --locked` 420 passed, 4 ignored; `cargo test --locked --no-default-features` 261 passed, 3 ignored. The ignored native scrolling probe and synthetic sync benchmark passed separately. The public internet fetch and packaged SSH cutover were not run. Both strict all-target Clippy configurations, all-target check, formatting and `cargo build --locked --bins` passed. Reopened a three-child group in the matching Desktop/Host build and checked the SSH trace cursor across separate connections. These results do not cover macOS, Windows, paid model access or release packaging.
+
 ## 0.10.0 · Unified conversations
 
 - Linux x86-64: `cargo fmt --all -- --check`, strict all-target Clippy with and without default features, locked headless, Desktop and updater, full tests and optimized binaries. The native long-answer scrolling probe also passed separately on Xvfb/Mesa. See [Actions](https://github.com/kenwaytis/cosmos/actions/workflows/ci.yml) for packaging and loopback SSH results.
@@ -225,3 +231,7 @@ The shell captures non-interactive processes, not a persistent PTY. A process th
 ## Repeat a low-cost smoke test
 
 Set `COSMOS_HOME` to a fresh absolute directory. Run `cosmos init`, `cosmos new .`, then `cosmos shell ID 'echo hello'` and `cosmos watch ID`. Start the desktop, open that session and compare with `cosmos export ID`. Close the desktop and call `cosmos shutdown` after all sessions are idle. Never use an active production profile for fixture tests.
+
+### Host and protocol checks
+
+Run `cargo test --locked --test host temporary_agents` for real Host processes against scripted loopback model responses. The fixture checks parallel admission and retry keys, parent and child stop, restart, branch isolation and deletion, role denials, text forks, sibling failure and result delivery. `cargo test --locked --lib observation` exercises structured adapter fixtures, not authenticated third-party CLIs. A separate disposable loopback SSH check recovered summaries and incremental trace pages after reconnect; it is not the packaged musl cutover test. [Group](subagents/dark-group.png) · [Trace](subagents/tools.png) · [Picker](subagents/picker.png)

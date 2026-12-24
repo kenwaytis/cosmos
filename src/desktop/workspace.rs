@@ -51,7 +51,9 @@ impl Desk {
             }
         }
         let bindings = &self.prefs.shortcuts;
-        let composer = self.menu == Menu::Closed && self.editor.focus_handle(cx).is_focused(w);
+        let composer = self.reader.is_none()
+            && self.menu == Menu::Closed
+            && self.editor.focus_handle(cx).is_focused(w);
         let action = if let Menu::Settings(page) = self.menu {
             if self.settings.sheet.is_some() || theme::current_preview(cx).is_some() {
                 return false;
@@ -78,6 +80,11 @@ impl Desk {
                 Some(Shortcut::New) => Do::NewHere,
                 Some(Shortcut::Sidebar) => Do::ToggleBar,
                 Some(Shortcut::Find) => Do::Open(Menu::Find),
+                Some(Shortcut::Tree | Shortcut::Model | Shortcut::Recall)
+                    if self.reader.is_some() =>
+                {
+                    return false;
+                }
                 Some(Shortcut::Tree)
                     if !self.personal() && self.blank().is_none() && self.current().is_some() =>
                 {
@@ -460,7 +467,7 @@ impl Desk {
                     .when(self.accepts_files(), |d| {
                         d.child(self.button("attach", I::Plus, "", Do::Attach, cx))
                     })
-                    .child(grow())
+                    .child(self.child_shortcut(compact, cx))
                     .when(
                         interactive && !self.editor.read(cx).value().is_empty() && !compact,
                         |d| {
@@ -597,35 +604,24 @@ impl Desk {
         let mut choices = Vec::new();
         match self.menu {
             Menu::Links => {
-                let q = self.field.read(cx).value().trim().to_lowercase();
-                content = content
-                    .child(label(
-                        tr("Linked agents can read and message each other"),
-                        p.foreground.secondary,
-                    ))
-                    .child(Input::new(&self.field));
-                for peer in self.data().sessions.iter().filter(|s| {
-                    !s.personal
-                        && s.id != self.id
-                        && format!("{} {}", s.title, s.id).to_lowercase().contains(&q)
-                }) {
-                    let linked = self.data().links.contains(&peer.id);
+                content = content.child(label(
+                    tr("Legacy links only authorize queued deliveries"),
+                    p.foreground.secondary,
+                ));
+                for id in &self.data().links {
+                    let title = self
+                        .data()
+                        .sessions
+                        .iter()
+                        .find(|s| s.id == *id)
+                        .map_or_else(|| clip(id, 8), |s| s.title.clone());
                     choices.push((
-                        if linked { I::X } else { I::Plus },
-                        format!(
-                            "{} · {} · {}",
-                            if linked {
-                                tr("Disconnect")
-                            } else {
-                                tr("Connect")
-                            },
-                            peer.title,
-                            clip(&peer.id, 8)
-                        ),
+                        I::X,
+                        format!("{} · {title}", tr("Disconnect")),
                         Do::Call(Request::Link {
                             id: self.id.clone(),
-                            peer: peer.id.clone(),
-                            connected: !linked,
+                            peer: id.clone(),
+                            connected: false,
                         }),
                     ));
                 }
@@ -856,7 +852,7 @@ impl Desk {
                         ));
                     }
                     if self.blank().is_none() {
-                        if !s.personal {
+                        if !s.personal && !self.data().links.is_empty() {
                             choices.push((
                                 I::MessageSquare,
                                 "Session connections".into(),
@@ -1117,6 +1113,7 @@ impl Render for Desk {
         let full_inspector = layout.right == Some(win.viewport_size().width);
         // A background sync, inactive window or history review is not a read.
         if personal
+            && self.reader.is_none()
             && !self.guide_open
             && !full_inspector
             && self.menu == Menu::Closed
@@ -1134,7 +1131,7 @@ impl Render for Desk {
         // The composer is unmounted while the inspector owns the viewport.
         // Keep Esc and workspace shortcuts on a mounted focus path after a
         // resize, closing a popover, or returning from a project.
-        if full_inspector
+        if (full_inspector || self.reader.is_some())
             && self.menu == Menu::Closed
             && self.editor.focus_handle(cx).is_focused(win)
         {
@@ -1196,6 +1193,9 @@ impl Render for Desk {
         } else if self.menu == Menu::Tree {
             caption = caption.child(tr("Conversation Tree"));
             main = main.child(self.tree_page(width, cx));
+        } else if self.reader.is_some() {
+            caption = caption.child(tr("Sub Agents"));
+            main = main.child(self.child_page(width, cx));
         } else if let Some(s) = self.current() {
             let blank = self.blank().is_some();
             let display = if s.personal {
@@ -1300,7 +1300,7 @@ impl Render for Desk {
                             list(
                                 self.list.clone(),
                                 cx.processor(move |desk, i, _, cx| {
-                                    desk.chat_item(i, rows.clone(), cx)
+                                    desk.chat_item(i, rows.clone(), layout.transcript_width(), cx)
                                 }),
                             )
                             .flex_1()
@@ -1543,6 +1543,17 @@ impl Render for Desk {
                     Some(Do::Tree(tree::Action::Compose(tree::Mode::Read)))
                 } else if k.key == "escape" && s.menu != Menu::Closed {
                     Some(Do::Open(Menu::Closed))
+                } else if s.reader.is_some() && s.menu == Menu::Closed && !full_inspector {
+                    match k.key.as_str() {
+                        "escape" => Some(Do::Child(subagents::Action::Back)),
+                        "left" if s.focus.is_focused(w) && k.modifiers == Modifiers::default() => {
+                            Some(Do::Child(subagents::Action::Previous))
+                        }
+                        "right" if s.focus.is_focused(w) && k.modifiers == Modifiers::default() => {
+                            Some(Do::Child(subagents::Action::Next))
+                        }
+                        _ => None,
+                    }
                 } else if k.key == "escape" && s.prefs.right_open {
                     Some(Do::Project(ProjectAction::Toggle))
                 } else if k.key == "escape"

@@ -16,6 +16,7 @@ pub(super) fn kind(s: &str) -> &'static str {
         "options" => "Parameters changed",
         "memory" => "Memory organization",
         "coding" => "Engineering task",
+        "subagent" => "Sub Agents",
         "title" => "Title generation",
         "temporary" => "Temporary chat",
         "test" => "Test connection",

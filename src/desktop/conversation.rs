@@ -17,6 +17,10 @@ pub(super) fn tool_name(name: &str) -> (I, &str) {
     match name {
         "shell" | "Shell" => (I::Terminal, tr("Run command")),
         "ask_user" => (I::MessageSquare, tr("Question")),
+        "spawn_agent" => (I::Boxes, tr("Delegate work")),
+        "send_agent_message" => (I::MessageSquare, tr("Coordinate work")),
+        "wait_agent" => (I::Clock, tr("Waiting for tasks")),
+        "close_agent" => (I::Square, tr("Stop")),
         "read" => (I::FileText, tr("Read")),
         "edit" => (I::FilePen, tr("Edit")),
         "write" => (I::Pencil, tr("Write")),
@@ -110,8 +114,11 @@ impl Desk {
         if let Some(text) = tool.output {
             let output = self
                 .copy_header(ix, "output", "OUTPUT", text, cx)
-                .when_some(tool.ms, |d, ms| {
-                    d.child(label(format!("{ms} ms"), cx.ink().foreground.muted))
+                .when_some(tool.ms.and_then(|ms| u64::try_from(ms).ok()), |d, ms| {
+                    d.child(label(
+                        formatter::execution_time(ms, false),
+                        cx.ink().foreground.muted,
+                    ))
                 })
                 .when_some(tool.through.filter(|_| !self.personal()), |d, seq| {
                     d.child(self.button(
