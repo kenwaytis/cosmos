@@ -414,42 +414,8 @@ impl Desk {
         .detach();
     }
     fn save_update_state(&mut self, cx: &App) -> bool {
-        // Existing project replies are memory-only (including other tabs).
-        // Unlike personal replies and new-session drafts, they cannot be
-        // restored on restart. Never silently discard them or pending sends.
-        let volatile = |(n, id): &(usize, String)| {
-            !(*n == 0
-                && self.machines[0]
-                    .data
-                    .sessions
-                    .iter()
-                    .any(|s| s.id == *id && s.personal))
-        };
-        if self.machines.iter().any(|m| m.pending)
-            || self.sending()
-            || self.attaching()
-            || (!self.personal()
-                && self.blank().is_none()
-                && !self.editor.read(cx).value().is_empty())
-            || self
-                .drafts
-                .iter()
-                .any(|(k, v)| !v.is_empty() && volatile(k))
-            || self
-                .images
-                .iter()
-                .any(|(k, v)| !v.is_empty() && volatile(k))
-            || self
-                .attachments
-                .files
-                .iter()
-                .any(|(k, v)| !v.is_empty() && volatile(k))
-        {
-            self.updates.error =
-                tr("Save unsent project messages and finish pending sends before restarting")
-                    .into();
-            return false;
-        }
+        // Save durable drafts without gating restart on window-local project
+        // replies or pending sends. stop_local checks actual Host activity.
         if !self.capture_reply(cx) || !self.persist_blanks() {
             self.updates.error.clone_from(&self.error);
             return false;
