@@ -879,11 +879,7 @@ fn initialization_and_changes_are_branch_local_and_replayable() {
     assert!(!title.to_string().contains("fixed-agent"));
     reply_delta(title_stream, json!({"content":"  “Review changes”  "}));
     // The title must be visible even while the main response is withheld.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while lab.snapshot(id).sessions[0].title != "Review changes" {
-        assert!(Instant::now() < deadline);
-        thread::sleep(Duration::from_millis(25));
-    }
+    wait_for_title(&lab, id, "Review changes");
     reply_delta(main, json!({"content":"answer"}));
     let provider = thread::spawn(move || {
         let mut bodies = vec![body];
@@ -1017,6 +1013,14 @@ fn model_request(listener: &TcpListener) -> ModelRequest {
     stream.set_nonblocking(false).unwrap();
     let body = provider_request(&stream);
     (stream, body)
+}
+
+fn wait_for_title(lab: &Lab, id: &str, expected: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while lab.snapshot(id).sessions[0].title != expected {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(25));
+    }
 }
 
 // Either connection may arrive first. Hold both responses until both requests arrive.
@@ -1268,6 +1272,8 @@ fn metrics_count_every_attempt_not_frames_replays_or_waiting() {
         let mut s = if i == 0 {
             let ((main, _), (title, _)) = first_requests(&listener);
             reply_delta(title, json!({"content":"Short title"}));
+            // A title commit advances the revision independently of metrics-only frames.
+            wait_for_title(&lab, &id, "Short title");
             main
         } else {
             model_request(&listener).0
