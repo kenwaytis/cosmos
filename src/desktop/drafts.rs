@@ -2,7 +2,10 @@
 //! key doubles as the idempotency key when the first message is published.
 use super::*;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::{path::Path, sync::Arc};
+
+mod save;
+use save::{Disk, Receipt, Saver};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Draft {
@@ -131,8 +134,9 @@ impl Draft {
 pub(super) struct Drafts {
     items: Vec<Draft>,
     pub read_only: bool,
-    versions: HashMap<String, String>,
-    recovery: HashMap<String, String>,
+    saver: Arc<Saver>,
+    generation: u64,
+    unconfirmed: bool,
 }
 impl Drafts {
     pub fn unreadable() -> Self {
@@ -142,19 +146,10 @@ impl Drafts {
         }
     }
     pub fn load(dir: &Path) -> anyhow::Result<Self> {
-        let path = dir.join("drafts.json");
-        if !path.try_exists()? {
-            return Ok(Self::default());
-        }
-        let items: Vec<Draft> = serde_json::from_slice(&std::fs::read(path)?)?;
-        let versions: HashMap<_, _> = items
-            .iter()
-            .map(|d| (d.session.id.clone(), d.version()))
-            .collect();
-        anyhow::ensure!(items.len() == versions.len(), "duplicate draft ID");
+        let Disk { items, versions } = Disk::load(dir)?;
         Ok(Self {
             items,
-            versions,
+            saver: Arc::new(Saver::new(versions)),
             ..Default::default()
         })
     }
@@ -172,8 +167,8 @@ impl Drafts {
         data: &Snapshot,
         id: &str,
     ) -> anyhow::Result<()> {
-        let mut disk = Self::load(dir)?;
-        let d = if let Some(d) = disk.find(id) {
+        let mut disk = Disk::load(dir)?;
+        let d = if let Some(d) = disk.items.iter().find(|d| d.session.id == id) {
             anyhow::ensure!(d.personal_on(host), "draft identity mismatch");
             d.clone()
         } else {
@@ -184,72 +179,36 @@ impl Drafts {
             disk.write(dir)?;
             d
         };
-        self.versions.insert(id.to_owned(), d.version());
+        self.saver.reserved_locked(id, d.version(), self.generation);
         self.items.push(d);
         Ok(())
     }
-    fn write(&self, dir: &Path) -> anyhow::Result<()> {
-        let mut file = tempfile::NamedTempFile::new_in(dir)?;
-        serde_json::to_writer(&mut file, &self.items)?;
-        file.persist(dir.join("drafts.json"))?;
-        Ok(())
-    }
-    fn save(&mut self, dir: &Path) -> anyhow::Result<()> {
+    fn submit(
+        &mut self,
+        dir: &Path,
+        confirm: Option<String>,
+        background: bool,
+    ) -> anyhow::Result<Receipt> {
+        self.generation += 1;
+        self.unconfirmed = true;
         anyhow::ensure!(
             !self.read_only,
             "drafts.json could not be loaded; refusing to overwrite it"
         );
-        let _guard = identity::lock(dir)?;
-        let mut disk = Self::load(dir)?;
-        // Merge only local mutations; a window opened before another one
-        // reserved the main draft must not delete or overwrite that draft.
-        disk.items.retain(|d| {
-            let id = &d.session.id;
-            self.find(id).is_some() || self.versions.get(id) != disk.versions.get(id)
-        });
-        let mut conflict = false;
-        let mut versions = self.versions.clone();
-        versions.retain(|id, _| self.find(id).is_some());
-        for d in &self.items {
-            let id = &d.session.id;
-            let version = d.version();
-            if versions.get(id) == Some(&version) {
-                continue;
-            }
-            if disk.versions.get(id) != versions.get(id) && disk.versions.get(id) != Some(&version)
-            {
-                conflict = true;
-                // A second window may already have published this ID. Keep
-                // the other composition as an independent, never-sent draft.
-                if d.session.personal
-                    && (!d.text.is_empty() || !d.images.is_empty() || !d.files.is_empty())
-                {
-                    let mut copy = d.clone();
-                    copy.sent = None;
-                    copy.sending = false;
-                    let recovery = self
-                        .recovery
-                        .entry(id.clone())
-                        .or_insert_with(|| uuid::Uuid::new_v4().simple().to_string());
-                    copy.session.id = recovery.clone();
-                    if let Some(old) = disk.get_mut(recovery) {
-                        *old = copy;
-                    } else {
-                        disk.items.push(copy);
-                    }
-                }
-                continue;
-            }
-            versions.insert(id.clone(), version);
-            if let Some(old) = disk.get_mut(id) {
-                *old = d.clone()
-            } else {
-                disk.items.push(d.clone())
-            }
-        }
-        disk.write(dir)?;
-        self.versions = versions;
-        anyhow::ensure!(!conflict, "{}", tr("Draft changed in another window"));
+        Ok(self.saver.submit(
+            dir,
+            self.generation,
+            self.items.clone(),
+            confirm,
+            background,
+        ))
+    }
+    fn save(&mut self, dir: &Path, confirm: Option<String>) -> anyhow::Result<()> {
+        // Queue the current editor state, not the last debounced snapshot. If
+        // a worker is active it completes any in-flight write first, then
+        // confirms this newest revision without a round trip through GPUI.
+        self.submit(dir, confirm, false)?.recv_blocking()??;
+        self.unconfirmed = false;
         Ok(())
     }
     pub fn find(&self, id: &str) -> Option<&Draft> {
@@ -293,10 +252,45 @@ impl Desk {
     pub fn sending(&self) -> bool {
         self.blank().is_some_and(|d| d.sending)
     }
-    pub fn persist_blanks(&mut self) -> bool {
+    pub fn autosave_blanks(&mut self, cx: &mut Context<Self>) {
         self.save_draft = None;
-        if let Err(e) = self.blanks.save(&home()) {
-            self.error = format!("{}: {e}", tr("Could not save preferences"));
+        match self.blanks.submit(&home(), None, true) {
+            Ok(receipt) => {
+                let generation = self.blanks.generation;
+                cx.spawn(async move |this, cx| {
+                    let Ok(result) = receipt.recv().await else {
+                        return; // A newer pending request replaced this one.
+                    };
+                    let _ = this.update(cx, |desk, cx| {
+                        if desk.blanks.generation == generation && desk.save_draft.is_none() {
+                            match result {
+                                Ok(()) => desk.blanks.unconfirmed = false,
+                                Err(e) => {
+                                    desk.draft_save_error(e);
+                                    cx.notify();
+                                }
+                            }
+                        }
+                    });
+                })
+                .detach();
+            }
+            Err(e) => self.draft_save_error(e),
+        }
+    }
+    pub fn blanks_need_flush(&self) -> bool {
+        self.save_draft.is_some() || self.blanks.unconfirmed
+    }
+    fn draft_save_error(&mut self, e: anyhow::Error) {
+        self.error = format!("{}: {e}", tr("Could not save preferences"));
+    }
+    pub fn persist_blanks(&mut self) -> bool {
+        self.flush_blanks(None)
+    }
+    fn flush_blanks(&mut self, confirm: Option<String>) -> bool {
+        self.save_draft = None;
+        if let Err(e) = self.blanks.save(&home(), confirm) {
+            self.draft_save_error(e);
             return false;
         }
         true
@@ -382,7 +376,7 @@ impl Desk {
             return;
         }
         d.text = self.editor.read(cx).value().to_string();
-        d.sent = Some(d.fingerprint());
+        let previous = d.sent.replace(d.fingerprint());
         let req = Request::Start {
             personal: d.session.personal,
             id: self.id.clone(),
@@ -401,14 +395,15 @@ impl Desk {
             images: d.images.clone(),
         }
         .with_attachments(d.files.clone());
-        if !self.persist_blanks() {
-            self.blanks.get_mut(&self.id).unwrap().sent = None;
+        if !self.flush_blanks(Some(self.id.clone())) {
+            self.blanks.get_mut(&self.id).unwrap().sent = previous;
             return;
         }
         if self.links[self.host].try_send(Intent::Call(req)).is_ok() {
             self.blanks.get_mut(&self.id).unwrap().sending = true;
         } else {
-            self.blanks.get_mut(&self.id).unwrap().sent = None;
+            self.blanks.get_mut(&self.id).unwrap().sent = previous;
+            self.blanks.unconfirmed = true;
             self.error = tr("Offline · request not sent").into();
         }
     }
@@ -517,7 +512,7 @@ mod tests {
             items: vec![d],
             ..Default::default()
         }
-        .save(tmp.path())?;
+        .save(tmp.path(), None)?;
         let mut loaded = Drafts::load(tmp.path())?;
         let d = loaded.get_mut(&id).unwrap();
         assert!(!d.sending && d.matches(&host, "/work") && !d.matches(&host, "/other"));
@@ -569,19 +564,19 @@ mod tests {
             items: vec![main],
             ..Default::default()
         };
-        winner.save(dir)?;
+        winner.save(dir, None)?;
         let mut other = Drafts::load(dir)?;
         let d = winner.get_mut(&id).unwrap();
         d.text = "sent".into();
         d.sent = Some(d.fingerprint());
         d.failed("disconnected");
         assert!(d.sent.is_some());
-        winner.save(dir)?;
+        winner.save(dir, None)?;
         for text in ["another", "another message"] {
             let d = other.get_mut(&id).unwrap();
             d.text = text.into();
             d.sent = Some(d.fingerprint());
-            assert!(other.save(dir).is_err());
+            assert!(other.save(dir, None).is_err());
         }
         let saved = Drafts::load(dir)?;
         assert_eq!(saved.personal(&host).count(), 2);
@@ -590,7 +585,7 @@ mod tests {
         assert_eq!(unsent.text, "another message");
         assert!(unsent.sent.is_none());
         winner.items.clear();
-        winner.save(dir)?;
+        winner.save(dir, None)?;
         assert_eq!(Drafts::load(dir)?.personal(&host).count(), 1);
         Ok(())
     }
