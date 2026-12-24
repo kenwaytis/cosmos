@@ -1478,7 +1478,8 @@ impl Store {
         );
         Ok(())
     }
-    pub fn history(&self, id: &str, after: i64) -> Result<ReadPlan> {
+    #[cfg(test)]
+    fn history(&self, id: &str, after: i64) -> Result<ReadPlan> {
         let l = self.log(id)?;
         Ok(l.plan(l.path_to(l.session.head, after)))
     }
