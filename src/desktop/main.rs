@@ -375,7 +375,7 @@ impl Desk {
         cx.on_release(|desk, cx| {
             desk.capture_reply(cx);
             desk.save_prefs();
-            if desk.save_draft.is_some() {
+            if desk.blanks_need_flush() {
                 desk.persist_blanks();
             }
         })
@@ -460,7 +460,7 @@ impl Desk {
                             .timer(std::time::Duration::from_millis(180))
                             .await;
                         let _ = this.update(cx, |desk, cx| {
-                            desk.persist_blanks();
+                            desk.autosave_blanks(cx);
                             cx.notify();
                         });
                     }));
