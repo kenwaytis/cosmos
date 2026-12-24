@@ -1104,6 +1104,8 @@ The global conversation is permanent|全局会话永久保留|全域對話永久
 Could not load drafts.json|无法读取 drafts.json|無法讀取 drafts.json|drafts.json を読み込めません
 
 Files|文件|檔案|ファイル
+No Git repository detected|未检测到 Git 仓库|未偵測到 Git 儲存庫|Git リポジトリが見つかりません
+Git status unavailable|暂时无法获取 Git 状态|暫時無法取得 Git 狀態|Git の状態を取得できません
 Select a local project to use Files and Git.|请选择本机项目以使用文件和 Git。|請選擇本機專案以使用檔案和 Git。|ファイルと Git を使うにはローカルのプロジェクトを選んでください。
 Agent settings|Agent 设置|Agent 設定|エージェント設定
 All activity|全部活动|全部活動|すべてのアクティビティ

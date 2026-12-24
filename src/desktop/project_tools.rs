@@ -11,7 +11,7 @@ pub struct Snapshot {
     pub files: Vec<File>,
     pub errors: Vec<String>,
     pub repo: Option<Repo>,
-    pub git_error: String,
+    pub git_notice: Option<&'static str>,
 }
 pub struct File {
     pub path: PathBuf,
@@ -146,8 +146,18 @@ fn changes(bytes: &[u8]) -> Result<Vec<Change>> {
     }
     Ok(result)
 }
+#[derive(Debug)]
+struct NoWorkTree;
+impl std::fmt::Display for NoWorkTree {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("No Git repository detected")
+    }
+}
+impl std::error::Error for NoWorkTree {}
 fn repo(dir: &Path, history: bool) -> Result<Repo> {
-    let mut raw = run(git(dir).args(["rev-parse", "--show-toplevel"]))?;
+    let probe = git(dir).args(["rev-parse", "--show-toplevel"]).output()?;
+    ensure!(probe.status.success(), NoWorkTree);
+    let mut raw = probe.stdout;
     if raw.last() == Some(&b'\n') {
         raw.pop();
     }
@@ -228,7 +238,13 @@ impl Snapshot {
                 }
                 data.repo = Some(repo);
             }
-            Err(e) => data.git_error = format!("{e:#}"),
+            Err(e) => {
+                data.git_notice = Some(if e.is::<NoWorkTree>() {
+                    "No Git repository detected"
+                } else {
+                    "Git status unavailable"
+                });
+            }
         }
         if !history {
             data.walk(root, 0, open, &marks);
@@ -301,6 +317,9 @@ mod tests {
         std::fs::write(root.join("a"), "plain file")?;
         let data = Snapshot::read(root, &HashSet::new(), false);
         assert!(data.files[0].dir);
+        let git = Snapshot::read(root, &HashSet::new(), true);
+        assert!(git.repo.is_none());
+        assert_eq!(git.git_notice, Some("No Git repository detected"));
         assert!(data.files[1].path.ends_with("a"));
         Ok(())
     }

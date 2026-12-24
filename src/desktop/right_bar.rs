@@ -498,11 +498,7 @@ impl Desk {
         let mut panel = col().flex_1().min_h_0().gap_1();
         let Some(repo) = &t.snapshot.repo else {
             return panel.child(label(
-                if t.snapshot.git_error.is_empty() {
-                    "…".to_owned()
-                } else {
-                    clip(&t.snapshot.git_error, 300)
-                },
+                t.snapshot.git_notice.map(tr).unwrap_or("…"),
                 p.foreground.secondary,
             ));
         };
