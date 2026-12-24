@@ -1,6 +1,6 @@
 [package]
 name = "cosmos-agent"
-version = "0.11.6"
+version = "0.11.7"
 edition = "2024"
 license = "Apache-2.0"
 description = "A native, reconnectable workbench for coding agents"
