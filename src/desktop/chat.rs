@@ -176,7 +176,17 @@ fn spacing(previous: &Row, current: &Row, s: &Snapshot) -> f32 {
 }
 
 fn thought_preview(text: &str) -> String {
-    let mut line = single_line(text.trim_start());
+    let text = text.trim_start();
+    // Reasoning summaries may stream a bold heading before its closing **.
+    let heading = text.strip_prefix("**").and_then(|rest| {
+        let first = rest.lines().next().unwrap_or_default().trim_end();
+        match first.split_once("**") {
+            Some((title, "")) => Some(title),
+            None => Some(first.strip_suffix('*').unwrap_or(first)),
+            _ => None,
+        }
+    });
+    let mut line = single_line(heading.unwrap_or(text));
     if let Some((end, _)) = line.char_indices().nth(24) {
         line.truncate(end);
         line.push('…');
@@ -1194,6 +1204,23 @@ mod tests {
         assert_eq!(thought_preview(&first), first);
         assert_eq!(thought_preview(&format!("{first}a")), format!("{first}…"));
         assert_eq!(thought_preview(" \n 一  \t二 \n"), "一 二");
+    }
+
+    #[test]
+    fn thought_preview_strips_bold_headings_before_clipping() {
+        use super::thought_preview;
+        assert_eq!(
+            thought_preview(" **Checking schema tests**"),
+            "Checking schema tests"
+        );
+        assert_eq!(thought_preview("**核对配置**\n\n正文"), "核对配置");
+        assert_eq!(thought_preview("**正在检查*"), "正在检查");
+        assert_eq!(thought_preview("**"), "");
+        assert_eq!(thought_preview("**标题** 和正文"), "**标题** 和正文");
+        assert_eq!(
+            thought_preview(&format!("**{}**", "界".repeat(24))),
+            "界".repeat(24)
+        );
     }
 
     #[test]
