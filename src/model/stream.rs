@@ -15,6 +15,7 @@ pub struct Answer {
     pub usage: Value,
     pub limits: BTreeMap<String, String>,
     pub(super) done: bool,
+    publishing_preview: bool,
 }
 // Sixth-token units preserve fractions across tiny UTF-8 deltas.
 fn weight(s: &str) -> u64 {
@@ -74,6 +75,14 @@ impl Answer {
     pub(crate) fn calls_in_order(&self) -> Vec<&Call> {
         self.call_order.iter().map(|i| &self.calls[i]).collect()
     }
+    // Only the decoder's periodic callback is a preview. The engine also
+    // calls its update closure after an error or cancellation to save the
+    // full partial, and uses draft() outside the callback for durable entries.
+    pub(super) fn publish_preview(&mut self, changed: &mut impl FnMut(&Self)) {
+        self.publishing_preview = true;
+        changed(self);
+        self.publishing_preview = false;
+    }
     pub(crate) fn draft(&self, model: &str, compact: bool, at: i64) -> Entry {
         let mut e = self.frame(model, compact, at);
         e.text = self.text.clone();
@@ -81,10 +90,31 @@ impl Answer {
         e
     }
     pub(crate) fn frame(&self, model: &str, compact: bool, at: i64) -> Entry {
+        const ARGUMENT_PREVIEW_BYTES: usize = 4096;
+        let calls = self.calls_in_order();
+        let mut data = json!({"model":model, "blocks":self.blocks});
+        data["calls"] = if self.publishing_preview {
+            Value::Array(
+                calls
+                    .into_iter()
+                    .map(|c| {
+                        if c.arguments.len() <= ARGUMENT_PREVIEW_BYTES {
+                            json!(c)
+                        } else {
+                            let preview =
+                                clip(&c.arguments, ARGUMENT_PREVIEW_BYTES - '…'.len_utf8());
+                            json!({"id":c.id,"name":c.name,"arguments":preview})
+                        }
+                    })
+                    .collect(),
+            )
+        } else {
+            json!(calls)
+        };
         Entry {
             at,
             kind: if compact { "summary" } else { "assistant" }.into(),
-            data: json!({"model":model, "blocks":self.blocks, "calls":self.calls_in_order()}),
+            data,
             ..Default::default()
         }
     }
@@ -190,7 +220,7 @@ impl Answer {
         }
         self.accept(v)
     }
-    pub(super) fn accept(&mut self, v: Value) -> Result<()> {
+    fn observe_event(&mut self, v: &Value) -> Result<()> {
         if let Some(id) = [&v["model"], &v["message"]["model"]]
             .into_iter()
             .find_map(Value::as_str)
@@ -204,6 +234,10 @@ impl Answer {
             "provider: {}",
             clip(&v["error"].to_string(), 2000)
         );
+        Ok(())
+    }
+    pub(super) fn messages(&mut self, v: Value) -> Result<()> {
+        self.observe_event(&v)?;
         let i = v["index"].as_u64().unwrap_or_default();
         match s(&v["type"]) {
             "message_start" => self.usage(&v["message"]["usage"]),
@@ -239,36 +273,49 @@ impl Answer {
                 );
             }
             "message_stop" => self.done = true,
-            _ => {
-                let c = &v["choices"][0];
-                let d = if c["message"].is_null() {
-                    &c["delta"]
-                } else {
-                    self.done = true;
-                    &c["message"]
-                };
-                self.append(true, s(&d["reasoning_content"]));
-                self.append(false, s(&d["content"]));
-                if let Some(calls) = d["tool_calls"].as_array() {
-                    for (j, tc) in calls.iter().enumerate() {
-                        let call = self.call(tc["index"].as_u64().unwrap_or(j as u64));
-                        call.id.push_str(s(&tc["id"]));
-                        call.name.push_str(s(&tc["function"]["name"]));
-                        call.arguments.push_str(s(&tc["function"]["arguments"]));
-                    }
-                }
-                if !c["finish_reason"].is_null() {
-                    ensure!(
-                        !matches!(
-                            s(&c["finish_reason"]),
-                            "length" | "content_filter" | "insufficient_system_resource"
-                        ),
-                        "model stopped: {}",
-                        c["finish_reason"]
-                    );
-                    self.done = true;
-                }
+            _ => {}
+        }
+        Ok(())
+    }
+    pub(super) fn accept(&mut self, v: Value) -> Result<()> {
+        self.observe_event(&v)?;
+        let c = &v["choices"][0];
+        let d = if c["message"].is_null() {
+            &c["delta"]
+        } else {
+            &c["message"]
+        };
+        let thought = s(&d["reasoning_content"]);
+        let content = s(&d["content"]);
+        let calls = d["tool_calls"].as_array().filter(|c| !c.is_empty());
+        // Trailing usage is allowed, but it must not introduce new output
+        // after the selected choice has already finished.
+        ensure!(
+            !self.done || (thought.is_empty() && content.is_empty() && calls.is_none()),
+            "model sent output after finish"
+        );
+        self.append(true, thought);
+        self.append(false, content);
+        if let Some(calls) = calls {
+            for (j, tc) in calls.iter().enumerate() {
+                let call = self.call(tc["index"].as_u64().unwrap_or(j as u64));
+                call.id.push_str(s(&tc["id"]));
+                call.name.push_str(s(&tc["function"]["name"]));
+                call.arguments.push_str(s(&tc["function"]["arguments"]));
             }
+        }
+        if !c["finish_reason"].is_null() {
+            // Some compatible APIs use stop for a completed tool call, and
+            // function_call is the legacy terminal reason.
+            ensure!(
+                matches!(
+                    s(&c["finish_reason"]),
+                    "stop" | "tool_calls" | "function_call"
+                ),
+                "model stopped: {}",
+                c["finish_reason"]
+            );
+            self.done = true;
         }
         Ok(())
     }
@@ -437,6 +484,66 @@ mod tests {
         assert_eq!(draft.data["calls"][0]["arguments"], "{}");
         assert_eq!(draft.data["calls"][1]["id"], "b");
         assert_eq!(draft.text, "Hi好");
+        Ok(())
+    }
+
+    #[test]
+    fn chat_finish_allows_trailing_usage_but_not_new_calls() -> Result<()> {
+        for reason in ["stop", "tool_calls", "function_call"] {
+            let mut a = Answer::default();
+            a.accept(json!({"choices":[{"delta":{"content":"ok"},"finish_reason":reason}]}))?;
+            assert!(a.done);
+            a.accept(json!({"choices":[],"usage":{"total_tokens":5}}))?;
+            assert_eq!(a.tokens, 5);
+            let late = json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"late","function":{"name":"write","arguments":"{}"}}]}}]});
+            assert!(a.accept(late).is_err());
+            assert!(a.calls.is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn long_call_preview_keeps_frame_and_patch_cost_bounded() -> Result<()> {
+        let mut a = Answer::default();
+        let chunk = "好\"".repeat(2048);
+        let mut stable = Value::Null;
+        let mut encoded_bytes = 0;
+        for i in 0..128 {
+            let delta = if i == 0 {
+                json!({"index":0,"id":"t","function":{"name":"write","arguments":chunk}})
+            } else {
+                json!({"index":0,"function":{"arguments":chunk}})
+            };
+            a.accept(json!({"choices":[{"delta":{"tool_calls":[delta]}}]}))?;
+            a.publish_preview(&mut |a| {
+                let frame = a.frame("fixture", false, 0);
+                let draft = a.draft("fixture", false, 0);
+                assert_eq!(frame.data["calls"], draft.data["calls"]);
+                let args = &frame.data["calls"][0]["arguments"];
+                let prefix = args.as_str().unwrap().strip_suffix('…').unwrap();
+                assert!(prefix.len() <= 4096);
+                assert!(a.calls[&0].arguments.starts_with(prefix));
+                if i == 0 {
+                    stable = args.clone();
+                }
+                assert_eq!(args, &stable);
+                let mut patch = LivePatch::default();
+                patch.append(&draft, [0, 0]).unwrap();
+                encoded_bytes += serde_json::to_vec(&frame).unwrap().len();
+                encoded_bytes += serde_json::to_vec(&patch).unwrap().len();
+            });
+        }
+        let full = chunk.repeat(128);
+        assert!(encoded_bytes < 12 * 1024 * 128);
+        assert_eq!(a.calls[&0].arguments, full);
+        assert_eq!(
+            a.draft("fixture", false, 0).data["calls"][0]["arguments"],
+            full
+        );
+        assert_eq!(
+            a.frame("fixture", false, 0).data["calls"][0]["arguments"],
+            full
+        );
         Ok(())
     }
 

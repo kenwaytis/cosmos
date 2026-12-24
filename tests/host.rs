@@ -621,6 +621,130 @@ fn cold_cli_does_not_keep_output_pipes_open() {
     reader.join().unwrap();
 }
 
+fn chat_fixture_connection(listener: &TcpListener) -> std::net::TcpStream {
+    listener.set_nonblocking(true).unwrap();
+    let start = Instant::now();
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream.set_nonblocking(false).unwrap();
+                return stream;
+            }
+            Err(e)
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    && start.elapsed() < Duration::from_secs(6) =>
+            {
+                thread::sleep(Duration::from_millis(10))
+            }
+            Err(e) => panic!("missing Chat fixture request: {e}"),
+        }
+    }
+}
+
+#[test]
+fn chat_tool_calls_require_successful_finish() {
+    let (lab, listener) = ask_lab();
+    for reason in [Some("error"), Some("unrecognized"), None] {
+        let id = lab.run(&["run", "incomplete write", "--detach"]);
+        let attempts = if reason.is_none() { 4 } else { 1 };
+        for attempt in 0..attempts {
+            let mut stream = chat_fixture_connection(&listener);
+            provider_request(&stream);
+            let call = tool_call(0, "write", json!({"path":"not-written","content":"hello"}));
+            let output = json!({"role":"assistant","content":"preparing","tool_calls":[call]});
+            if reason.is_none() && attempt == attempts - 1 {
+                let body = json!({"choices":[{"message":output}]}).to_string();
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                continue;
+            }
+            let choice = if reason.is_none() && attempt % 2 == 0 {
+                // A full-looking message wrapped in SSE is not a terminal signal.
+                json!({"message":output})
+            } else {
+                json!({"delta":output,"finish_reason":reason})
+            };
+            let event = json!({"choices":[choice]});
+            let done = if attempt % 2 == 0 {
+                "data: [DONE]\n\n"
+            } else {
+                ""
+            };
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {event}\n\n{done}").unwrap();
+        }
+        let start = Instant::now();
+        loop {
+            let s = lab.snapshot(&id);
+            assert!(!lab.dir.path().join("not-written").exists());
+            assert!(
+                !s.entries
+                    .iter()
+                    .any(|e| matches!(e.kind.as_str(), "tool" | "assistant"))
+            );
+            if s.sessions.iter().any(|s| s.id == id && s.state == "failed") {
+                let error = &s.entries.last().unwrap().text;
+                assert!(
+                    error.contains(reason.unwrap_or("stream interrupted")),
+                    "{error}"
+                );
+                assert!(s.entries.iter().any(|e| e.kind == "partial"));
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(5));
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+}
+
+#[test]
+fn chat_standalone_json_and_stop_with_tools_remain_compatible() {
+    let (lab, listener) = ask_lab();
+    lab.relay(json!({"op":"provider","action":"title_route","value":"off"}));
+    for standalone in [false, true] {
+        let id = lab.run(&["run", "create complete.txt", "--detach"]);
+        let args = json!({"path":"complete.txt","content":if standalone { "独" } else { "流" }.repeat(8192)});
+        let mut stream = chat_fixture_connection(&listener);
+        assert_eq!(provider_request(&stream)["stream"], true);
+        let output = json!({"role":"assistant","tool_calls":[tool_call(0, "write", args.clone())]});
+        if standalone {
+            let body =
+                json!({"choices":[{"message":output,"finish_reason":"tool_calls"}]}).to_string();
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        } else {
+            let event = json!({"choices":[{"delta":output,"finish_reason":"stop"}]});
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {event}\n\ndata: [DONE]\n\n").unwrap();
+        }
+        drop(stream);
+        let mut stream = chat_fixture_connection(&listener);
+        let request = provider_request(&stream);
+        let tool = &request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["role"] == "tool")
+            .unwrap();
+        assert!(tool["content"].as_str().unwrap().contains("bytes written"));
+        let body =
+            json!({"choices":[{"message":{"role":"assistant","content":"done"}}]}).to_string();
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        drop(stream);
+        lab.run(&["watch", &id]);
+        let s = lab.snapshot(&id);
+        assert_eq!(s.entries.last().unwrap().text, "done");
+        assert_eq!(
+            s.entries
+                .iter()
+                .find(|e| e.data["calls"].is_array())
+                .unwrap()
+                .data["calls"][0]["arguments"],
+            args.to_string()
+        );
+        assert_eq!(
+            fs::read_to_string(lab.dir.path().join("complete.txt")).unwrap(),
+            args["content"].as_str().unwrap()
+        );
+    }
+}
+
 #[test]
 fn stop_preserves_visible_blocks_without_executing_pending_calls() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -636,10 +760,11 @@ fn stop_preserves_visible_blocks_without_executing_pending_calls() {
         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
     )
     .unwrap();
+    let arguments = json!({"path":"not-written","content":"你好".repeat(8192)}).to_string();
     for delta in [
         json!({"reasoning_content":"核对"}),
         json!({"content":"说明"}),
-        json!({"tool_calls":[{"index":3,"id":"pending","function":{"name":"write","arguments":r#"{"path":"not-written","content":"hello"}"#}}]}),
+        json!({"tool_calls":[{"index":3,"id":"pending","function":{"name":"write","arguments":arguments}}]}),
     ] {
         let event = json!({"choices":[{"delta":delta}]});
         write!(stream, "data: {event}\n\n").unwrap();
@@ -660,6 +785,9 @@ fn stop_preserves_visible_blocks_without_executing_pending_calls() {
         assert!(start.elapsed() < Duration::from_secs(10));
         thread::sleep(Duration::from_millis(25));
     };
+    let preview = draft.data["calls"][0]["arguments"].as_str().unwrap();
+    assert!(preview.len() < 8192 && preview.ends_with('…'));
+    assert!(arguments.starts_with(preview.trim_end_matches('…')));
     lab.run(&["stop", &id]);
     let s = loop {
         let s = lab.snapshot(&id);
@@ -675,9 +803,10 @@ fn stop_preserves_visible_blocks_without_executing_pending_calls() {
     assert_eq!(partial.text, "说明");
     assert_eq!(partial.at, draft.at);
     assert_eq!(partial.data["cancelled"], true);
-    for key in ["blocks", "calls", "reasoning"] {
+    for key in ["blocks", "reasoning"] {
         assert_eq!(partial.data[key], draft.data[key]);
     }
+    assert_eq!(partial.data["calls"][0]["arguments"], arguments);
     assert!(!lab.dir.path().join("not-written").exists());
     assert!(!s.entries.iter().any(|e| e.kind == "tool"));
 }

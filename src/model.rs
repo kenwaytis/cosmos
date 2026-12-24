@@ -499,6 +499,25 @@ async fn decode(
     timing: &crate::metrics::Attempt<'_>,
 ) -> Result<()> {
     let resp = matches!(m.api.as_str(), "chatgpt" | "responses");
+    let messages = m.api == "anthropic";
+    let chat = !resp && !messages;
+    // Compatible endpoints may return a single non-streaming Chat JSON
+    // object despite stream=true. Only a whole text-only standalone message
+    // at clean EOF can stand in for finish_reason; tools always need it.
+    let mut first_line = chat
+        && !response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| {
+                value
+                    .split(';')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .eq_ignore_ascii_case("text/event-stream")
+            });
+    let mut standalone_message = false;
     let mut next_publish = tokio::time::Instant::now();
     let mut dirty = false;
     for (k, v) in response.headers() {
@@ -516,7 +535,7 @@ async fn decode(
         // doesn't arrive for seconds. The reader itself is cancellation-safe.
         let chunk = tokio::select! {
             _ = tokio::time::sleep_until(next_publish), if dirty => {
-                changed(a);
+                a.publish_preview(changed);
                 dirty = false;
                 next_publish = tokio::time::Instant::now() + Duration::from_millis(32);
                 continue;
@@ -535,6 +554,11 @@ async fn decode(
         while let Some(n) = buf[used..].iter().position(|b| *b == b'\n') {
             let line = std::str::from_utf8(&buf[used..used + n])?.trim();
             used += n + 1;
+            if line.is_empty() {
+                continue;
+            }
+            let first = std::mem::take(&mut first_line);
+            standalone_message = false;
             let Some(data) = line
                 .strip_prefix("data:")
                 .map(str::trim)
@@ -547,8 +571,14 @@ async fn decode(
             }
             if !data.is_empty() {
                 let v: Value = serde_json::from_str(data)?;
+                standalone_message = first
+                    && line.starts_with('{')
+                    && v["choices"][0]["message"].is_object()
+                    && v["choices"][0]["delta"].is_null();
                 let parsed = if resp {
                     a.response(&v)
+                } else if messages {
+                    a.messages(v)
                 } else if m.chat_base() == Some(providers::OPENROUTER) {
                     a.openrouter(v)
                 } else {
@@ -557,7 +587,7 @@ async fn decode(
                 let visible = a.visible_tokens(&m.api);
                 timing.observe(received, a.output_weight(), &a.usage, visible);
                 parsed?;
-                if a.done && (resp || m.api == "anthropic") {
+                if a.done && !chat {
                     break 'stream;
                 }
             }
@@ -568,7 +598,10 @@ async fn decode(
             break;
         }
     }
-    ensure!(a.done, "stream interrupted before finish");
+    ensure!(
+        a.done || (standalone_message && a.calls.is_empty()),
+        "stream interrupted before finish"
+    );
     ensure!(
         !a.text.is_empty() || !a.calls.is_empty(),
         "empty provider response"
@@ -599,7 +632,7 @@ mod tests {
             json!({"type":"message_delta","usage":{"output_tokens":5}}),
             json!({"type":"message_stop"}),
         ] {
-            a.accept(v)?;
+            a.messages(v)?;
         }
         assert!(a.done);
         assert_eq!(a.tokens, 15);

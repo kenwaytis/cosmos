@@ -74,7 +74,14 @@ impl LivePatch {
     }
     pub(crate) fn large(&self) -> bool {
         self.draft.as_ref().is_some_and(|d| {
-            d.text.len() + d.data["reasoning"].as_str().map_or(0, str::len) >= 256 * 1024
+            let calls = d.data["calls"].as_array().into_iter().flatten();
+            let call_bytes = calls
+                .flat_map(|c| ["id", "name", "arguments"].map(|key| c[key].as_str()))
+                .flatten()
+                .map(str::len)
+                .sum::<usize>();
+            d.text.len() + d.data["reasoning"].as_str().map_or(0, str::len) + call_bytes
+                >= 256 * 1024
         })
     }
     pub fn changes_live(&self) -> bool {
@@ -153,4 +160,19 @@ fn child_activity_requires_the_same_projection_and_does_not_replace_parent_draft
     assert_eq!(s.subagents[0].activity, "read");
     assert_eq!(s.live.text, "draft");
     assert!(!patch.apply(&mut s));
+}
+
+#[test]
+fn large_accounts_for_calls_even_without_draft_text() {
+    use serde_json::json;
+    let mut patch = LivePatch::default();
+    let mut entry = Entry {
+        data: json!({"calls":[{"arguments":"a".repeat(128 * 1024)}, {"arguments":"b".repeat(128 * 1024 - 1)}]}),
+        ..Default::default()
+    };
+    patch.append(&entry, [0, 0]).unwrap();
+    assert!(!patch.large());
+    entry.data["calls"][0]["name"] = json!("write");
+    patch.append(&entry, [0, 0]).unwrap();
+    assert!(patch.large());
 }
