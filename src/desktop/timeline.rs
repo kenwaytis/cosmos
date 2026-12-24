@@ -47,6 +47,7 @@ pub enum Phase {
     Unknown,
 }
 
+#[derive(Clone, Copy)]
 pub struct Tool<'a> {
     pub name: &'a str,
     pub preview: &'a str,
@@ -58,6 +59,9 @@ pub struct Tool<'a> {
     pub call_node: Option<i64>,
     pub phase: Phase,
     pub preparing: bool,
+    pub image: bool,
+    pub external: bool,
+    pub receipt: Option<&'a serde_json::Value>,
 }
 
 fn settled(e: &Entry) -> Phase {
@@ -198,6 +202,9 @@ pub struct Timeline {
     // and in a separate namespace from tool slots in the same response.
     pub thought_choices: HashMap<(usize, usize), bool>,
     pub tool_choices: HashMap<(usize, usize), bool>,
+    pub activities: crate::view::ActivityCache,
+    pub groups: HashMap<(usize, usize), bool>,
+    pub pages: HashMap<(usize, usize, &'static str), usize>,
 }
 impl Timeline {
     pub fn tasks<'a>(
@@ -388,11 +395,15 @@ impl Timeline {
             // Keep standalone Host progress outside work (it may have details).
             let wait = matches!(row.part, Part::Pending)
                 && (s.live.text.is_empty() || s.live.draft.is_some());
+            // Each manually submitted command is a separate run. A pause between
+            // submissions isn't agent time, nor should the next submission reopen it.
             if (work || wait)
+                && !entry.is_some_and(|e| e.kind == "command")
                 && let Some(Row {
                     part: Part::Work(group),
                     ..
                 }) = self.rows.last_mut()
+                && !group[0].entry(s).is_some_and(|e| e.kind == "command")
                 && (if wake {
                     group[0].entry(s).is_some_and(|e| e.kind == "wake")
                 } else {
@@ -870,6 +881,9 @@ impl Timeline {
             call_node: call["nodeId"].as_i64(),
             phase,
             preparing,
+            image: out.is_some_and(|o| o.data["images"].as_array().is_some_and(|a| !a.is_empty())),
+            receipt: out.map(|o| &o.data),
+            external: out.is_some_and(|o| o.data["external"] == true),
         }
     }
 }
@@ -1285,6 +1299,33 @@ mod tests {
             assert_eq!(t.update(&s), 20001);
         }
         assert_eq!(t.rows.len(), 20002);
+    }
+
+    #[test]
+    fn consecutive_manual_commands_keep_distinct_clocks_and_disclosures() {
+        let mut s = Snapshot::default();
+        let mut t = Timeline::default();
+        for i in 0..2 {
+            s.entries.push(Entry {
+                kind: "command".into(),
+                at: 1000 + i * 90_000,
+                ..Default::default()
+            });
+            t.update(&s);
+            s.entries.push(Entry {
+                kind: "output".into(),
+                at: 1400 + i * 90_000,
+                ..Default::default()
+            });
+            t.update(&s);
+        }
+        let mut replay = Timeline::default();
+        replay.update(&s);
+        assert_eq!(t.rows, replay.rows);
+        assert_eq!(t.rows.len(), 2);
+        for (i, r) in t.rows.iter().enumerate() {
+            assert!(matches!(&r.part, Part::Work(g) if g.len()==1 && g[0].source==2*i));
+        }
     }
 
     fn personal() -> Snapshot {

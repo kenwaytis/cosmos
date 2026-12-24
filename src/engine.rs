@@ -1781,6 +1781,7 @@ impl Engine {
         let id = &s.id;
 
         let timer = meter.tool();
+        let start = std::time::Instant::now();
         let output = tools::shell(
             &tools::cwd(s),
             &item.text,
@@ -1792,7 +1793,12 @@ impl Engine {
         .await?;
         drop(timer);
         let mut st = self.lock();
-        st.store.push(id, "output", &output, Value::Null)?;
+        st.store.push(
+            id,
+            "output",
+            &output,
+            json!({"ms":start.elapsed().as_millis()}),
+        )?;
         st.runs.get_mut(id).unwrap().live = Live::default();
         st.rev += 1;
         Ok(())
@@ -2140,6 +2146,11 @@ impl Engine {
         let timer = self.lock().runs[id].meter.tool();
         let start = std::time::Instant::now();
         let mut images = vec![];
+        let mut file_kind = None;
+        let mut receipt = |(text, kind)| {
+            file_kind = kind;
+            text
+        };
         let result = if call.name == "ask_user" {
             match ask::Questions::parse(&call.arguments) {
                 Ok(questions) => {
@@ -2179,14 +2190,16 @@ impl Engine {
                             Ok(format!("Image: {file}"))
                         }
                         Ok(Some(_)) => Err(anyhow::anyhow!("Select a model with image input")),
-                        Ok(None) => {
-                            tools::execute(cfg, s, &call.name, args, cancel, progress).await
-                        }
+                        Ok(None) => tools::execute(cfg, s, &call.name, args, cancel, progress)
+                            .await
+                            .map(&mut receipt),
                         // Report probe errors alongside other tool results, not as turn failures.
                         Err(err) => Err(err),
                     }
                 }
-                Ok(args) => tools::execute(cfg, s, &call.name, args, cancel, progress).await,
+                Ok(args) => tools::execute(cfg, s, &call.name, args, cancel, progress)
+                    .await
+                    .map(&mut receipt),
                 Err(e) => Err(e.into()),
             }
         };
@@ -2195,15 +2208,14 @@ impl Engine {
         let text = result.unwrap_or_else(|e| format!("Error: {e:#}"));
         let mut st = self.lock();
         st.rev += 1;
-        st.store.push(
-            id,
-            "tool",
-            &text,
-            json!({
-                "id":call.id, "name":call.name, "args":call.arguments, "failed":failed,
-                "cancelled":failed && cancel.is_cancelled(), "images":images, "ms":start.elapsed().as_millis()
-            }),
-        )?;
+        let mut data = json!({
+            "id":call.id, "name":call.name, "args":call.arguments, "failed":failed,
+            "cancelled":failed && cancel.is_cancelled(), "images":images, "ms":start.elapsed().as_millis()
+        });
+        if let Some(kind) = file_kind {
+            data["file_kind"] = json!(kind)
+        }
+        st.store.push(id, "tool", &text, data)?;
         if let Some(r) = st.runs.get_mut(id) {
             r.live.tools.remove(&call.id);
             r.changes.tools.remove(&call.id);

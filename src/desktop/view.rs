@@ -936,6 +936,7 @@ impl Desk {
 }
 #[path = "conversation.rs"]
 mod conversation;
+pub(crate) use conversation::activity::Cache as ActivityCache;
 #[path = "navigation.rs"]
 mod navigation;
 #[path = "sweep.rs"]
@@ -950,13 +951,14 @@ pub(crate) use model_menu::ModelMenu;
 mod tree_view;
 #[path = "workspace.rs"]
 mod workspace;
+pub(super) static MONO: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 fn mono() -> &'static str {
     if cfg!(windows) {
         "Consolas"
     } else if cfg!(target_os = "macos") {
         "Menlo"
     } else {
-        "monospace"
+        MONO.get().copied().unwrap_or("monospace")
     }
 }
 

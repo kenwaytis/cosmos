@@ -1096,7 +1096,7 @@ Cell is disabled. Choose an external agent to chat.|Cell 已停用。请配置�
 Project directories · SSH|项目目录 · SSH 主机|專案目錄 · SSH 主機|プロジェクトディレクトリ · SSH ホスト
 Other providers|其他供应商|其他供應商|その他のプロバイダー
 Started|已启动|已啟動|開始済み
-Worked for {time}|工作了 {time}|工作了 {time}|{time} 作業しました
+Worked for {time}|已工作 {time}|已工作 {time}|{time} 作業しました
 Progress update|阶段消息|階段訊息|進捗メッセージ
 Global conversation unavailable|全局会话不可用|全域對話無法使用|グローバルチャットを利用できません
 The global conversation is permanent|全局会话永久保留|全域對話永久保留|グローバルチャットは削除できません
@@ -1173,3 +1173,64 @@ Previous Sub Agent|上一个子智能体|上一個子智慧體|前のサブエ�
 Next Sub Agent|下一个子智能体|下一個子智慧體|次のサブエージェント
 Parent model|父模型|父模型|親モデル
 Tool log|工具记录|工具記錄|ツール履歴
+# Activity timeline
+<1s|不到 1 秒|不到 1 秒|1 秒未満
+{s}s|{s} 秒|{s} 秒|{s} 秒
+{m}m {s}s|{m} 分 {s} 秒|{m} 分 {s} 秒|{m} 分 {s} 秒
+{h}h {m}m {s}s|{h} 小时 {m} 分 {s} 秒|{h} 小時 {m} 分 {s} 秒|{h} 時間 {m} 分 {s} 秒
+Changed 1 file|修改 1 个文件|修改 1 個檔案|1 ファイルを変更
+Changed {n} files|修改 {n} 个文件|修改 {n} 個檔案|{n} ファイルを変更
+Read 1 file|读取 1 个文件|讀取 1 個檔案|1 ファイルを読み取り
+Read {n} files|读取 {n} 个文件|讀取 {n} 個檔案|{n} ファイルを読み取り
+1 read|读取 1 次|讀取 1 次|読み取り 1 回
+{n} reads|读取 {n} 次|讀取 {n} 次|読み取り {n} 回
+1 search|搜索 1 次|搜尋 1 次|検索 1 回
+{n} searches|搜索 {n} 次|搜尋 {n} 次|検索 {n} 回
+Read 1 page|阅读 1 个网页|閱讀 1 個網頁|1 ページを閲覧
+Read {n} pages|阅读 {n} 个网页|閱讀 {n} 個網頁|{n} ページを閲覧
+1 directory listing|浏览 1 次目录|瀏覽 1 次目錄|ディレクトリ閲覧 1 回
+{n} directory listings|浏览 {n} 次目录|瀏覽 {n} 次目錄|ディレクトリ閲覧 {n} 回
+Ran 1 command|运行 1 条命令|執行 1 條指令|コマンド実行 1 回
+Ran {n} commands|运行 {n} 条命令|執行 {n} 條指令|コマンド実行 {n} 回
+1 test passed|1 项测试通过|1 項測試通過|テスト 1 件合格
+{n} tests passed|{n} 项测试通过|{n} 項測試通過|テスト {n} 件合格
+1 match|匹配 1 行|符合 1 行|1 行一致
+{n} matches|匹配 {n} 行|符合 {n} 行|{n} 行一致
+1 result|1 条结果|1 筆結果|結果 1 件
+{n} results|{n} 条结果|{n} 筆結果|結果 {n} 件
+Line {a}|第 {a} 行|第 {a} 行|{a} 行目
+Lines {a}–{b}|第 {a}–{b} 行|第 {a}–{b} 行|{a}–{b} 行目
+Show earlier activity ({n})|查看更早的 {n} 项活动|檢視更早的 {n} 項活動|以前のアクティビティを表示（{n} 件）
+Read attachment|读取附件|讀取附件|添付ファイルを読む
+Search attachment|搜索附件|搜尋附件|添付ファイルを検索
+Modify|修改|修改|変更
+Search|搜索|搜尋|検索
+Run|运行|執行|実行
+Test|测试|測試|テスト
+List|列出|列出|一覧
+Read page|阅读|閱讀|閲覧
+Raw data|原始数据|原始資料|生データ
+Partial file|仅读取了部分内容|僅讀取部分內容|ファイルの一部のみ読み取り
+Partial diff|仅记录了部分差异|僅記錄部分差異|差分の一部のみ記録
+Partial results|仅显示部分结果|僅顯示部分結果|結果の一部を表示
+Terminal output|终端输出|終端輸出|ターミナル出力
+Exit {n}|退出码 {n}|結束代碼 {n}|終了コード {n}
+Line|行|行|行
+Page|页|頁|ページ
+Slide|幻灯片|投影片|スライド
+Offset|偏移量|偏移量|オフセット
+Status|状态|狀態|状態
+Message|消息|訊息|メッセージ
+Task|任务|工作|タスク
+Path|路径|路徑|パス
+Description|说明|說明|説明
+Session|会话|對話|セッション
+Role|角色|角色|役割
+Query|关键词|關鍵字|キーワード
+Text|文本|文字|テキスト
+Items|项目|項目|項目
+Yes|是|是|はい
+No|否|否|いいえ
+Item name|名称|名稱|名前
+Read evidence|回看记录|回顧記錄|記録を確認
+No changes|无变化|未變更|変更なし

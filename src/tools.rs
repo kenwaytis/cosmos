@@ -305,7 +305,10 @@ pub fn file_path(session: &Session, file: &str) -> PathBuf {
     cwd(session).join(path)
 }
 
-fn files(session: &Session, name: &str, args: &Value) -> Result<String> {
+// The model receives exactly the original text. Keep the receipt separate:
+// directory vs empty text and creation vs replacement cannot be reconstructed
+// reliably from a historical patch (or from the current filesystem).
+fn files(session: &Session, name: &str, args: &Value) -> Result<(String, &'static str)> {
     let file = arg(args, "path")?;
     let cursor = if name == "read" && args.get("cursor").is_some() {
         ensure!(
@@ -331,7 +334,8 @@ fn files(session: &Session, name: &str, args: &Value) -> Result<String> {
             query,
             args["offset"].as_u64().unwrap_or(1).saturating_sub(1) as usize,
             args["limit"].as_u64().unwrap_or(12).min(32) as usize,
-        );
+        )
+        .map(|text| (text, "memory"));
     }
     let mut path = file_path(session, file);
     if path.is_symlink() {
@@ -355,17 +359,21 @@ fn files(session: &Session, name: &str, args: &Value) -> Result<String> {
                 })
                 .collect::<Vec<_>>();
             names.sort();
-            return Ok(clip(
-                &names
-                    .into_iter()
-                    .skip(start)
-                    .take(limit)
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                CAP,
+            return Ok((
+                clip(
+                    &names
+                        .into_iter()
+                        .skip(start)
+                        .take(limit)
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    CAP,
+                ),
+                "directory",
             ));
         }
-        return text_read::page(fs::File::open(path)?, line, limit, cursor);
+        return text_read::page(fs::File::open(path)?, line, limit, cursor)
+            .map(|text| (text, "text"));
     }
     let before = if path.try_exists()? {
         Some(fs::read_to_string(&path)?)
@@ -412,10 +420,18 @@ fn files(session: &Session, name: &str, args: &Value) -> Result<String> {
     } else {
         String::new()
     };
-    Ok(format!(
-        "{} bytes written to {file}\n{}",
-        after.len(),
-        clip(&patch, 16000)
+    let kind = match before {
+        None => "created",
+        Some(ref old) if old == &after => "unchanged",
+        _ => "modified",
+    };
+    Ok((
+        format!(
+            "{} bytes written to {file}\n{}",
+            after.len(),
+            clip(&patch, 16000)
+        ),
+        kind,
     ))
 }
 pub async fn execute(
@@ -425,7 +441,7 @@ pub async fn execute(
     args: Value,
     cancel: &CancellationToken,
     progress: Progress,
-) -> Result<String> {
+) -> Result<(String, Option<&'static str>)> {
     match name {
         "read" | "write" | "edit" => {
             let (session, name) = (session.clone(), name.to_owned());
@@ -438,18 +454,18 @@ pub async fn execute(
                 files(&session, &name, &args)
             })
             .await?
+            .map(|(text, kind)| (text, Some(kind)))
         }
-        "shell" => {
-            shell(
-                &cwd(session),
-                arg(&args, "command")?,
-                None,
-                args["seconds"].as_u64().unwrap_or(120),
-                cancel,
-                progress,
-            )
-            .await
-        }
+        "shell" => shell(
+            &cwd(session),
+            arg(&args, "command")?,
+            None,
+            args["seconds"].as_u64().unwrap_or(120),
+            cancel,
+            progress,
+        )
+        .await
+        .map(|text| (text, None)),
         _ => {
             ensure!(
                 !peer::is_tool(name) && !subagent::is_tool(name),
@@ -469,12 +485,34 @@ pub async fn execute(
                 progress,
             )
             .await
+            .map(|text| (text, None))
         }
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn files(s: &Session, name: &str, a: &Value) -> Result<String> {
+        super::files(s, name, a).map(|r| r.0)
+    }
+    #[test]
+    fn file_receipts_distinguish_empty_files_directories_and_noops() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let s = project(dir.path());
+        let file = json!({"path":"new","content":""});
+        assert_eq!(
+            super::files(&s, "read", &json!({"path":"."}))?.1,
+            "directory"
+        );
+        assert_eq!(super::files(&s, "write", &file)?.1, "created");
+        assert_eq!(super::files(&s, "read", &file)?.1, "text");
+        assert_eq!(super::files(&s, "write", &file)?.1, "unchanged");
+        assert_eq!(
+            super::files(&s, "write", &json!({"path":"new","content":"x"}))?.1,
+            "modified"
+        );
+        Ok(())
+    }
     fn project(path: &Path) -> Session {
         Session {
             path: path.display().to_string(),
@@ -553,7 +591,7 @@ mod tests {
             Arc::new(|_| {}),
         )
         .await?;
-        assert_eq!(output.trim(), "ok");
+        assert_eq!(output.0.trim(), "ok");
         Ok(())
     }
 

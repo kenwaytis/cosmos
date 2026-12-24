@@ -1,7 +1,7 @@
 //! Shared Agent conversation surface. List indices always address Timeline.rows,
 //! including while a draft is being replaced by its journal record.
 use super::*;
-use crate::formatter::execution_time;
+
 use crate::timeline::Row;
 use chrono::{DateTime, Datelike, Local, NaiveDate};
 use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
@@ -184,17 +184,6 @@ fn thought_preview(text: &str) -> String {
     line
 }
 
-fn work_name(name: &str) -> &str {
-    match name {
-        "discover" | "list_sessions" => tr("Check workspaces"),
-        "read_session" => tr("Read session"),
-        "start_session" => tr("Delegate work"),
-        "send_message" => tr("Coordinate work"),
-        "emit_chat" => tr("Send"),
-        name => tool_name(name).1,
-    }
-}
-
 fn waiting_label(s: &Snapshot) -> String {
     let action = &s.live.action;
     single_line(tr(if action.is_empty() {
@@ -204,16 +193,6 @@ fn waiting_label(s: &Snapshot) -> String {
     } else {
         action
     }))
-}
-
-fn step_count(group: &[Row], active: bool, phase: impl Fn(&Row) -> Phase) -> usize {
-    group
-        .iter()
-        .filter(|r| {
-            matches!(r.part, Part::Thought(_) | Part::Tool { .. })
-                && (!active || matches!(phase(r), Phase::Done | Phase::Failed | Phase::Cancelled))
-        })
-        .count()
 }
 
 // The response timestamp is the request start. Only infer an interval for
@@ -244,7 +223,7 @@ fn thought_duration(group: &[Row], sub: usize, s: &Snapshot) -> Option<u64> {
 fn work_duration(group: &[Row], s: &Snapshot, live_now: Option<i64>) -> Option<u64> {
     let mut start = i64::MAX;
     let mut end = live_now.unwrap_or_default();
-    let mut longest = 0;
+    let mut longest = None;
     for row in group {
         if let Some(e) = row.entry(s).filter(|e| e.at > 0) {
             start = start.min(e.at);
@@ -256,11 +235,12 @@ fn work_duration(group: &[Row], s: &Snapshot, live_now: Option<i64>) -> Option<u
         {
             let result = &s.entries[n];
             end = end.max(result.at);
-            longest = longest.max(result.data["ms"].as_u64().unwrap_or_default());
+            longest = longest.max(result.data["ms"].as_u64());
         }
     }
-    let ms = longest.max(end.saturating_sub(start).max(0) as u64);
-    (ms > 0 || (live_now.is_some() && start != i64::MAX)).then_some(ms)
+    let span = (start != i64::MAX && (end > start || live_now.is_some()))
+        .then(|| end.saturating_sub(start).max(0) as u64);
+    longest.max(span)
 }
 
 impl Desk {
@@ -278,7 +258,7 @@ impl Desk {
                         && desk
                             .list
                             .bounds_for_item(last)
-                            .is_some_and(|b| b.bottom() <= bounds.bottom() + px(1.)))
+                            .is_some_and(|b| b.bottom() <= bounds.bottom() + px(21.)))
                 {
                     return None;
                 }
@@ -314,7 +294,12 @@ impl Desk {
                 );
                 button.prepaint_at(
                     point(
-                        bounds.center().x - size.width / 2.,
+                        // Keep the jump action off code when there is room beside the column.
+                        if bounds.size.width > px(CONTENT_WIDTH + 40.) + size.width * 2. {
+                            bounds.center().x + px(CONTENT_WIDTH / 2. + 10.)
+                        } else {
+                            bounds.center().x - size.width / 2.
+                        },
                         bounds.bottom() - px(16.) - size.height,
                     ),
                     win,
@@ -403,26 +388,43 @@ impl Desk {
             Part::Work(group) => self.work(item, ix, group, cx),
             Part::Tool { .. } => {
                 let tool = self.timeline.tool(ix, s, self.running_chat());
-                let card = col()
-                    .min_w_0()
-                    .max_w_full()
-                    .rounded(px(20.))
-                    .p_3()
-                    .bg(p.surface.subtle)
-                    .child(self.activity_row(
-                        ix,
-                        I::MessageSquare,
-                        title(
-                            tr("Question"),
-                            if self.expanded(ix) { "" } else { tool.preview },
-                        ),
-                        tool.phase,
-                        cx,
-                    ))
-                    .when(self.expanded(ix), |d| {
-                        d.child(self.tool_details(ix, r, tool, cx))
-                    });
-                item.child(card)
+                if tool.name != "ask_user" {
+                    let fact = self.timeline.activities.get(r, tool);
+                    let open = self.expanded(ix);
+                    item.child(
+                        tool_head(tool, &fact, tool.phase == Phase::Active, open, cx)
+                            .id(("manual-command", ix))
+                            .hover(move |d| d.bg(p.interaction.hover))
+                            .on_click(cx.listener(move |d, _, _, cx| {
+                                d.toggled.insert(ix, !open);
+                                d.list.pause_following_tail();
+                                d.list.remeasure_items(ix..ix + 1);
+                                cx.notify();
+                            })),
+                    )
+                    .when(open, |d| d.child(self.tool_details(ix, r, tool, cx)))
+                } else {
+                    let card = col()
+                        .min_w_0()
+                        .max_w_full()
+                        .rounded(px(20.))
+                        .p_3()
+                        .bg(p.surface.subtle)
+                        .child(self.activity_row(
+                            ix,
+                            I::MessageSquare,
+                            title(
+                                tr("Question"),
+                                if self.expanded(ix) { "" } else { tool.preview },
+                            ),
+                            tool.phase,
+                            cx,
+                        ))
+                        .when(self.expanded(ix), |d| {
+                            d.child(self.tool_details(ix, r, tool, cx))
+                        });
+                    item.child(card)
+                }
             }
             Part::Pending => item
                 .child(
@@ -659,84 +661,82 @@ impl Desk {
         }
         let active = self.timeline.work_active(ix, s, running);
         let phase = |r: &Row| self.timeline.step_phase(r, s, running);
-        let focus = group
-            .iter()
-            .max_by_key(|r| match phase(r) {
-                Phase::Active if active => 5,
-                Phase::Waiting if active => 4,
-                Phase::Failed => 3,
-                Phase::Cancelled => 2,
-                Phase::Done => 0,
-                _ => 1,
-            })
-            .unwrap();
-        let purpose = || match &focus.part {
-            Part::Pending => waiting_label(s),
-            Part::Thought(_) => tr("Thinking").to_owned(),
-            Part::Tool { .. } => {
-                let tool = self.timeline.row_tool(focus, s, running);
-                if !tool.preview.is_empty() {
-                    tool.preview.to_owned()
-                } else {
-                    work_name(tool.name).to_owned()
-                }
-            }
-            _ => tr("Context summary").to_owned(),
-        };
-        let (color, status) = if active {
-            (
-                p.accent.text,
-                if open {
-                    tr("Working on it").to_owned()
-                } else {
-                    purpose()
-                },
-            )
+        let facts = if open || !active {
+            group
+                .iter()
+                .map(|r| {
+                    matches!(r.part, Part::Tool { .. }).then(|| {
+                        self.timeline
+                            .activities
+                            .get(r, self.timeline.row_tool(r, s, running))
+                    })
+                })
+                .collect::<Vec<_>>()
         } else {
-            match phase(focus) {
-                Phase::Failed => (p.status.error, title(tr("Failed"), &purpose())),
-                Phase::Cancelled => (p.foreground.muted, title(tr("Cancelled"), &purpose())),
-                Phase::Done => (
-                    p.foreground.secondary,
-                    if matches!(focus.part, Part::Body(_)) {
-                        tr("Context summary").to_owned()
-                    } else if let Some(ms) = work_duration(group, s, None) {
-                        tr("Worked for {time}").replace("{time}", &execution_time(ms, false))
+            vec![]
+        };
+        let duration = work_duration(
+            group,
+            s,
+            active.then(|| chrono::Utc::now().timestamp_millis()),
+        )
+        .map(|ms| activity::elapsed(ms, active));
+        let status = if active {
+            let focus = group
+                .iter()
+                .rev()
+                .find(|r| phase(r) == Phase::Active)
+                .or_else(|| group.iter().rev().find(|r| phase(r) == Phase::Waiting));
+            match focus.map(|r| &r.part) {
+                Some(Part::Tool { .. }) if !open => {
+                    let t = self.timeline.row_tool(focus.unwrap(), s, running);
+                    if t.preview.is_empty() {
+                        tool_name(t.name).1.to_owned()
                     } else {
-                        tr("Completed").to_owned()
+                        t.preview.to_owned()
+                    }
+                }
+                Some(Part::Thought(_)) if !open => tr("Thinking").to_owned(),
+                Some(Part::Pending) if !open => waiting_label(s),
+                _ => tr("Working on it").to_owned(),
+            }
+        } else if matches!(group[0].part, Part::Body(_)) {
+            tr("Context summary").into()
+        } else {
+            let summary = activity::summary(facts.iter().filter_map(Option::as_deref));
+            let mut parts = vec![];
+            if let Some(time) = &duration {
+                parts.push(tr("Worked for {time}").replace("{time}", time))
+            }
+            if !summary.is_empty() {
+                parts.push(summary)
+            }
+            if parts.is_empty() {
+                tr(
+                    if group.iter().all(|r| matches!(r.part, Part::Thought(_))) {
+                        "Thinking"
+                    } else {
+                        "Activity"
                     },
-                ),
-                _ => (p.foreground.muted, title(tr("Result unknown"), &purpose())),
+                )
+                .to_owned()
+            } else {
+                parts.join(" · ")
             }
         };
-        let count = step_count(group, active, phase);
-        let mut meta = match (count, active) {
-            (0, _) => String::new(),
-            (1, true) => tr("1 step completed").to_owned(),
-            (1, false) => tr("1 step").to_owned(),
-            (_, true) => tr("{n} steps completed").replace("{n}", &count.to_string()),
-            (_, false) => tr("{n} steps").replace("{n}", &count.to_string()),
-        };
-        if active
-            && let Some(ms) = work_duration(group, s, Some(chrono::Utc::now().timestamp_millis()))
-        {
-            if !meta.is_empty() {
-                meta.push_str(" · ");
-            }
-            meta.push_str(&execution_time(ms, true));
-        }
         let pill = self
             .disclosure(ix, cx)
-            .text_color(color)
+            .h(px(28.))
+            .text_color(p.foreground.secondary)
             .hover(move |d| d.bg(p.interaction.hover))
-            .child(self.work_avatar(active, cx))
+            .when(active, |d| d.child(self.work_avatar(true, cx)))
             .child(if active {
                 self.sweep.purpose(status)
             } else {
                 div().min_w_0().truncate().child(status)
             })
-            .when(!meta.is_empty(), |d| {
-                d.child(label(meta, p.foreground.secondary).min_w_0().truncate())
+            .when_some(duration.filter(|_| active), |d, time| {
+                d.child(label(time, p.foreground.muted).flex_shrink_0())
             })
             .child(glyph(
                 if open {
@@ -746,24 +746,150 @@ impl Desk {
                 },
                 12.,
             ));
-        let mut item = item.child(row().child(pill));
+        let mut item = item.child(row().min_w_0().child(pill));
         if !open {
             return item;
         }
-        for (sub, r) in group.iter().enumerate() {
+
+        // Keep the virtual list's journal index stable. Only build the visible
+        // suffix of exceptionally long runs, unless the user opened a step.
+        let page_key = (group[0].source, ix, "steps");
+        let pages = self
+            .timeline
+            .pages
+            .get(&page_key)
+            .copied()
+            .unwrap_or_default();
+        let limit = if self.prefs.expand_tools { 8 } else { 48 };
+        let mut start = group.len().saturating_sub(limit * (pages + 1));
+        for (i, r) in group[..start].iter().enumerate() {
+            let inspected = match &r.part {
+                Part::Tool { slot, .. } => {
+                    self.timeline.tool_choices.contains_key(&(r.source, *slot))
+                        || self.timeline.groups.contains_key(&(r.source, *slot))
+                }
+                Part::Thought(range) => self
+                    .timeline
+                    .thought_choices
+                    .contains_key(&(r.source, range.start)),
+                _ => false,
+            };
+            if inspected {
+                start = i;
+                break;
+            }
+        }
+        if start > 0 {
+            item = item.child(
+                label(
+                    tr("Show earlier activity ({n})").replace("{n}", &start.to_string()),
+                    p.accent.text,
+                )
+                .ml_2()
+                .py_1()
+                .id(("earlier", ix))
+                .cursor_pointer()
+                .on_click(cx.listener(move |d, _, _, cx| {
+                    d.timeline.pages.insert(page_key, pages + 1);
+                    d.inspect_step(ix, cx);
+                })),
+            );
+        }
+        let mut sub = start;
+        let mut end = 0;
+        while sub < group.len() {
+            let r = &group[sub];
+            let index = sub;
+            sub += 1;
             if let Part::Body(range) = &r.part {
                 let e = r.entry(s).unwrap();
                 item = item.child(
                     self.message(col().min_w_0(), ix, e, &e.text[range.clone()], cx)
-                        .id(format!("work-body-{ix}-{sub}"))
+                        .id(format!("work-body-{ix}-{index}"))
                         .mt_2(),
                 );
                 continue;
             }
-            let state = phase(r);
-            let live = active && matches!(state, Phase::Waiting | Phase::Active);
-            let thought = matches!(r.part, Part::Thought(_));
-            let (summary, time, key, expanded) = match &r.part {
+            let live = active && matches!(phase(r), Phase::Waiting | Phase::Active);
+            let mut step = col()
+                .min_w_0()
+                .ml(px(if index < end { 25. } else { 2. }))
+                .text_size(px(13.))
+                .line_height(px(20.))
+                .text_color(p.foreground.secondary);
+            match &r.part {
+                Part::Tool { slot, .. } => {
+                    let t = self.timeline.row_tool(r, s, running);
+                    let f = facts[index].as_deref().unwrap();
+                    let key = (r.source, *slot);
+                    let n = if index >= end {
+                        activity::run_len(&facts[index..])
+                    } else {
+                        1
+                    };
+                    if n > 1 {
+                        end = index + n;
+                        let members = &group[index..end];
+                        let expanded =
+                            self.timeline.groups.get(&key).copied().unwrap_or_else(|| {
+                                members.iter().any(|m| {
+                                    let Part::Tool { slot, .. } = m.part else {
+                                        return false;
+                                    };
+                                    self.timeline
+                                        .tool_choices
+                                        .get(&(m.source, slot))
+                                        .copied()
+                                        .unwrap_or(self.prefs.expand_tools)
+                                })
+                            });
+                        let mut name = activity::summary(
+                            facts[index..end].iter().filter_map(Option::as_deref),
+                        );
+                        if name.is_empty() {
+                            name = activity::count(n, "1 read", "{n} reads")
+                        }
+                        item = item.child(
+                            activity_head(f.action(t.name).0, &name, "", false, expanded, cx)
+                                .id(format!("batch-{ix}-{index}"))
+                                .hover(move |d| d.bg(p.interaction.hover))
+                                .on_click(cx.listener(move |d, _, _, cx| {
+                                    d.timeline.groups.insert(key, !expanded);
+                                    d.inspect_step(ix, cx);
+                                })),
+                        );
+                        if !expanded {
+                            sub = end;
+                            continue;
+                        }
+                        step = step.ml(px(25.));
+                    }
+                    let expanded = self
+                        .timeline
+                        .tool_choices
+                        .get(&key)
+                        .copied()
+                        .unwrap_or(self.prefs.expand_tools);
+                    // The personal surface auto-opens while running. Do not expose paths,
+                    // URLs, or shell arguments there without an explicit disclosure.
+                    let head = if self.personal() && !expanded && !self.toggled.contains_key(&ix) {
+                        let (icon, name) = f.action(t.name);
+                        activity_head(icon, name, t.preview, live, false, cx)
+                    } else {
+                        tool_head(t, f, live, expanded, cx)
+                    };
+                    step = step.child(
+                        head.id("step")
+                            .hover(move |d| d.bg(p.interaction.hover))
+                            .on_click(cx.listener(move |d, _, _, cx| {
+                                d.timeline.tool_choices.insert(key, !expanded);
+                                d.inspect_step(ix, cx);
+                            })),
+                    );
+                    if expanded {
+                        step = step.child(self.tool_details(ix, r, t, cx))
+                    }
+                }
                 Part::Thought(range) => {
                     let text =
                         &r.entry(s).unwrap().data["reasoning"].as_str().unwrap()[range.clone()];
@@ -774,167 +900,63 @@ impl Desk {
                         .get(&key)
                         .copied()
                         .unwrap_or_default();
-                    (
-                        title(tr("Thinking"), &thought_preview(text)),
-                        thought_duration(group, sub, s),
-                        Some(key),
-                        expanded,
-                    )
-                }
-                Part::Tool { slot, .. } => {
-                    let tool = self.timeline.row_tool(r, s, running);
-                    let key = (r.source, *slot);
-                    let expanded = self
-                        .timeline
-                        .tool_choices
-                        .get(&key)
-                        .copied()
-                        .unwrap_or(self.prefs.expand_tools);
-                    (
-                        title(
-                            if tool.preparing && tool.name.is_empty() {
-                                tr("Preparing…")
-                            } else {
-                                work_name(tool.name)
-                            },
-                            tool.preview,
-                        ),
-                        tool.ms.and_then(|ms| u64::try_from(ms).ok()),
-                        Some(key),
-                        expanded,
-                    )
-                }
-                Part::Pending => (waiting_label(s), None, None, false),
-                _ => unreachable!(),
-            };
-            let (ink, summary) = match state {
-                Phase::Failed => (p.status.error, title(tr("Failed"), &summary)),
-                Phase::Cancelled => (p.foreground.muted, title(tr("Cancelled"), &summary)),
-                Phase::Unknown => (p.foreground.muted, title(tr("Result unknown"), &summary)),
-                _ if live => (p.accent.text, summary),
-                _ => (p.foreground.secondary, summary),
-            };
-            let marker = row()
-                .w(px(16.))
-                .flex_shrink_0()
-                .justify_center()
-                .text_color(if state == Phase::Done {
-                    p.status.success
-                } else {
-                    ink
-                })
-                .when_else(
-                    live,
-                    |d| d.child(dot(ink)),
-                    |d| {
-                        d.child(glyph(
-                            if state != Phase::Done {
-                                I::Minus
-                            } else if thought {
-                                I::Brain
-                            } else {
-                                I::Check
-                            },
-                            13.,
-                        ))
-                    },
-                );
-            let head = row()
-                .id("step")
-                .h(px(32.))
-                .flex_shrink_0()
-                .min_w_0()
-                .gap(px(8.))
-                .text_color(ink)
-                .child(marker)
-                .child(
-                    row()
-                        .min_w_0()
-                        .gap_1()
-                        .child(div().min_w_0().truncate().child(summary))
-                        .when(key.is_some(), |d| {
-                            d.child(glyph(
-                                if expanded {
-                                    I::ChevronDown
-                                } else {
-                                    I::ChevronRight
-                                },
-                                12.,
-                            ))
-                        }),
-                )
-                .child(grow())
-                .when_some(time, |d, ms| {
-                    d.child(label(execution_time(ms, live), p.foreground.secondary).flex_shrink_0())
-                })
-                .when_some(key, |d, key| {
-                    d.cursor_pointer()
-                        .rounded_md()
+                    step = step.child(
+                        activity_head(
+                            I::Brain,
+                            tr("Thinking"),
+                            &thought_preview(text),
+                            live,
+                            expanded,
+                            cx,
+                        )
+                        .when_some(thought_duration(group, index, s), |d, ms| {
+                            d.child(label(activity::elapsed(ms, false), p.foreground.muted))
+                        })
+                        .id("step")
                         .hover(move |d| d.bg(p.interaction.hover))
-                        .on_click(cx.listener(move |desk, _, _, cx| {
-                            let choices = if thought {
-                                &mut desk.timeline.thought_choices
-                            } else {
-                                &mut desk.timeline.tool_choices
-                            };
-                            choices.insert(key, !expanded);
-                            // Pin auto-open work when inspecting it. Remeasure from
-                            // the same absolute list anchor on both expand and fold.
-                            desk.toggled.insert(ix, true);
-                            desk.list.pause_following_tail();
-                            desk.list.remeasure_items(ix..ix + 1);
-                            cx.notify();
-                        }))
-                });
-            let mut step = col()
-                .relative()
-                .min_w_0()
-                .ml(px(24.))
-                .max_w(px(490.))
-                .text_size(px(13.))
-                .line_height(px(20.))
-                .text_color(p.foreground.secondary)
-                .when(sub + 1 < group.len() || expanded, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .left(px(7.5))
-                            .top(px(25.))
-                            .bottom(if sub + 1 < group.len() {
-                                px(-7.)
-                            } else {
-                                px(0.)
-                            })
-                            .w(px(1.))
-                            .bg(p.border.default),
-                    )
-                })
-                .child(head);
-            if expanded {
-                step = match &r.part {
-                    Part::Thought(range) => {
-                        let text =
-                            &r.entry(s).unwrap().data["reasoning"].as_str().unwrap()[range.clone()];
-                        step.child(
+                        .on_click(cx.listener(move |d, _, _, cx| {
+                            d.timeline.thought_choices.insert(key, !expanded);
+                            d.inspect_step(ix, cx);
+                        })),
+                    );
+                    if expanded {
+                        step = step.child(
                             col()
                                 .min_w_0()
-                                .ml(px(24.))
-                                .child(self.markdown(ix, &format!("work-thought-{sub}"), text, cx))
+                                .ml(px(26.))
+                                .child(self.markdown(
+                                    ix,
+                                    &format!("work-thought-{index}"),
+                                    text,
+                                    cx,
+                                ))
                                 .child(self.copy_header(ix, "thought", "Thinking", text, cx)),
-                        )
+                        );
                     }
-                    Part::Tool { .. } => step.child(
-                        self.tool_details(ix, r, self.timeline.row_tool(r, s, running), cx)
-                            .ml(px(24.))
-                            .pl_0()
-                            .border_l_0(),
-                    ),
-                    _ => unreachable!(),
-                };
+                }
+                Part::Pending => {
+                    step = step.child(
+                        row()
+                            .h(px(30.))
+                            .gap_2()
+                            .px_1()
+                            .text_color(p.accent.text)
+                            .child(glyph(I::Orbit, 14.))
+                            .child(waiting_label(s)),
+                    )
+                }
+                _ => unreachable!(),
             }
-            item = item.child(step.id(format!("work-body-{ix}-{sub}")));
+            item = item.child(step.id(format!("work-body-{ix}-{index}")));
         }
         item
+    }
+
+    fn inspect_step(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.toggled.insert(ix, true);
+        self.list.pause_following_tail();
+        self.list.remeasure_items(ix..ix + 1);
+        cx.notify();
     }
 
     fn bubble(&self, ix: usize, e: &Entry, text: &str, cx: &Context<Self>) -> Div {
@@ -1175,8 +1197,8 @@ mod tests {
     }
 
     #[test]
-    fn timeline_replay_counts_three_completed_steps_and_skips_waits() {
-        use super::{Entry, Part, Phase, Row, Snapshot, step_count, thought_duration};
+    fn thought_time_excludes_tool_latency_and_skips_waits() {
+        use super::{Entry, Part, Row, Snapshot, thought_duration};
         let tool = |source, result| Row {
             source,
             part: Part::Tool {
@@ -1190,15 +1212,6 @@ mod tests {
             part: Part::Thought(0..1),
         };
         let mut g = [thought(0), tool(0, Some(1)), thought(2), tool(2, None)];
-        let phase = |r: &Row| {
-            if matches!(r.part, Part::Tool { result: None, .. } | Part::Pending) {
-                Phase::Active
-            } else {
-                Phase::Done
-            }
-        };
-        assert_eq!(step_count(&g, true, phase), 3);
-        assert_eq!(step_count(&g, false, phase), 4);
         let s = Snapshot {
             entries: vec![
                 Entry {
@@ -1216,8 +1229,7 @@ mod tests {
         assert_eq!(thought_duration(&g, 0, &s), Some(4000));
         assert_eq!(thought_duration(&g, 2, &s), None);
         g[3].part = Part::Pending;
-        assert_eq!(step_count(&g, true, phase), 3);
-        assert_eq!(step_count(&g, false, phase), 3);
+        assert_eq!(thought_duration(&g, 2, &s), None);
     }
 
     #[test]

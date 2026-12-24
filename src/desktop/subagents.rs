@@ -24,8 +24,8 @@ pub(crate) struct Reader {
     cursor: u64,
     task: String,
     data: Snapshot,
-    timeline: Timeline,
-    list: ListState,
+    pub(super) timeline: Timeline,
+    pub(super) list: ListState,
     markdown: markdown_view::MarkdownRows,
     toggled: HashSet<usize>,
     error: String,
@@ -834,16 +834,6 @@ impl Desk {
         let copy = |key: &'static str, text: &str| {
             self.button((key, ix), I::Copy, "", Do::Copy(text.to_owned()), cx)
         };
-        let text = |s: &str| {
-            div()
-                .min_w_0()
-                .w_full()
-                .overflow_hidden()
-                .font_family(mono())
-                .text_size(px(13.))
-                .line_height(px(20.))
-                .child(s.to_owned())
-        };
         let heading = |icon, title: String, color, open| {
             click(("child-step", ix), Do::Child(Action::Toggle(ix)), cx)
                 .w_full()
@@ -923,42 +913,18 @@ impl Desk {
             Part::Tool { .. } => {
                 let running = self.child().is_some_and(|c| c.state == "running");
                 let tool = reader.timeline.tool(ix, data, running);
-                let (icon, name) = conversation::tool_name(tool.name);
-                let (state, color) = match tool.phase {
-                    Phase::Done => ("Completed", p.foreground.secondary),
-                    Phase::Failed => ("Failed", p.status.error),
-                    Phase::Cancelled => ("Cancelled", p.status.warning),
-                    Phase::Active => ("running", p.status.running),
-                    Phase::Waiting => ("Waiting", p.foreground.muted),
-                    _ => ("Result unknown", p.foreground.muted),
-                };
                 let open = reader.toggled.contains(&ix);
-                let mut title = format!("{name} · {}", tr(state));
-                if let Some(ms) = tool.ms.and_then(|ms| u64::try_from(ms).ok()) {
-                    title.push_str(" · ");
-                    title.push_str(&formatter::execution_time(ms, false));
-                }
-                if !tool.preview.is_empty() {
-                    title.push_str(&format!(" · {}", tool.preview));
-                }
-                block = block.child(heading(icon, title, color, open));
+                let fact = reader.timeline.activities.get(r, tool);
+                block = block.child(
+                    conversation::tool_head(tool, &fact, tool.phase == Phase::Active, open, cx)
+                        .id(("child-step", ix))
+                        .hover(move |s| s.bg(p.interaction.hover))
+                        .on_click(cx.listener(move |d, _, win, cx| {
+                            d.child_action(Action::Toggle(ix), win, cx)
+                        })),
+                );
                 if open {
-                    for (key, title, value) in [
-                        ("child-args", "Arguments", tool.raw),
-                        ("child-output", "OUTPUT", tool.output),
-                    ] {
-                        if let Some(value) = value {
-                            block = block
-                                .child(
-                                    row()
-                                        .px_2()
-                                        .child(label(tr(title), p.foreground.muted))
-                                        .child(grow())
-                                        .child(copy(key, value)),
-                                )
-                                .child(text(value).p_2().rounded_md().bg(p.code.background));
-                        }
-                    }
+                    block = block.child(self.child_tool_details(ix, r, tool, cx));
                 } else if tool.phase == Phase::Active
                     && let Some(out) = tool.output
                 {
@@ -1194,6 +1160,12 @@ mod tests {
             Some("partial")
         );
         reader.list.pause_following_tail();
+        reader.timeline.pages.insert((0, 0, "raw"), 1);
+        let preview = reader.timeline.activities.get(
+            &reader.timeline.rows[0],
+            reader.timeline.tool(0, &reader.data, true),
+        );
+        assert!(!preview.done);
         let answer = Entry {
             id: 4,
             kind: "assistant".into(),
@@ -1227,6 +1199,13 @@ mod tests {
         });
         assert_eq!(reader.list.item_count(), 2);
         assert!(!reader.list.is_following_tail());
+        let final_fact = reader.timeline.activities.get(
+            &reader.timeline.rows[0],
+            reader.timeline.tool(0, &reader.data, false),
+        );
+        assert!(final_fact.done);
+        assert_eq!(reader.timeline.pages[&(0, 0, "raw")], 1);
+        assert!(Reader::new("other".into()).timeline.pages.is_empty());
         assert_eq!(reader.task, "inspect");
         assert_eq!(reader.cursor, 150);
         assert_eq!(parent.logical_scroll_top().item_ix, 4);

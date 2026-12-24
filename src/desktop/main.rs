@@ -33,6 +33,7 @@ mod shortcuts;
 use shortcuts::Shortcut;
 mod settings;
 use settings::{Page, Picker, Setting, Settings, Sheet};
+mod shell_facts;
 mod timeline;
 mod tree;
 mod view;
@@ -1944,6 +1945,20 @@ fn apply_locale(language: &str, cx: &mut App) {
     let tag = i18n::set(language);
     gpui_component::set_locale(tag);
     let names = cx.text_system().all_font_names();
+    // On Linux, GPUI resolves family names, not the CSS generic "monospace".
+    #[cfg(target_os = "linux")]
+    if let Some(font) = [
+        "JetBrains Mono",
+        "JetBrainsMono Nerd Font Mono",
+        "Noto Sans Mono",
+        "DejaVu Sans Mono",
+        "Liberation Mono",
+    ]
+    .into_iter()
+    .find(|f| names.iter().any(|v| v == *f))
+    {
+        let _ = view::MONO.set(font);
+    }
     let options = match tag {
         "ja" => [
             "Yu Gothic UI",

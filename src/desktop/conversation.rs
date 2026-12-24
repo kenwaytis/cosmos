@@ -2,6 +2,12 @@ use super::*;
 use crate::media::Source;
 use crate::timeline::{Part, Phase, Tool, single_line};
 use serde_json::Value;
+#[path = "activity.rs"]
+pub(super) mod activity;
+#[path = "activity_code.rs"]
+mod activity_code;
+#[path = "activity_detail.rs"]
+mod activity_detail;
 #[path = "chat.rs"]
 pub(super) mod chat;
 #[path = "question_view.rs"]
@@ -15,20 +21,33 @@ pub(super) fn column() -> Div {
 
 pub(super) fn tool_name(name: &str) -> (I, &str) {
     match name {
-        "shell" | "Shell" => (I::Terminal, tr("Run command")),
+        "shell" | "Shell" | "bash" | "Bash" | "commandExecution" => {
+            (I::Terminal, tr("Run command"))
+        }
         "ask_user" => (I::MessageSquare, tr("Question")),
         "spawn_agent" => (I::Boxes, tr("Delegate work")),
         "send_agent_message" => (I::MessageSquare, tr("Coordinate work")),
         "wait_agent" => (I::Clock, tr("Waiting for tasks")),
         "close_agent" => (I::Square, tr("Stop")),
-        "read" => (I::FileText, tr("Read")),
-        "edit" => (I::FilePen, tr("Edit")),
-        "write" => (I::Pencil, tr("Write")),
+        "read_evidence" => (I::FileText, tr("Read evidence")),
+        "read_attachment" => (I::FileText, tr("Read attachment")),
+        "search_attachment" => (I::Search, tr("Search attachment")),
+        "search_personal_history" => (I::Search, tr("Search chats")),
+        "search" | "grep" | "Grep" | "Glob" => (I::Search, tr("Search")),
+        "discover" | "list_sessions" => (I::Boxes, tr("Check workspaces")),
+        "read_session" => (I::MessageSquare, tr("Read session")),
+        "start_session" | "Agent" | "Task" | "subagent" => (I::Boxes, tr("Delegate work")),
+        "send_message" | "collabAgentToolCall" => (I::MessageSquare, tr("Coordinate work")),
+        "emit_chat" => (I::MessageSquare, tr("Send")),
+        "mcpToolCall" | "dynamicToolCall" => (I::Boxes, "MCP"),
+        "read" | "Read" => (I::FileText, tr("Read")),
+        "edit" | "Edit" | "fileChange" => (I::FilePen, tr("Modify")),
+        "write" | "Write" => (I::Pencil, tr("Write")),
         "browse_directories" => (I::Folder, tr("Browse directories")),
         "search_directories" => (I::Search, tr("Search directories")),
         "add_workspace" => (I::Plus, tr("Add workspace")),
-        "web_search" => (I::Search, tr("Web search")),
-        "web_fetch" => (I::Globe, tr("Web fetch")),
+        "web_search" | "webSearch" | "WebSearch" => (I::Search, tr("Web search")),
+        "web_fetch" | "WebFetch" => (I::Globe, tr("Web fetch")),
         "" => (I::Boxes, tr("tool")),
         _ => (I::Boxes, tr(name)),
     }
@@ -55,93 +74,6 @@ fn text_block(text: &str) -> Div {
 }
 
 impl Desk {
-    fn tool_details(
-        &self,
-        ix: usize,
-        r: &timeline::Row,
-        tool: Tool<'_>,
-        cx: &Context<Self>,
-    ) -> Div {
-        if tool.name == "ask_user"
-            && let Some(details) = self.question_details(ix, &tool, cx)
-        {
-            return details;
-        }
-        let mut details = self.details(cx);
-        #[derive(serde::Deserialize)]
-        struct DisplayArgs {
-            path: Option<String>,
-            command: Option<String>,
-        }
-        let args = tool
-            .raw
-            .filter(|_| matches!(tool.name, "shell" | "read" | "write" | "edit"))
-            .and_then(|s| serde_json::from_str::<DisplayArgs>(s).ok());
-        if let Some(cmd) = tool.command.or_else(|| args.as_ref()?.command.as_deref()) {
-            details = details
-                .child(self.copy_header(ix, "command", "Command", cmd, cx))
-                .child(text_block(cmd));
-        }
-        if matches!(tool.name, "read" | "write" | "edit")
-            && let Some(path) = args.and_then(|a| a.path)
-            && matches!(targets::parse(&path), Some(targets::Target::Path(_)))
-        {
-            details = details.child(
-                label(path.clone(), cx.ink().accent.text)
-                    .id(("tool-path", ix))
-                    .truncate()
-                    .cursor_pointer()
-                    .hover(|d| d.underline())
-                    .on_click(cx.listener(move |d, _, _, cx| d.open_target(&path, cx))),
-            );
-        }
-        if let Some(raw) = tool.raw {
-            details = details
-                .child(
-                    self.copy_header(ix, "args", "Arguments", raw, cx)
-                        .when_some(tool.call_node.filter(|_| !self.personal()), |d, node| {
-                            d.child(self.button(
-                                ("preview-call", ix),
-                                I::GitFork,
-                                "",
-                                Do::Tree(tree::Action::Locate(node)),
-                                cx,
-                            ))
-                        }),
-                )
-                .child(text_block(raw));
-        }
-        if let Some(text) = tool.output {
-            let output = self
-                .copy_header(ix, "output", "OUTPUT", text, cx)
-                .when_some(tool.ms.and_then(|ms| u64::try_from(ms).ok()), |d, ms| {
-                    d.child(label(
-                        formatter::execution_time(ms, false),
-                        cx.ink().foreground.muted,
-                    ))
-                })
-                .when_some(tool.through.filter(|_| !self.personal()), |d, seq| {
-                    d.child(self.button(
-                        ("fork", ix),
-                        I::GitFork,
-                        "",
-                        Do::Tree(tree::Action::Locate(seq)),
-                        cx,
-                    ))
-                });
-            details = details
-                .child(output)
-                .child(self.tool_output(ix, tool.name, text, tool.phase, cx));
-        }
-        if let Part::Tool {
-            result: Some(n), ..
-        } = r.part
-        {
-            details = self.attachments(details, &self.data().entries[n], cx);
-        }
-        details
-    }
-
     fn activity_row(
         &self,
         ix: usize,
@@ -326,80 +258,6 @@ impl Desk {
             .overflow_hidden()
             .child(self.markdown_rows.view(ix, row_id, doc.text, configure))
     }
-    fn tool_output(
-        &self,
-        ix: usize,
-        name: &str,
-        text: &str,
-        phase: Phase,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let p = cx.ink();
-        if phase == Phase::Done {
-            if name == "web_search"
-                && let Ok(data) = serde_json::from_str::<Value>(text)
-                && let Some(results) = data["results"].as_array().filter(|r| !r.is_empty())
-            {
-                let mut rows = col().id(("results", ix)).gap_2().min_w_0();
-                for (index, result) in results.iter().enumerate() {
-                    let url = result["url"].as_str().unwrap_or_default().to_owned();
-                    let valid = reqwest::Url::parse(&url).is_ok_and(|u| {
-                        matches!(u.scheme(), "https" | "http")
-                            && u.username().is_empty()
-                            && u.password().is_none()
-                    });
-                    rows =
-                        rows.child(
-                            col()
-                                .gap_1()
-                                .min_w_0()
-                                .child(
-                                    div().font_weight(FontWeight::MEDIUM).child(
-                                        result["title"].as_str().unwrap_or_default().to_owned(),
-                                    ),
-                                )
-                                .child(label(url.clone(), p.text.link).id(("source", index)).when(
-                                    valid,
-                                    |d| {
-                                        d.cursor_pointer()
-                                            .hover(|s| s.text_color(p.text.link_hover))
-                                            .on_click(move |_, _, cx| cx.open_url(&url))
-                                    },
-                                ))
-                                .child(div().child(
-                                    result["summary"].as_str().unwrap_or_default().to_owned(),
-                                )),
-                        );
-                }
-                return rows.into_any_element();
-            }
-            if name == "web_fetch" {
-                return self.markdown(ix, "fetch", text, cx).into_any_element();
-            }
-            if matches!(name, "edit" | "write") {
-                return col()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .children(text.lines().map(|line| {
-                        let color = match line.as_bytes().first() {
-                            Some(b'+') => p.diff.added,
-                            Some(b'-') => p.diff.removed,
-                            Some(b'@') => p.diff.hunk,
-                            _ => p.foreground.secondary,
-                        };
-                        text_block(line).text_color(color)
-                    }))
-                    .into_any_element();
-            }
-        }
-        text_block(if text.is_empty() {
-            tr("No output")
-        } else {
-            text
-        })
-        .when(phase == Phase::Failed, |d| d.text_color(p.status.error))
-        .into_any_element()
-    }
     fn message(&self, item: Div, ix: usize, e: &Entry, text: &str, cx: &Context<Self>) -> Div {
         let p = cx.ink();
         let kind = e.kind.as_str();
@@ -518,4 +376,79 @@ impl Desk {
             item.child(body).child(actions)
         }
     }
+}
+
+fn activity_head(icon: I, action: &str, subject: &str, live: bool, open: bool, cx: &App) -> Div {
+    let p = cx.ink();
+    row()
+        .min_w_0()
+        .w_full()
+        .h(px(30.))
+        .flex_shrink_0()
+        .gap(px(7.))
+        .px_1()
+        .rounded_md()
+        .overflow_hidden()
+        .cursor_pointer()
+        .text_size(px(13.))
+        .text_color(if live {
+            p.accent.text
+        } else {
+            p.foreground.secondary
+        })
+        .child(glyph(icon, 14.))
+        .child(
+            div()
+                .max_w(px(174.))
+                .flex_shrink_0()
+                .truncate()
+                .child(single_line(action)),
+        )
+        .when(!subject.is_empty(), |d| {
+            d.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(if live {
+                        p.accent.text
+                    } else {
+                        p.foreground.primary
+                    })
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(subject.to_owned()),
+            )
+        })
+        .child(div().text_color(p.foreground.muted).child(glyph(
+            if open {
+                I::ChevronDown
+            } else {
+                I::ChevronRight
+            },
+            11.,
+        )))
+        .child(grow())
+}
+
+pub(super) fn tool_head(t: Tool<'_>, f: &activity::Fact, live: bool, open: bool, cx: &App) -> Div {
+    let p = cx.ink();
+    let (icon, action) = f.action(t.name);
+    let action = if t.preparing && t.name.is_empty() {
+        tr("Preparing…")
+    } else {
+        action
+    };
+    let meta = f.meta();
+    activity_head(icon, action, &f.subject, live, open, cx)
+        .when(
+            f.category == activity::Category::Command
+                && f.command != Some(crate::shell_facts::Kind::Run),
+            |d| d.font_family(mono()),
+        )
+        .when(!meta.is_empty(), |d| {
+            d.child(label(meta, p.foreground.secondary).min_w_0().truncate())
+        })
+        .when_some(f.changes, |d, (add, remove)| {
+            d.child(label(format!("+{add}"), p.diff.added).flex_shrink_0())
+                .child(label(format!("−{remove}"), p.diff.removed).flex_shrink_0())
+        })
 }

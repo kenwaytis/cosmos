@@ -400,13 +400,28 @@ impl Stream<'_> {
         Ok(st.store.get(self.id())?.head)
     }
     fn result(&self, key: &str, name: &str, result: &str, failed: bool) -> Result<()> {
+        self.record_result(key, name, result, failed, &Value::Null)
+    }
+    fn record_result(
+        &self,
+        key: &str,
+        name: &str,
+        result: &str,
+        failed: bool,
+        item: &Value,
+    ) -> Result<()> {
+        let mut data = json!({"external":true,"name":name,"id":key,"failed":failed});
+        if let Some(ms) = item["durationMs"].as_u64() {
+            data["ms"] = ms.into()
+        }
+        if name == "commandExecution"
+            && let Some(code) = item["exitCode"].as_i64()
+        {
+            data["exit_code"] = code.into()
+        }
         let mut st = self.engine.lock();
-        st.store.push(
-            self.id(),
-            "tool",
-            &clip(result, 48000),
-            json!({"external":true,"name":name,"id":key,"failed":failed}),
-        )?;
+        st.store
+            .push(self.id(), "tool", &clip(result, 48000), data)?;
         st.rev += 1;
         Ok(())
     }
@@ -855,21 +870,32 @@ impl Stream<'_> {
                     ) =>
                 {
                     if method == "item/started" {
-                        self.call(key,name,&json!({"command":item["command"],"tool":item["tool"],"arguments":item["arguments"],"changes":item["changes"]}).to_string())?;
+                        let mut args = json!({"command":item["command"],"tool":item["tool"],"arguments":item["arguments"],"changes":item["changes"]});
+                        for k in ["cwd", "query", "server"] {
+                            if let Some(text) = item[k].as_str() {
+                                args[k] = text.into()
+                            }
+                        }
+                        self.call(key, name, &args.to_string())?;
                     } else {
                         let value = match name {
                             "commandExecution" => &item["aggregatedOutput"],
                             "fileChange" => &item["changes"],
                             _ => &item["result"],
                         };
-                        self.result(
+                        self.record_result(
                             key,
                             name,
                             &value
                                 .as_str()
                                 .map(str::to_owned)
                                 .unwrap_or_else(|| value.to_string()),
-                            item["status"] == "failed",
+                            matches!(
+                                item["status"].as_str(),
+                                Some("failed" | "declined" | "cancelled")
+                            ) || item["success"] == false
+                                || item["exitCode"].as_i64().is_some_and(|n| n != 0),
+                            item,
                         )?;
                     }
                 }

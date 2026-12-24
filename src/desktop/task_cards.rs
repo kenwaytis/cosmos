@@ -295,13 +295,9 @@ impl Desk {
                             cx,
                         ))
                     });
-                details = details.child(header).child(self.tool_output(
-                    ix,
-                    "edit",
-                    diff,
-                    Phase::Done,
-                    cx,
-                ));
+                details = details
+                    .child(header)
+                    .child(activity_code::diff(path, diff, cx));
             }
             d.child(details)
         })

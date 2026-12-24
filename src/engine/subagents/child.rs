@@ -229,7 +229,7 @@ impl Workspace {
         call: &model::Call,
         cancel: &CancellationToken,
         progress: Progress,
-    ) -> Result<(String, Option<String>)> {
+    ) -> Result<(String, Option<String>, Option<&'static str>)> {
         let name = call.name.as_str();
         ensure!(!cancel.is_cancelled(), "cancelled");
         ensure!(self.role.allows(name), "Tool denied for this sub-agent");
@@ -247,7 +247,7 @@ impl Workspace {
                 let token = cancel.clone();
                 let text = tokio::task::spawn_blocking(move || search(&root, path, &query, &token))
                     .await??;
-                return Ok((text, None));
+                return Ok((text, None, None));
             }
             ensure!(
                 args.get("query").is_none(),
@@ -267,12 +267,13 @@ impl Workspace {
                 .await??
             {
                 ensure!(self.vision, "Select a model with image input");
-                return Ok((format!("Image: {file}"), Some(url)));
+                return Ok((format!("Image: {file}"), Some(url), Some("image")));
             }
             args["path"] = json!(path);
         }
-        let output = tools::execute(&self.cfg, &self.session, name, args, cancel, progress).await?;
-        Ok((output, None))
+        let (output, kind) =
+            tools::execute(&self.cfg, &self.session, name, args, cancel, progress).await?;
+        Ok((output, None, kind))
     }
 
     async fn tool(&self, ctx: &super::Context, call: &model::Call) -> Result<Entry> {
@@ -288,7 +289,7 @@ impl Workspace {
         progress(String::new());
         let result = self.execute(call, &ctx.cancel, progress).await;
         let failed = result.is_err();
-        let (text, image) = result.unwrap_or_else(|e| (format!("Error: {e:#}"), None));
+        let (text, image, kind) = result.unwrap_or_else(|e| (format!("Error: {e:#}"), None, None));
         let mut entry = Entry {
             at: now(),
             kind: "tool".into(),
@@ -296,6 +297,9 @@ impl Workspace {
             data: json!({"id":call.id,"name":call.name,"args":call.arguments,"failed":failed,"ms":start.elapsed().as_millis()}),
             ..Default::default()
         };
+        if let Some(kind) = kind {
+            entry.data["file_kind"] = json!(kind)
+        }
         ctx.record(entry.clone())?;
         if let Some(url) = image {
             entry.data["images"] = json!([url]);
