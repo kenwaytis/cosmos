@@ -1190,8 +1190,8 @@ Read 1 page|阅读 1 个网页|閱讀 1 個網頁|1 ページを閲覧
 Read {n} pages|阅读 {n} 个网页|閱讀 {n} 個網頁|{n} ページを閲覧
 1 directory listing|浏览 1 次目录|瀏覽 1 次目錄|ディレクトリ閲覧 1 回
 {n} directory listings|浏览 {n} 次目录|瀏覽 {n} 次目錄|ディレクトリ閲覧 {n} 回
-Ran 1 command|运行 1 条命令|執行 1 條指令|コマンド実行 1 回
-Ran {n} commands|运行 {n} 条命令|執行 {n} 條指令|コマンド実行 {n} 回
+Ran 1 command|已执行 1 条命令|已執行 1 條指令|コマンド実行 1 回
+Ran {n} commands|已执行 {n} 条命令|已執行 {n} 條指令|コマンド実行 {n} 回
 1 test passed|1 项测试通过|1 項測試通過|テスト 1 件合格
 {n} tests passed|{n} 项测试通过|{n} 項測試通過|テスト {n} 件合格
 1 match|匹配 1 行|符合 1 行|1 行一致
@@ -1205,7 +1205,7 @@ Read attachment|读取附件|讀取附件|添付ファイルを読む
 Search attachment|搜索附件|搜尋附件|添付ファイルを検索
 Modify|修改|修改|変更
 Search|搜索|搜尋|検索
-Run|运行|執行|実行
+Action|操作|操作|操作
 Test|测试|測試|テスト
 List|列出|列出|一覧
 Read page|阅读|閱讀|閲覧

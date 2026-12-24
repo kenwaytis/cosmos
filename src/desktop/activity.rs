@@ -378,7 +378,7 @@ impl Fact {
                     Some(Kind::List) => "List",
                     Some(Kind::Read) => "Read",
                     Some(Kind::Search) => "Search",
-                    _ => "Run",
+                    _ => "Action",
                 }),
             ),
             Category::Page => (I::Globe, tr("Read page")),
@@ -563,6 +563,7 @@ mod tests {
             "",
         ));
         assert_eq!(cmd.label(), "查看目录");
+        assert_eq!(cmd.action("shell").1, tr("Action"));
         assert_eq!(cmd.subject, "pwd");
         let search = Fact::from_tool(tool(
             "shell",
@@ -570,6 +571,7 @@ mod tests {
             "",
         ));
         assert_eq!(search.label(), "查找引用");
+        assert_eq!(search.action("shell").1, tr("Search"));
         assert_eq!(search.subject, "absent");
         let fallback =
             Fact::from_tool(tool("shell", r#"{"command":"pwd","description":"  "}"#, ""));
