@@ -71,7 +71,10 @@ impl SessionMetrics {
         self.ttft_us.checked_div(self.ttft_samples)
     }
     pub fn tps(&self) -> Option<f64> {
-        (self.generation_us > 0).then(|| self.generation_tokens * 1e6 / self.generation_us as f64)
+        if self.generation_us == 0 {
+            return None;
+        }
+        Some(self.generation_tokens * 1e6 / self.generation_us as f64)
     }
 }
 

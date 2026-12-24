@@ -90,167 +90,6 @@ pub(crate) fn evidence(e: Entry, offset: u64) -> Result<String> {
     ))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn policy_migration_and_deadline() {
-        let p = Settings::default();
-        assert!(p.auto);
-        assert_eq!((p.idle_minutes, p.soft_percent, p.recent_turns), (5, 75, 0));
-        let mut session = Session {
-            updated: 123,
-            state: "idle".into(),
-            ..Default::default()
-        };
-        assert!(!p.idle(&session, 300122));
-        assert!(p.idle(&session, 300123));
-        session.queued = 1;
-        assert!(!p.idle(&session, i64::MAX));
-        let mut usage = metrics::ContextMetrics {
-            window: Some(101),
-            used: 75,
-            ..Default::default()
-        };
-        assert!(!p.reached(usage));
-        usage.used += 1;
-        assert!(p.reached(usage));
-        usage.window = None;
-        assert!(!p.reached(usage));
-        let mut legacy: Settings = serde_json::from_value(json!({"auto":false,"soft_percent":95,"recent_turns":4,"recall":true,"daily_requests":4})).unwrap();
-        assert!(legacy.validate().is_err());
-        legacy.migrate();
-        assert!(!legacy.auto && legacy.soft_percent == 90 && legacy.recent_turns == 4);
-        for percent in 0..=100 {
-            legacy.soft_percent = percent;
-            assert_eq!(
-                legacy.validate().is_ok(),
-                (50..=90).contains(&percent) && percent % 5 == 0
-            );
-        }
-        assert!(
-            Settings {
-                idle_minutes: 0,
-                ..p.clone()
-            }
-            .validate()
-            .is_err()
-        );
-        assert!(
-            Settings {
-                idle_minutes: u32::MAX,
-                recent_turns: u32::MAX,
-                ..p
-            }
-            .validate()
-            .is_ok()
-        );
-    }
-
-    #[test]
-    fn automatic_tail_preserves_pairs_and_does_not_rearm_on_restart() -> Result<()> {
-        let mut entries = Vec::new();
-        for turn in 0..6 {
-            for kind in ["user", "assistant", "tool"] {
-                entries.push(Entry {
-                    id: entries.len() as i64 + 1,
-                    kind: kind.into(),
-                    text: format!("{turn}").repeat(90),
-                    ..Default::default()
-                });
-            }
-        }
-        let root = context::Initialization {
-            message: json!({"role":"user","content":"root"}),
-            fingerprints: Default::default(),
-        };
-        assert!(new_dialogue(&entries));
-        let make = |recent_turns, budget| {
-            checkpoint(
-                &entries,
-                root.clone(),
-                &[],
-                Boundary::Idle,
-                &Settings {
-                    recent_turns,
-                    ..Default::default()
-                },
-                budget,
-            )
-        };
-        let mut epoch = make(0, 50000)?;
-        assert_eq!(epoch.data["firstKept"], 10);
-        assert_eq!(make(2, 50000)?.data["firstKept"], 13);
-        assert_eq!(make(16, 50000)?.data["firstKept"], 1);
-        assert_eq!(make(0, 600)?.data["firstKept"], 16);
-        epoch.id = 19;
-        let mut projection: Vec<Entry> = serde_json::from_value(json!([epoch]))?;
-        projection.extend_from_slice(&entries[9..]);
-        assert!(!new_dialogue(&projection));
-        projection.push(Entry {
-            id: 20,
-            kind: "wake".into(),
-            ..Default::default()
-        });
-        assert!(!new_dialogue(&projection));
-        projection.push(Entry {
-            id: 21,
-            kind: "user".into(),
-            ..Default::default()
-        });
-        assert!(new_dialogue(&projection));
-        Ok(())
-    }
-
-    #[test]
-    fn estimated_tools_cannot_swallow_the_reported_conversation() {
-        let usage = metrics::ContextMetrics {
-            tools: 1000,
-            used: 420,
-            ..Default::default()
-        };
-        let root = context::Initialization {
-            message: json!({"content":"instructions"}),
-            fingerprints: Default::default(),
-        };
-        let rows = [Entry {
-            kind: "user".into(),
-            text: "hello".repeat(100),
-            ..Default::default()
-        }];
-        let split = parts(&rows, &root, usage);
-        assert!(split[3] > 0);
-        assert_eq!(split.iter().sum::<u64>(), 420);
-    }
-    #[test]
-    fn reject_legacy_extraction_controls() {
-        let cmd = json!({"configure":{"version":"old","consent":true,"settings":{"enabled":true,"daily_requests":1}}});
-        assert!(serde_json::from_value::<Control>(cmd).is_err());
-    }
-    #[test]
-    fn large_results_are_stable_and_recoverable() {
-        let result = Entry {
-            id: 2,
-            kind: "tool".into(),
-            text: "证据".repeat(2500),
-            ..Default::default()
-        };
-        let mut once = vec![result.clone()];
-        excerpts(&mut once);
-        let mut more = vec![
-            result.clone(),
-            Entry {
-                id: 4,
-                ..result.clone()
-            },
-        ];
-        excerpts(&mut more);
-        assert_eq!(more[0].text, once[0].text);
-        assert!(more[1].text.contains("#2"));
-        assert!(evidence(result, 8190).unwrap().ends_with("证据"));
-    }
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
@@ -746,4 +585,165 @@ pub(crate) fn record_usage(
     epoch.data["before"] = json!(before);
     epoch.data["after"] = json!(after);
     before.saturating_sub(after)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn policy_migration_and_deadline() {
+        let p = Settings::default();
+        assert!(p.auto);
+        assert_eq!((p.idle_minutes, p.soft_percent, p.recent_turns), (5, 75, 0));
+        let mut session = Session {
+            updated: 123,
+            state: "idle".into(),
+            ..Default::default()
+        };
+        assert!(!p.idle(&session, 300122));
+        assert!(p.idle(&session, 300123));
+        session.queued = 1;
+        assert!(!p.idle(&session, i64::MAX));
+        let mut usage = metrics::ContextMetrics {
+            window: Some(101),
+            used: 75,
+            ..Default::default()
+        };
+        assert!(!p.reached(usage));
+        usage.used += 1;
+        assert!(p.reached(usage));
+        usage.window = None;
+        assert!(!p.reached(usage));
+        let mut legacy: Settings = serde_json::from_value(json!({"auto":false,"soft_percent":95,"recent_turns":4,"recall":true,"daily_requests":4})).unwrap();
+        assert!(legacy.validate().is_err());
+        legacy.migrate();
+        assert!(!legacy.auto && legacy.soft_percent == 90 && legacy.recent_turns == 4);
+        for percent in 0..=100 {
+            legacy.soft_percent = percent;
+            assert_eq!(
+                legacy.validate().is_ok(),
+                (50..=90).contains(&percent) && percent % 5 == 0
+            );
+        }
+        assert!(
+            Settings {
+                idle_minutes: 0,
+                ..p.clone()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            Settings {
+                idle_minutes: u32::MAX,
+                recent_turns: u32::MAX,
+                ..p
+            }
+            .validate()
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn automatic_tail_preserves_pairs_and_does_not_rearm_on_restart() -> Result<()> {
+        let mut entries = Vec::new();
+        for turn in 0..6 {
+            for kind in ["user", "assistant", "tool"] {
+                entries.push(Entry {
+                    id: entries.len() as i64 + 1,
+                    kind: kind.into(),
+                    text: format!("{turn}").repeat(90),
+                    ..Default::default()
+                });
+            }
+        }
+        let root = context::Initialization {
+            message: json!({"role":"user","content":"root"}),
+            fingerprints: Default::default(),
+        };
+        assert!(new_dialogue(&entries));
+        let make = |recent_turns, budget| {
+            checkpoint(
+                &entries,
+                root.clone(),
+                &[],
+                Boundary::Idle,
+                &Settings {
+                    recent_turns,
+                    ..Default::default()
+                },
+                budget,
+            )
+        };
+        let mut epoch = make(0, 50000)?;
+        assert_eq!(epoch.data["firstKept"], 10);
+        assert_eq!(make(2, 50000)?.data["firstKept"], 13);
+        assert_eq!(make(16, 50000)?.data["firstKept"], 1);
+        assert_eq!(make(0, 600)?.data["firstKept"], 16);
+        epoch.id = 19;
+        let mut projection: Vec<Entry> = serde_json::from_value(json!([epoch]))?;
+        projection.extend_from_slice(&entries[9..]);
+        assert!(!new_dialogue(&projection));
+        projection.push(Entry {
+            id: 20,
+            kind: "wake".into(),
+            ..Default::default()
+        });
+        assert!(!new_dialogue(&projection));
+        projection.push(Entry {
+            id: 21,
+            kind: "user".into(),
+            ..Default::default()
+        });
+        assert!(new_dialogue(&projection));
+        Ok(())
+    }
+
+    #[test]
+    fn estimated_tools_cannot_swallow_the_reported_conversation() {
+        let usage = metrics::ContextMetrics {
+            tools: 1000,
+            used: 420,
+            ..Default::default()
+        };
+        let root = context::Initialization {
+            message: json!({"content":"instructions"}),
+            fingerprints: Default::default(),
+        };
+        let rows = [Entry {
+            kind: "user".into(),
+            text: "hello".repeat(100),
+            ..Default::default()
+        }];
+        let split = parts(&rows, &root, usage);
+        assert!(split[3] > 0);
+        assert_eq!(split.iter().sum::<u64>(), 420);
+    }
+    #[test]
+    fn reject_legacy_extraction_controls() {
+        let cmd = json!({"configure":{"version":"old","consent":true,"settings":{"enabled":true,"daily_requests":1}}});
+        assert!(serde_json::from_value::<Control>(cmd).is_err());
+    }
+    #[test]
+    fn large_results_are_stable_and_recoverable() {
+        let result = Entry {
+            id: 2,
+            kind: "tool".into(),
+            text: "证据".repeat(2500),
+            ..Default::default()
+        };
+        let mut once = vec![result.clone()];
+        excerpts(&mut once);
+        let mut more = vec![
+            result.clone(),
+            Entry {
+                id: 4,
+                ..result.clone()
+            },
+        ];
+        excerpts(&mut more);
+        assert_eq!(more[0].text, once[0].text);
+        assert!(more[1].text.contains("#2"));
+        assert!(evidence(result, 8190).unwrap().ends_with("证据"));
+    }
 }
