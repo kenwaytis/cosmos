@@ -32,6 +32,7 @@ mod model;
 mod skills;
 mod store;
 mod tools;
+pub use tools::file_path;
 pub mod transport;
 
 pub const TEMPLATE: &str = include_str!("../config.example.toml");

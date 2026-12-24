@@ -240,7 +240,9 @@ pub(crate) fn cwd(session: &Session) -> PathBuf {
     path
 }
 
-pub(crate) fn file_path(session: &Session, file: &str) -> PathBuf {
+/// Resolve a file reference using the same working directory as the session tools.
+/// Callers must still check access and whether the target may be opened.
+pub fn file_path(session: &Session, file: &str) -> PathBuf {
     let root = Path::new(&session.path);
     let path = Path::new(file);
     if !session.personal || path.is_absolute() {

@@ -191,10 +191,13 @@ impl Desk {
                     let Some(home) = dirs::home_dir() else { return };
                     home.join(rel)
                 } else {
-                    std::path::Path::new(&session.path).join(path)
+                    cosmos_agent::file_path(session, &path)
                 };
                 if let Some(file) = safe_file(&file) {
-                    cx.open_with_system(&file)
+                    #[cfg(windows)]
+                    cx.open_with_system(shell_path(&file));
+                    #[cfg(not(windows))]
+                    cx.open_with_system(&file);
                 } else {
                     self.error = format!("{}: {}", tr("Cannot open path"), file.display());
                     cx.notify();
@@ -203,6 +206,22 @@ impl Desk {
             None => (),
         }
     }
+}
+// Shell associations often expect ordinary drive paths. Only drop the
+// verbatim prefix when Win32 resolves the shorter spelling to the same file.
+#[cfg(windows)]
+fn shell_path(path: &std::path::Path) -> &std::path::Path {
+    use std::path::{Component, Path, Prefix};
+    if matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::VerbatimDisk(_)))
+        && let Some(short) = path
+            .to_str()
+            .and_then(|s| s.strip_prefix(r"\\?\"))
+            .map(Path::new)
+        && short.canonicalize().is_ok_and(|p| p == path)
+    {
+        return short;
+    }
+    path
 }
 // A system open must not turn a link in model output into a program launch.
 pub(super) fn safe_file(path: &std::path::Path) -> Option<std::path::PathBuf> {
@@ -282,6 +301,50 @@ impl Documents {
 #[cfg(test)]
 mod tests {
     use super::{Document, Target, parse};
+    #[test]
+    fn custom_output_links_use_the_task_workspace() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let mut session = cosmos_agent::Session {
+            personal: true,
+            path: root.to_str().unwrap().into(),
+            ..Default::default()
+        };
+        let rel = "cosmos-icon-studio/nova-orbits/Cosmos-Stellar/Cosmos-Black.png";
+        let png = root.join("workspace").join(rel);
+        std::fs::create_dir_all(png.parent().unwrap())?;
+        std::fs::write(&png, b"test")?;
+        let resolve = |s: &cosmos_agent::Session, raw: &str| {
+            let Target::Path(path) = parse(raw)? else {
+                return None;
+            };
+            super::safe_file(&cosmos_agent::file_path(s, &path))
+        };
+        let real = png.canonicalize()?;
+        assert_eq!(resolve(&session, rel).as_ref(), Some(&real));
+        assert_eq!(
+            resolve(&session, &format!("workspace/{rel}")).as_ref(),
+            Some(&real)
+        );
+        #[cfg(windows)]
+        assert!(
+            !super::shell_path(&real)
+                .to_string_lossy()
+                .starts_with(r"\\?\")
+                && super::shell_path(&real).canonicalize()? == real
+        );
+        std::fs::write(png.with_extension("cmd"), b"")?;
+        assert!(resolve(&session, &rel.replace(".png", ".cmd")).is_none());
+        let legacy = root.join("legacy.zip");
+        std::fs::write(&legacy, b"")?;
+        assert_eq!(
+            resolve(&session, "legacy.zip"),
+            Some(legacy.canonicalize()?)
+        );
+        session.personal = false;
+        assert!(resolve(&session, rel).is_none());
+        Ok(())
+    }
     #[test]
     fn file_destinations_and_protocols() {
         for (url, want) in [
