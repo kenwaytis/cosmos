@@ -24,7 +24,7 @@ rustPlatform.buildRustPackage {
   src = lib.fileset.toSource {
     root = ./.;
     fileset = lib.fileset.unions [
-      ./Cargo.toml ./Cargo.lock ./build.rs ./config.example.toml ./src ./assets
+      ./Cargo.toml ./Cargo.lock ./build.rs ./config.example.toml ./src ./assets ./vendor
       ./tests/bootstrap.rs
     ];
   };

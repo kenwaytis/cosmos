@@ -86,3 +86,8 @@ strip = true
 
 [build-dependencies]
 ring = "0.17"
+
+[patch.crates-io]
+gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
+gpui-pre-apple = { path = "vendor/gpui-pre-apple" }
+gpui-pre-d3d11 = { path = "vendor/gpui-pre-d3d11" }
