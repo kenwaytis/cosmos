@@ -83,14 +83,7 @@ pub(super) fn bubble_style(cx: &App) -> gpui_base::TextViewStyle {
         })
 }
 
-fn wide(text: &str) -> bool {
-    text.contains("```")
-        || text.contains("![")
-        || text.contains("~~~")
-        || text
-            .lines()
-            .any(|line| line.contains('|') && line.contains("---"))
-}
+const USER_WIDTH: f32 = 0.70;
 
 fn side(row: &Row, s: &Snapshot) -> Option<bool> {
     match row.part {
@@ -167,7 +160,7 @@ fn spacing(previous: &Row, current: &Row, s: &Snapshot) -> f32 {
     let a = side(previous, s);
     let b = side(current, s);
     if (a == Some(true)) != (b == Some(true)) {
-        16.
+        40.
     } else if a.is_none() || b.is_none() {
         6.
     } else {
@@ -1006,7 +999,7 @@ impl Desk {
             return body.child(
                 row()
                     .justify_end()
-                    .child(div().w(relative(0.9)).child(self.message_editor(cx))),
+                    .child(div().w(relative(USER_WIDTH)).child(self.message_editor(cx))),
             );
         }
         let image = matches!(&self.timeline.rows[ix].part, Part::Body(range) if range.start == 0)
@@ -1016,11 +1009,7 @@ impl Desk {
         let mut bubble = col()
             .min_w_0()
             .overflow_hidden()
-            .when_else(
-                user && !wide(text),
-                |d| d.max_w(relative(0.84)),
-                |d| d.w_full(),
-            )
+            .when_else(user, |d| d.max_w(relative(USER_WIDTH)), |d| d.w_full())
             .when(user, |d| {
                 d.rounded(px(15.))
                     .px(px(18.))
@@ -1194,7 +1183,7 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
-    use super::{Local, quote, separator, wide};
+    use super::{Local, quote, separator};
     use chrono::TimeZone;
 
     #[test]
@@ -1321,12 +1310,12 @@ mod tests {
             part: Part::Work(vec![]),
         };
         for row in [&reply, &work] {
-            assert_eq!(spacing(&user, row, &s), 16.);
-            assert_eq!(spacing(row, &user, &s), 16.);
+            assert_eq!(spacing(&user, row, &s), 40.);
+            assert_eq!(spacing(row, &user, &s), 40.);
         }
         assert_eq!(spacing(&reply, &reply, &s), 5.);
         assert_eq!(spacing(&work, &reply, &s), 6.);
-        assert!(!super::wide(&"中文".repeat(500)));
+        assert_eq!(spacing(&user, &user, &s), 5.);
     }
 
     #[test]
@@ -1378,11 +1367,8 @@ mod tests {
     }
 
     #[test]
-    fn quote_is_editable_markdown_and_complex_content_can_use_the_full_column() {
+    fn quote_is_editable_markdown() {
         assert_eq!(quote("hi\n!command"), "> hi !command\n\n");
         assert!(quote(&"字".repeat(500)).len() < 200);
-        assert!(wide("a|b\n---|---\nx|y"));
-        assert!(wide("```rs\ncode\n```"));
-        assert!(!wide("hi `code`"));
     }
 }
