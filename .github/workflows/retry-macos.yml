@@ -1,0 +1,56 @@
+name: Retry unassigned macOS runner
+on:
+  workflow_run:
+    workflows: [Rust]
+    types: [completed]
+
+# Never check out or execute code from the triggering workflow.
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - name: Retry only a confirmed runner allocation failure
+        shell: bash
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          run="$repo/actions/runs/$RUN_ID"
+          # A cancelled matrix job can make the overall run fail. Never retry
+          # real test failures, other cancelled jobs or incomplete job lists.
+          jobs=$(gh api "$run/attempts/$ATTEMPT/jobs?per_page=100")
+          job=$(jq -r '
+            select(.total_count == (.jobs | length)) |
+            [.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")] |
+            select(length == 1) | .[0] |
+            select(.name == "native (macos-latest)" and
+                   (.conclusion == "cancelled" or .conclusion == "failure") and
+                   (.runner_id // 0) == 0 and (.runner_name // "") == "" and .steps == []) |
+            .id' <<< "$jobs")
+          if [[ -z "$job" ]]; then
+            echo 'Not an isolated, unassigned macOS job. No retry.'
+            exit 0
+          fi
+          annotations=$(gh api "$repo/check-runs/$job/annotations")
+          if ! jq -e 'any(.[]; .message | contains("was not acquired by Runner"))' <<< "$annotations"; then
+            echo 'No runner allocation error. No retry.'
+            exit 0
+          fi
+          # Someone may already have retried it manually.
+          latest=$(gh api "$run")
+          if jq -e --argjson attempt "$ATTEMPT" '
+            .run_attempt == $attempt and .status == "completed" and .conclusion == "failure"
+          ' <<< "$latest"; then
+            echo "Retrying macOS job $job (attempt $((ATTEMPT + 1)) of 4)."
+            gh api --method POST "$repo/actions/jobs/$job/rerun"
+          fi

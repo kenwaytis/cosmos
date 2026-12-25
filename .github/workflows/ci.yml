@@ -14,7 +14,29 @@ env:
 permissions:
   contents: read
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      duplicate: ${{ steps.tag.outputs.duplicate }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      - id: tag
+        name: Let a simultaneous version tag own the full build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[0].version')
+          ref="refs/tags/v$version"
+          # Compare both lightweight tags and the peeled commit of annotated tags.
+          # If the lookup fails, run CI rather than losing main's checks.
+          if refs=$(git ls-remote --tags origin "$ref" "$ref^{}") &&
+             awk -v sha="$GITHUB_SHA" '$1 == sha { found=1 } END { exit !found }' <<< "$refs"; then
+            echo "duplicate=true" >> "$GITHUB_OUTPUT"
+            echo "The v$version tag at $GITHUB_SHA owns testing and packaging."
+          fi
   native:
+    needs: plan
+    if: needs.plan.outputs.duplicate != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -92,6 +114,8 @@ jobs:
             assets/LICENSE-BLOBATAR
             config.example.toml
   linux-host:
+    needs: plan
+    if: needs.plan.outputs.duplicate != 'true'
     strategy:
       fail-fast: false
       matrix:
