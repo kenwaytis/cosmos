@@ -556,6 +556,7 @@ Install and use the latest stable release on this host? Existing installations a
 Preferred source unavailable|首选来源不可用，请重新检测或选择其他来源|首選來源無法使用，請重新偵測或選擇其他來源|選択したインストールが見つかりません。再検出するか別のものを選択してください
 Remote path copied|已复制远程路径|已複製遠端路徑|リモートパスをコピーしました
 Cannot open path|无法打开路径|無法開啟路徑|パスを開けません
+Discussion mode|讨论模式|討論模式|ディスカッションモード
 Next step|下一步|下一步|次のステップ
 After completion|完成后|完成後|完了後
 Enter sends at next step while running|运行中按 Enter 在下一步发送|執行中按 Enter 在下一步傳送|実行中は Enter で次のステップに送信

@@ -236,6 +236,7 @@ impl Desk {
         let key = (self.host, self.id.clone());
         let branch = self.current().map(|s| s.branch);
         let text = self.editor.read(cx).value();
+        let discussion = self.discussing();
         let images = self.attachments.revision;
         let count = self.attached().len();
         let original = self.files().to_vec();
@@ -257,6 +258,7 @@ impl Desk {
                         || d.id != key.1
                         || d.current().map(|s| s.branch) != branch
                         || d.files() != original
+                        || d.discussing() != discussion
                         || d.attachments.revision != images
                         || d.attached().len() != count
                         || d.sending()

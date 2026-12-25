@@ -2,6 +2,8 @@ use super::sidebars::{Layout, Side};
 use super::*;
 use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 
+const DISCUSSION_HEIGHT: f32 = 36.;
+
 impl Desk {
     // GPUI resolves input actions (including Enter and MoveUp) before key-down
     // listeners. Intercept only registered chords, in this Desk's own window.
@@ -75,6 +77,13 @@ impl Desk {
                 }
             });
             match shortcut {
+                _ if composer
+                    && k.key == "tab"
+                    && !k.modifiers.modified()
+                    && self.current().is_some_and(|s| !s.personal) =>
+                {
+                    Do::ToggleDiscussion
+                }
                 Some(Shortcut::Settings) => Do::Open(Menu::Settings(Page::Cosmos)),
                 Some(Shortcut::Home) if self.menu == Menu::Closed => Do::Home,
                 Some(Shortcut::New) => Do::NewHere,
@@ -488,6 +497,57 @@ impl Desk {
                     .child(self.model_button(s, cx))
                     .child(self.composer_action(s, cx)),
             );
+        // Only the strip takes additional space. Its background extends behind
+        // the existing rounded corners without changing the textarea or toolbar.
+        let input = col()
+            .relative()
+            .w_full()
+            .when(!s.personal && self.discussing(), |d| {
+                let ink = p.status.info;
+                let close = row()
+                    .id("close-discussion")
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(ink.opacity(0.10)))
+                    .child(tr("Dismiss"))
+                    .child(
+                        div()
+                            .border_1()
+                            .border_color(ink.opacity(0.35))
+                            .rounded(px(5.))
+                            .px_1()
+                            .text_size(px(11.))
+                            .child("Tab"),
+                    )
+                    .on_click(
+                        cx.listener(|desk, _, win, cx| desk.act(Do::ToggleDiscussion, win, cx)),
+                    );
+                d.pt(px(DISCUSSION_HEIGHT)).child(
+                    col()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(DISCUSSION_HEIGHT + 22.))
+                        .rounded(px(22.))
+                        .bg(ink.opacity(0.10))
+                        .child(
+                            row()
+                                .h(px(DISCUSSION_HEIGHT))
+                                .pl_4()
+                                .pr_2()
+                                .text_color(ink)
+                                .text_size(px(13.))
+                                .child(tr("Discussion mode"))
+                                .child(grow())
+                                .child(close),
+                        ),
+                )
+            })
+            .child(input);
         area = area.child(input);
         if !blank {
             area = area.child(self.bar.clone());
@@ -1258,7 +1318,14 @@ impl Render for Desk {
                 body = body.child(self.welcome_message(short, cx));
             } else if blank {
                 let size = if compact { 19. } else { 30. };
-                body = body.child(grow().min_h_0()).child(
+                // The welcome page centers the composer between two spacers.
+                // Take the strip's height entirely from the upper spacer.
+                let strip = if self.discussing() {
+                    DISCUSSION_HEIGHT
+                } else {
+                    0.
+                };
+                body = body.child(grow().min_h_0().mt(px(-strip))).child(
                     col()
                         .h(px(brand_height))
                         .min_h_0()

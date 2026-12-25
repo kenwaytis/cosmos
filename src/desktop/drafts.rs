@@ -449,6 +449,7 @@ impl Desk {
                 self.images
                     .insert((n, id.clone()), std::mem::take(&mut d.images));
             }
+            self.discussions.remove(&(n, id.clone()));
             dirty = true;
             if self.host == n && self.id == *id {
                 promote = Some((id.clone(), d.sending));

@@ -88,6 +88,7 @@ enum Do {
     Tree(tree::Action),
     Home,
     ChatTiming,
+    ToggleDiscussion,
     Personal(personal_panel::Action),
     Overview,
     Open(Menu),
@@ -281,6 +282,15 @@ impl DirectoryBrowse {
     }
 }
 
+const DISCUSSION_SUFFIX: &str = "\n\n---\n\n希望我们先经过几轮互动确定这个 problem/feature/fix 如何实现（Ask the questions one at a time. If a question can be answered by exploring the codebase, explore the codebase instead.），然后再开始实施。讨论互动使用 ask_user 工具。";
+
+fn outgoing_text(mut text: String, mode: &str, discussion: bool) -> String {
+    if discussion && mode != "shell" && !text.ends_with(DISCUSSION_SUFFIX) {
+        text.push_str(DISCUSSION_SUFFIX);
+    }
+    text
+}
+
 struct Desk {
     guide_open: bool,
     project_guide: bool,
@@ -331,6 +341,7 @@ struct Desk {
     save_reply: Option<Task<()>>,
     save_draft: Option<Task<()>>,
     drafts: HashMap<(usize, String), String>,
+    discussions: HashSet<(usize, String)>,
     project_pages: view::ProjectPages,
     collapsed: HashSet<(usize, String)>,
     completed_at: Option<(String, std::time::Instant)>,
@@ -594,6 +605,7 @@ impl Desk {
             blanks,
             save_draft: None,
             drafts: HashMap::new(),
+            discussions: HashSet::new(),
             project_pages: Default::default(),
             collapsed: HashSet::new(),
             completed_at: None,
@@ -639,6 +651,9 @@ impl Desk {
             })
             .or_else(|| self.data().sessions.iter().find(|s| s.id == self.id))
     }
+    fn discussing(&self) -> bool {
+        self.discussions.contains(&(self.host, self.id.clone()))
+    }
     fn restore_input(
         &mut self,
         key: (usize, String),
@@ -648,6 +663,20 @@ impl Desk {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Recalled and rejected messages are editable drafts again.
+        let text = if let Some(body) = text.strip_suffix(DISCUSSION_SUFFIX)
+            && !text.starts_with('!')
+            && self.machines[key.0]
+                .data
+                .sessions
+                .iter()
+                .any(|s| s.id == key.1 && !s.personal)
+        {
+            self.discussions.insert(key.clone());
+            body.to_owned()
+        } else {
+            text
+        };
         if !files.is_empty() {
             self.attachments
                 .files
@@ -703,6 +732,7 @@ impl Desk {
         {
             return;
         }
+        let text = outgoing_text(text, mode, self.discussing() && !self.personal());
         if self.blank().is_some() {
             self.start_blank(mode, text, cx);
             cx.notify();
@@ -742,6 +772,7 @@ impl Desk {
             cx.notify();
             return;
         }
+        self.discussions.remove(&(self.host, self.id.clone()));
         self.attachments.files.remove(&(self.host, self.id.clone()));
         if !self.prefs.manual_scroll {
             self.list.set_follow_mode(FollowMode::Tail);
@@ -1069,6 +1100,7 @@ impl Desk {
                             self.save_prefs();
                         }
                         let key = (n, id);
+                        self.discussions.remove(&key);
                         self.drafts.remove(&key);
                         self.images.remove(&key);
                         self.questions.remove(&key);
@@ -1607,6 +1639,16 @@ impl Desk {
                         .update(cx, |e, cx| e.set_placeholder(placeholder, win, cx));
                 }
             }
+            Do::ToggleDiscussion => {
+                if self.sending() || self.current().is_none_or(|s| s.personal) {
+                    return;
+                }
+                let key = (self.host, self.id.clone());
+                if !self.discussions.remove(&key) {
+                    self.discussions.insert(key);
+                }
+                self.editor.update(cx, |i, cx| i.focus(win, cx));
+            }
             Do::ChatTiming => {
                 self.prefs.send_timing = if self.prefs.send_timing == SendTiming::AfterRun {
                     SendTiming::AfterTools
@@ -2061,6 +2103,31 @@ fn main() {
             .detach_and_log_err(cx);
             cx.activate(true);
         });
+}
+
+#[cfg(test)]
+mod discussion_tests {
+    use super::outgoing_text;
+
+    #[test]
+    fn discussion_appends_one_exact_paragraph_to_followups_and_steering() {
+        let expected = "正文
+
+---
+
+希望我们先经过几轮互动确定这个 problem/feature/fix 如何实现（Ask the questions one at a time. If a question can be answered by exploring the codebase, explore the codebase instead.），然后再开始实施。讨论互动使用 ask_user 工具。";
+        for mode in ["follow", "steer"] {
+            let sent = outgoing_text("正文".into(), mode, true);
+            assert_eq!(sent, expected);
+            assert_eq!(outgoing_text(sent, mode, true), expected);
+        }
+    }
+
+    #[test]
+    fn disabled_discussion_and_shell_commands_are_unchanged() {
+        assert_eq!(outgoing_text("正文".into(), "follow", false), "正文");
+        assert_eq!(outgoing_text("pwd".into(), "shell", true), "pwd");
+    }
 }
 
 #[cfg(test)]
