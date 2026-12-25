@@ -1,40 +1,10 @@
-// Fingerprint the shared sources rather than git HEAD (also works in archives,
-// dirty trees and across the native Desktop and static SSH build jobs).
-fn fingerprint(path: &std::path::Path, hash: &mut ring::digest::Context) {
-    if path.is_dir() {
-        let mut entries: Vec<_> = std::fs::read_dir(path)
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .collect();
-        entries.sort();
-        for entry in entries {
-            if !entry.is_symlink() {
-                fingerprint(&entry, hash);
-            }
-        }
-    } else {
-        let bytes = std::fs::read(path).unwrap();
-        let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
-        hash.update(path.to_str().unwrap().replace('\\', "/").as_bytes());
-        hash.update(&[0]);
-        hash.update(text.as_bytes());
-        hash.update(&[0]);
-    }
-}
+#[path = "src/build_id.rs"]
+mod build_id;
+
 fn main() {
-    let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
-    for path in [
-        "src",
-        "Cargo.toml",
-        "Cargo.lock",
-        "build.rs",
-        "config.example.toml",
-    ] {
-        println!("cargo:rerun-if-changed={path}");
-        fingerprint(path.as_ref(), &mut hash);
-    }
-    let digest = hash.finish();
-    let id = u64::from_be_bytes(digest.as_ref()[..8].try_into().unwrap());
+    let id = build_id::host_id(std::path::Path::new("."), |path| {
+        println!("cargo:rerun-if-changed={}", path.display());
+    });
     println!("cargo:rustc-env=COSMOS_BUILD_ID={id:016x}");
     println!("cargo:rerun-if-changed=assets/cosmos.rc");
     println!("cargo:rerun-if-changed=assets/cosmos.ico");

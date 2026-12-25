@@ -794,3 +794,12 @@ fn zip64_large_offset_and_hostile_count() -> Result<()> {
     assert!(run(&mut f, "zip", &select("x")).is_err());
     Ok(())
 }
+
+#[test]
+fn html_keeps_hidden_content_out_across_tokenizer_chunks() {
+    let html = format!(
+        "{}<script>hidden</script><style>hidden</style><p>A&amp;B</p>",
+        " ".repeat(8190)
+    );
+    assert_eq!(first("html", html, Default::default())["text"], "A&B");
+}

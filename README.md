@@ -107,6 +107,10 @@ Use the configured Host name in place of `devbox`. The Host starts on demand; lo
 
 Use current stable Rust (edition 2024) and the lockfile. For contributions, include reproduction steps, OS, Host version and relevant tests. Redact credentials and private transcripts. See [CI dependencies](.github/workflows/ci.yml).
 
+For development, start with `cargo build --locked --bins` so Desktop has a matching `cosmos` Host next to it. After edits confined to `src/desktop/`, run `cargo run --locked --bin cosmos-desktop`. Rebuild both binaries after shared source, dependency or configuration template changes. Local dev builds use incremental compilation; CI does not.
+
+Run `python3 scripts/bench-build.py` to time a clean dev build, a no-op, window title edits and shared source edits. The benchmark checks Host identity and library reuse in a disposable checkout. It requires Git, Python 3 and several GB of temporary space and leaves the working tree's `target` intact.
+
 ```sh
 cargo build --locked --release                      # both binaries
 cargo build --locked --release --no-default-features --bin cosmos  # host only
@@ -137,7 +141,7 @@ With PowerShell 7.4+ and Inno Setup 6, run `./scripts/package.ps1 -Iscc 'C:\Prog
 ### Releasing
 
 1. Set the Cargo package version (`X.Y.Z`, `X.Y.Z-alpha.N`, `X.Y.Z-beta.N` or `X.Y.Z-rc.N`), refresh `Cargo.lock`, verify stable asset names and replace `RELEASE.md` with user notes. Its first `# Heading` supplies the release subtitle. Windows string resources keep SemVer; numeric PE revisions are N, 20000+N, 40000+N and 65535 for alpha, beta, RC and stable respectively (0 ≤ N < 20000).
-2. Push main and verify the CI matrix and package checks. Preview metadata with `bash scripts/release.sh <version> --check`. Push the **matching** `v<version>` tag only after acceptance. CI validates the builds, assembles six packages plus a common checksum manifest and creates a single release. Prereleases publish automatically with Latest disabled; stable builds retain the draft review step unless the exact approved tag is explicitly marked for publication in `scripts/release.sh`.
+2. Push main and verify the native and static Host CI matrix. Branch and PR checks do not package releases. Preview metadata with `bash scripts/release.sh <version> --check`. Push the **matching** `v<version>` tag only after acceptance. Tag CI validates the builds and installers, assembles six packages plus a common checksum manifest and creates a single release. Prereleases publish automatically with Latest disabled; stable builds retain the draft review step unless the exact approved tag is explicitly marked for publication in `scripts/release.sh`.
 3. Verify the public downloads, checksums, Latest and SSH bootstrap. Never replace a published asset or move its tag; increment the version for corrections.
 
 </details>

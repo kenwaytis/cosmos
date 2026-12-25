@@ -7,6 +7,8 @@ use std::{fs, path::PathBuf};
 pub mod ask;
 pub mod attachments;
 mod auth;
+#[cfg(test)]
+mod build_id;
 pub use auth::quota;
 mod chat;
 pub use chat::chat_messages;

@@ -2,23 +2,25 @@ use super::*;
 use html5ever::tokenizer::{
     BufferQueue, StartTag, Token, TokenSink, TokenSinkResult, Tokenizer, states::RawKind,
 };
+use std::cell::{Cell, RefCell};
 #[derive(Default)]
 struct Visible {
-    tags: bool,
-    hidden: bool,
-    text: String,
+    tags: Cell<bool>,
+    hidden: Cell<bool>,
+    text: RefCell<String>,
 }
 impl TokenSink for Visible {
     type Handle = ();
-    fn process_token(&mut self, t: Token, _: u64) -> TokenSinkResult<()> {
+    fn process_token(&self, t: Token, _: u64) -> TokenSinkResult<()> {
         match t {
             Token::TagToken(tag) => {
-                self.tags = true;
-                match tag.name.as_ref() {
+                self.tags.set(true);
+                let name: &str = tag.name.as_ref();
+                match name {
                     "script" | "style" => {
-                        self.hidden = tag.kind == StartTag;
-                        if self.hidden {
-                            return TokenSinkResult::RawData(if tag.name.as_ref() == "script" {
+                        self.hidden.set(tag.kind == StartTag);
+                        if self.hidden.get() {
+                            return TokenSinkResult::RawData(if name == "script" {
                                 RawKind::ScriptData
                             } else {
                                 RawKind::Rawtext
@@ -26,12 +28,12 @@ impl TokenSink for Visible {
                         }
                     }
                     "p" | "br" | "div" | "li" | "tr" | "title" | "h1" | "h2" | "h3" | "h4"
-                    | "h5" | "h6" | "section" => self.text.push('\n'),
-                    "td" | "th" => self.text.push('\t'),
+                    | "h5" | "h6" | "section" => self.text.borrow_mut().push('\n'),
+                    "td" | "th" => self.text.borrow_mut().push('\t'),
                     _ => {}
                 }
             }
-            Token::CharacterTokens(v) if !self.hidden => self.text.push_str(&v),
+            Token::CharacterTokens(v) if !self.hidden.get() => self.text.borrow_mut().push_str(&v),
             _ => {}
         }
         TokenSinkResult::Continue
@@ -53,23 +55,24 @@ pub(super) fn html(text: &str, meta: Value, o: &mut Out) -> Result<()> {
             "Excessive HTML tag"
         );
     }
-    let mut tokenizer = Tokenizer::new(Visible::default(), Default::default());
-    let mut input = BufferQueue::default();
+    let tokenizer = Tokenizer::new(Visible::default(), Default::default());
+    let input = BufferQueue::default();
     let mut rest = text;
     while !rest.is_empty() {
         o.check()?;
         let n = rest.floor_char_boundary(rest.len().min(8192));
         input.push_back(rest[..n].into());
-        let _ = tokenizer.feed(&mut input);
+        let _ = tokenizer.feed(&input);
         rest = &rest[n..]
     }
     o.check()?;
     tokenizer.end();
     o.check()?;
-    ensure!(tokenizer.sink.tags, "Missing HTML markup");
+    ensure!(tokenizer.sink.tags.get(), "Missing HTML markup");
     for (i, line) in tokenizer
         .sink
         .text
+        .into_inner()
         .lines()
         .map(str::trim)
         .filter(|s| !s.is_empty())

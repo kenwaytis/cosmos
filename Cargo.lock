@@ -1301,7 +1301,7 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "htmd",
- "html5ever 0.27.0",
+ "html5ever 0.40.1",
  "image",
  "interprocess",
  "libc",

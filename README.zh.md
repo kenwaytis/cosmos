@@ -107,6 +107,10 @@ cosmos -H devbox remote --json
 
 使用最新稳定 Rust（2024 edition）和锁文件。贡献时请附复现步骤、操作系统、Host 版本和相关测试，移除凭据和私人对话。参见 [CI 依赖](.github/workflows/ci.yml)。
 
+日常开发先运行 `cargo build --locked --bins`，让 Desktop 与同目录的 `cosmos` Host 保持一致。只改 `src/desktop/` 后，用 `cargo run --locked --bin cosmos-desktop` 即可。修改共享源码、依赖或配置模板后，请重新构建两个程序。开发构建默认启用增量编译，CI 关闭增量编译；只有推送匹配版本的 `vX.Y.Z`（含预发布）标签才制作发行包。
+
+用 `python3 scripts/bench-build.py` 测量开发编译时间。脚本在临时副本中依次执行首次构建、无改动构建、修改窗口标题和修改共享源码，检查 Host 构建标识及共享库复用情况。需要 Git、Python 3 和数 GB 临时空间，不会清理本地 `target`。
+
 ```sh
 cargo build --locked --release                      # both binaries
 cargo build --locked --release --no-default-features --bin cosmos  # host only

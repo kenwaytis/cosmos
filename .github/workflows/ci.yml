@@ -1,5 +1,16 @@
 name: Rust
-on: [push, pull_request]
+on:
+  push:
+    branches: ['**']
+    tags: ['v[0-9]*.[0-9]*.[0-9]*']
+  pull_request:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+env:
+  CARGO_INCREMENTAL: "0"
+  CI_RUST_VERSION: '1.101.0'
+  RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted }}
 permissions:
   contents: read
 jobs:
@@ -11,8 +22,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.CI_RUST_VERSION }}
           components: clippy, rustfmt
       - if: runner.os == 'Linux'
         run: |
@@ -25,7 +37,9 @@ jobs:
           # Attachment reads reject symlink ancestors; Host socket paths must also fit sockaddr_un.
           fixture_tmp=$(mktemp -d /private/tmp/cosmos.XXXXXXXX)
           echo "TMPDIR=$fixture_tmp" >> "$GITHUB_ENV"
-      - run: cargo fmt --all -- --check
+      - if: runner.os == 'Linux'
+        run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked --no-default-features
       - run: cargo test --locked --bin cosmos-desktop --test desktop_update
       - name: Exercise native GPUI windows on an interactive Windows desktop
@@ -40,23 +54,23 @@ jobs:
           cargo test --locked --bin cosmos-desktop native_windows_keep -- --ignored --test-threads=1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked --bin cosmos-desktop native_scroll_into_long_answer -- --ignored --test-threads=1
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo build --locked --release
-      - if: runner.os == 'Windows'
+      - if: env.RELEASE_TAG == 'true'
+        run: cargo build --locked --release
+      - if: env.RELEASE_TAG == 'true' && runner.os == 'Windows'
         shell: pwsh
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (!(Test-Path $iscc)) { choco install innosetup --yes --no-progress }
           ./scripts/package.ps1 -Iscc $iscc
           ./tests/windows_shortcuts.ps1
-      - if: runner.os == 'Linux'
+      - if: env.RELEASE_TAG == 'true' && runner.os == 'Linux'
         run: |
           test "$(uname -m)" = x86_64
           mkdir -p target/dist
           tar czf target/dist/cosmos-linux-x86_64-gnu.tar.gz assets/cosmos.png assets/cosmos.svg assets/brand/[0-9]*.png \
             -C scripts install.sh io.github.kenwaytis.Cosmos.desktop -C .. LICENSE docs/LICENSE-LUCIDE assets/LICENSE-BLOBATAR README.md RELEASE.md docs/runtime.md config.example.toml -C target/release cosmos cosmos-desktop
           bash tests/linux_desktop.sh target/dist/cosmos-linux-x86_64-gnu.tar.gz
-      - if: runner.os == 'macOS'
+      - if: env.RELEASE_TAG == 'true' && runner.os == 'macOS'
         run: |
           test "$(uname -m)" = arm64
           version=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[0].version')
@@ -64,6 +78,7 @@ jobs:
           mkdir -p target/dist
           tar czf target/dist/cosmos-macos-arm64.tar.gz assets/cosmos.png LICENSE docs/LICENSE-LUCIDE assets/LICENSE-BLOBATAR README.md RELEASE.md docs/runtime.md config.example.toml -C target/release cosmos cosmos-desktop
       - uses: actions/upload-artifact@v4
+        if: env.RELEASE_TAG == 'true'
         with:
           name: cosmos-${{ matrix.os }}
           path: |
@@ -90,24 +105,29 @@ jobs:
       TARGET: ${{ matrix.arch }}-unknown-linux-musl
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.CI_RUST_VERSION }}
           targets: ${{ env.TARGET }}
       - run: sudo apt-get update && sudo apt-get install -y musl-tools
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ env.TARGET }}
-      - name: Build and exercise the packaged Host on its native architecture
+      - name: Build and exercise the static Host on its native architecture
         env:
           TARGET_CC: musl-gcc
         run: |
           test "$(uname -m)" = '${{ matrix.arch }}'
           cargo build --locked --release --no-default-features --bin cosmos --target "$TARGET"
           version=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[0].version')
-          archive=cosmos-linux-${{ matrix.arch }}-musl.tar.gz
-          tar czf "$archive" assets/cosmos.png LICENSE docs/architecture.md docs/guide.zh.md docs/runtime.md config.example.toml -C "target/$TARGET/release" cosmos
           mkdir smoke
-          tar xzf "$archive" -C smoke
+          if [[ $RELEASE_TAG == true ]]; then
+            archive=cosmos-linux-${{ matrix.arch }}-musl.tar.gz
+            tar czf "$archive" assets/cosmos.png LICENSE docs/architecture.md docs/guide.zh.md docs/runtime.md config.example.toml -C "target/$TARGET/release" cosmos
+            tar xzf "$archive" -C smoke
+          else
+            cp "target/$TARGET/release/cosmos" smoke/
+          fi
           # A working binary on Ubuntu can still require an absent FHS loader on NixOS.
           readelf -lW smoke/cosmos > program-headers.txt
           readelf -dW smoke/cosmos > dynamic.txt
@@ -129,13 +149,14 @@ jobs:
           git fetch --no-tags --depth=1 origin ddcbf0b04743da2e764c19761c15ca622e80547a
           bash tests/ssh_loopback.sh
       - uses: actions/upload-artifact@v4
+        if: env.RELEASE_TAG == 'true'
         with:
           name: host-${{ matrix.arch }}
           path: cosmos-linux-*.tar.gz
           if-no-files-found: error
   release:
     needs: [native, linux-host]
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -162,7 +183,6 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
           bash scripts/release.sh "$version" --check
       - name: Create one release for the verified tag
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/release.sh "$VERSION" --publish
