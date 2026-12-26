@@ -10,7 +10,7 @@ Cosmos is an open-source, local-first AI coding workspace built with Rust and GP
 
 > Why does Atlas pass locally but fail in CI? Have one agent trace the test command and another check the environment. Show me where they diverge. No edits yet.
 
-![Cosmos Agent in the sidebar and three completed Cell subagents grouped inside a project review](docs/subagents/dark-group.png)
+![Cosmos in the light theme with three parallel Cell tasks, a CI diagnosis and the Git sidebar](docs/readme/workspace.png)
 
 ## One conversation across projects
 
@@ -37,7 +37,7 @@ CLI ────────────┤
 
 Suppose the agent found a version mismatch and suggested upgrading CI. You want to see what pinning the local dependency would look like instead. Press **Ctrl/⌘ + T**, preview the tool result that revealed the mismatch and branch there. Both answers stay in the same session.
 
-![Conversation tree with the active path in orange and the selected node open for preview on the right](docs/conversation-tree.png)
+![Conversation tree with four paths, the active path in purple and a preview of the selected reply](docs/readme/tree.png)
 
 - **Edit without erasing.** Resend an earlier message with its attachments intact. The original question and everything that followed remain on the other branch.
 - **Keep the evidence.** Each session is an append-only [JSONL journal](src/store.rs) at `COSMOS_HOME/sessions/v2/<id>.jsonl`. Inspect it with your own tools, search across branches or export the active path as Markdown.
