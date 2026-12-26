@@ -293,12 +293,12 @@ impl Desk {
                         cx,
                     )),
             );
-        let layer = row().absolute().inset_0().occlude().justify_center().child(
-            click("agent-dismiss", Do::Open(Menu::Closed), cx)
-                .absolute()
-                .inset_0()
-                .cursor_default(),
-        );
+        let layer = row()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .justify_center()
+            .child(dismiss_layer("agent-dismiss", Do::Open(Menu::Closed), cx));
         if current.is_some() && !self.personal() {
             layer.child(popup.child(card)).into_any_element()
         } else {

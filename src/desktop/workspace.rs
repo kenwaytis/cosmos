@@ -292,12 +292,11 @@ impl Desk {
             .absolute()
             .inset_0()
             .occlude()
-            .child(
-                click("dismiss-projects", Do::Open(Menu::Closed), cx)
-                    .absolute()
-                    .inset_0()
-                    .cursor_default(),
-            )
+            .child(dismiss_layer(
+                "dismiss-projects",
+                Do::Open(Menu::Closed),
+                cx,
+            ))
             .child(
                 anchored()
                     .anchor(Anchor::TopLeft)
