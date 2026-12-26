@@ -43,6 +43,13 @@ Suppose the agent found a version mismatch and suggested upgrading CI. You want 
 - **Keep the evidence.** Each session is an append-only [JSONL journal](src/store.rs) at `COSMOS_HOME/sessions/v2/<id>.jsonl`. Inspect it with your own tools, search across branches or export the active path as Markdown.
 - **Know what moves.** Switching branches changes the agent’s context. It never replays commands or rolls back files. Use Git worktrees for independent edits.
 
+## Files and Git beside the conversation
+
+When the agent suggests a fix, keep its explanation in view and open the right sidebar of a **local project**.
+
+- **File explorer** — Browse the project tree, copy an absolute path or double-click a file to open it in your default app.
+- **Git** — Check the current branch, changed files and commit graph. Stage or unstage files individually, then commit the full staged set, including anything staged outside Cosmos.
+
 ## Inside Cell
 
 ### A Pi-style core you can read
