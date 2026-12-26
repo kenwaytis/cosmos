@@ -1,18 +1,78 @@
-<img src="assets/cosmos.png" width="80" height="80" alt="Cosmos">
+<p align="center"><img src="assets/cosmos.png" width="80" height="80" alt="Cosmos"></p>
 
 # Cosmos
 
-**Cosmos is a personal agent that can take on engineering work.** Tell Cosmos what you want before picking a repository or opening a coding session. It can delegate to your existing **Codex, Claude Code or Pi** installation, or use **Cell**, the built-in coding agent, and bring the result back to the same chat.
+**One personal agent. A conversation you can branch. Work that keeps running when you close the window.**
 
-[Download stable](#download) · [Quick start](#quick-start) · [CLI](#cli) · [中文](README.zh.md)
+Cosmos is an open-source, local-first AI coding workspace built with Rust and GPUI. Talk to **Cosmos Agent** across projects. Let it delegate to **Codex, Claude Code, Pi** or **Cell**, the built-in coding agent. Follow the work from the native desktop or CLI, on your machine or over SSH.
 
-> I’m new to the Atlas project. Ask a coding agent to inspect it read-only. How do I start it locally? Show me the files that explain each step. Don’t install anything, start services or edit files.
+[Download](#download) · [Quick start](#quick-start) · [Host architecture](#host-first) · [Inside Cell](#inside-cell) · [CLI](#cli) · [Build](#build) · [简体中文](README.zh.md)
 
-**One Personal Agent, multiple project sessions.** Follow a delegation to inspect commands and files, then return to your Personal Agent. The Host runs alongside the checkout, locally or over SSH. Close the desktop window and follow the same session from the CLI. No cloud coordinator or repository sync required.
+> Why does Atlas pass locally but fail in CI? Have one agent trace the test command and another check the environment. Show me where they diverge. No edits yet.
 
-![Cosmos conversation tree](docs/conversation-tree.png)
+![Cosmos Agent in the sidebar and three completed Cell subagents grouped inside a project review](docs/subagents/dark-group.png)
 
-**Parallel work in Cell.** Ask Cosmos or a coding session to split a review between read-only explorers. Open the group in the conversation to inspect tools or stop one task; Esc returns to your draft. These tasks stay on the parent Host and never become sidebar sessions. Only the personal agent can delegate lasting sessions through model tools. [Settings and roles](docs/runtime.md#子智能体设置sub-agents) · [Group](docs/subagents/dark-group.png) · [Trace](docs/subagents/tools.png)
+## One conversation across projects
+
+**Cosmos Agent stays with you.** Start with a question, even before picking a repository. Cosmos can open a project session, bring the answer back and follow up in that same session. Click a delegation to see the commands behind the answer. Click the Cosmos avatar to come back.
+
+**Memory is Markdown.** Tell Cosmos, “For CI failures, always show me the failing command first.” You can inspect and correct what it remembers in `USER.md`, `MEMORY.md` and project notes under `COSMOS_HOME/personal/`. It can also [look up the original conversation](docs/history.md). No separate model runs in the background to extract [memories](docs/recollection.md).
+
+## Host first
+
+**A session belongs to the machine running your code, not the window you opened it in.** Start a review on a dev box from Desktop, close the window and run `cosmos -H devbox watch SESSION_ID` from a terminal later. As long as the remote Host keeps running, you can rejoin the same live session, tool history and all.
+
+```text
+Desktop (GPUI) ─┬─ local IPC ─── Local Host  ── checkout A
+CLI ────────────┤
+                └─ SSH ───────── Remote Host ── checkout B
+```
+
+- **Two clients, one session.** Desktop and the CLI share the Host’s queue, tool execution and JSONL history. Independent sessions run concurrently. Each session processes its own queue in order. Reconnecting never replays commands.
+- **Run beside the checkout.** Clients use local IPC or SSH. Credentials stay on their respective Hosts. No repository sync, extra TCP port for Host control or cloud coordinator required.
+
+[Architecture](docs/architecture.md) · [Transport code](src/transport.rs) · [Connect over SSH](#ssh)
+
+## Branch at the moment you changed your mind
+
+Suppose the agent found a version mismatch and suggested upgrading CI. You want to see what pinning the local dependency would look like instead. Press **Ctrl/⌘ + T**, preview the tool result that revealed the mismatch and branch there. Both answers stay in the same session.
+
+![Conversation tree with the active path in orange and the selected node open for preview on the right](docs/conversation-tree.png)
+
+- **Edit without erasing.** Resend an earlier message with its attachments intact. The original question and everything that followed remain on the other branch.
+- **Keep the evidence.** Each session is an append-only [JSONL journal](src/store.rs) at `COSMOS_HOME/sessions/v2/<id>.jsonl`. Inspect it with your own tools, search across branches or export the active path as Markdown.
+- **Know what moves.** Switching branches changes the agent’s context. It never replays commands or rolls back files. Use Git worktrees for independent edits.
+
+## Inside Cell
+
+### A Pi-style core you can read
+
+Start with the [coding prompt](src/context.rs) and [tool definitions](src/tools.rs). The everyday loop centers on `read`, `edit`, `write` and `shell`. The prompt identifies the host, shell and working directory. Project instructions come from `AGENTS.md`; [skills and extensions](docs/extensions.md) add project-specific behavior.
+
+### Append-only context for prompt caching
+
+Changing a timestamp at the top of a prompt can invalidate everything after it. Cell records initialization once, leaves the clock out and appends changes to instructions and skills. On a straight run, the next request can reuse the previous input as its prefix.
+
+In the [offline replay test](src/metrics/prefix.rs), **all 25 append steps retained 100% of the previous prefix** across five request formats, including a memory update and a tool result. That measures what Cell preserves. [Cache diagnostics](docs/prefix.md) separately report what the provider actually served from cache. Switching models, branching or compacting can break the match.
+
+### Parallel help without a sidebar full of agents
+
+Cell groups temporary subagents under the turn that started them. Use an **explorer** to inspect code read-only, a **worker** for a scoped change or **default** for general work. Open a [tool trace](docs/subagents/tools.png), stop one task or press **Esc** to return to your draft. The group stays on its parent Host. [External agents](docs/native-subagents.md) keep their own tools and permissions.
+
+### Native UI, small incremental updates
+
+The desktop renders with **GPUI**. Press **Tab** in a coding session to discuss an approach for just the next message. Expand a tool call when you need the details, or collapse the timeline and keep failures and branch points visible. [Browse themes](docs/themes/gallery.png).
+
+The Rust Host can run [without a graphical stack](#build). As a reply streams, it can send just the new text. In a [local sync benchmark](docs/sync-performance.md) with 1,000 sessions and a 100 KiB reply, incremental updates cut serialized traffic from **30.6 MB to 141 KB** compared with full snapshots. The test measures reply updates, excluding initial sync and rendering.
+
+## Quick start
+
+> **Use a trusted checkout and a non-privileged account.** Asking for “no edits” is not a sandbox. Agents and extensions can run commands and change files without confirmation.
+
+1. [Download Desktop](#download). Run Windows Setup or extract the archive, keep both binaries together and launch `cosmos-desktop`.
+2. Open **Settings → Model center → Channels & models → Connect provider**. Add a model on the local Host. Enter credentials in Settings, never in chat.
+3. Select **Cosmos Agent** and try the CI question above with your own project name or absolute path. For a first run without a known failure, ask: *“How do I run this project’s tests exactly as CI does? Cite the workflow and scripts without running them.”*
+4. Open the delegation to check the evidence. To work directly instead, click **+** next to a repository.
 
 ## Download
 
@@ -28,63 +88,52 @@
 
 Packages are unsigned. Compare `sha256sum` (Linux), `shasum -a 256` (macOS) or `Get-FileHash` (PowerShell) output with [SHA256SUMS](https://github.com/kenwaytis/cosmos/releases/latest/download/SHA256SUMS) before installing. On Linux, Desktop needs Vulkan and X11 or Wayland.
 
-### Linux desktop installation
+<details>
+<summary>Linux desktop installation and removal</summary>
 
 Extract the **x86-64 GNU** archive and run `bash install.sh` inside it. Launch **Cosmos** from the applications menu. The installer puts both binaries in `~/.local/lib/io.github.kenwaytis.Cosmos/` and installs the launcher and hicolor icons under `$XDG_DATA_HOME` (default `~/.local/share`). It leaves your CLI on `PATH` alone. You can still run `./cosmos-desktop` directly from the archive directory.
 
 Finish work and close Desktop before reinstalling. Run the same command from a newer archive to refresh binaries and icons, or `bash install.sh uninstall` to remove the installation without deleting your data. In-app updates replace the binary pair, not the launcher. For a shared installation use `sudo bash install.sh --system` under `/usr/local` (remove with `sudo bash install.sh --system uninstall`); upgrade it with the installer. Use one scope only. Check old custom launchers and re-pin Cosmos if needed.
 
-## Quick start
-
-> **Use a trusted project and a non-privileged account.** “Read-only” is an instruction, not a sandbox. Agents and extensions can read and write files and run commands without confirmation. Use OS-level restrictions if you need enforced isolation.
-
-1. **Open Cosmos.** Run Windows Setup or extract a desktop archive. Keep both executables together and launch `cosmos-desktop` (`cosmos-desktop.exe` on Windows). New profiles open your conversation with **Cosmos**. Subsequent launches resume the last session by default.
-2. **Connect a chat model.** Set up a local Host provider in **Settings → Model center → Channels & models → Connect provider**. Enter credentials there, never in chat. Check the model before sending. API usage is billed separately from subscriptions. [Account options](#models-and-accounts)
-3. **Send the request above.** Replace Atlas with your project name. If it’s unknown or ambiguous, give the Host and absolute path. Review any directory search or registration request in chat. You don’t need to grant full directory access.
-4. **Check the answer.** Look for prerequisites, a startup command and evidence such as a README section or package script. If they disagree, ask *“Which command does CI actually use? Cite the workflow file, without running it.”* Open the delegation event to inspect the project session, or track tasks under **Cosmos → Activity** on the right.
-
-**Return to Cosmos or work directly?** Select the avatar card in the sidebar to resume your one conversation with the Personal Agent. Use **+** on a repository to start a project session.
+</details>
 
 ## Models and accounts
 
-Each Host authenticates independently. The model answering your chat and the agent doing project work can differ. Check **Settings → Agent management** on the destination Host and set its delegation policy separately.
+The chat model and the coding agent can differ. Each Host has its own credentials and delegation policy under **Settings → Agent management**.
 
-- **Cell:** use DeepSeek, OpenAI Responses, Anthropic Messages or a compatible Chat Completions endpoint, including local servers. Enter a base URL and fetch the catalog or add an exact model ID. See [config.example.toml](config.example.toml) for protocols and environment variables. `cosmos init` shows the config path; `cosmos reload` rereads it.
-- **ChatGPT subscription:** **Continue with OpenAI** is experimental and separate from OpenAI API billing. Availability depends on your account. Live renewal, revocation and plan limits are [not fully verified](docs/verification.md#native-conversation-timeline).
-- **External coding agents:** Codex, Claude Code and Pi use their own CLI credentials, permissions and quotas. `cosmos agents` probes executables, not account access. Only configure trusted binaries. [Installation and adapter limits](docs/runtime.md)
+| Runtime | Connection |
+| --- | --- |
+| Cell | DeepSeek, OpenAI Responses, Anthropic Messages or compatible Chat Completions servers, including local endpoints. See [example configuration](config.example.toml). |
+| Codex, Claude Code, Pi | Use the installed CLI’s credentials, permissions and quotas. `cosmos agents` checks executables, not sign-in. [Adapter guide](docs/runtime.md) |
+| ChatGPT subscription | **Continue with OpenAI** is experimental and separate from API billing. [Verification limits](docs/verification.md) |
 
 ## CLI
 
-**No API key required for this check.** Put the directory containing `cosmos` on `PATH` and run in a trusted checkout. Replace `SESSION_ID` with the ID from `new`. Expect `hello` in the session history. This tests the Host and shell, not model access.
+**Try the Host without an API key.** Put `cosmos` on `PATH` and run these commands from a trusted checkout. Replace `SESSION_ID` with the ID printed by `new`. Look for `hello` in the history.
 
 ```sh
-cosmos --version
 cosmos new .
 cosmos shell SESSION_ID 'echo hello'
 cosmos watch SESSION_ID
 ```
 
-**With a configured model**, start the same personal workflow from a terminal. For scripts, `models --json` lists routes and `show SESSION_ID --json` exposes session state and metrics. Use `ls` to find the project session ID.
+**With a model configured**, delegate from the terminal. Replace Atlas with your project, then use `ls` to find its session ID.
 
 ```sh
 cosmos models --json
-cosmos run --personal 'Delegate a read-only review of Atlas. Cite files for each startup step. No installs, services or edits.'
+cosmos run --personal 'Ask a coding agent how Atlas runs tests in CI. Cite files. No edits or test runs.'
 cosmos ls
 cosmos show SESSION_ID --json
 cosmos tree SESSION_ID
 cosmos export SESSION_ID > transcript.md
 ```
 
-Each session has an append-only JSONL journal. Branching or moving Head changes conversation context, **not** the working directory. [Conversation tree](docs/conversation-tree.png) · [Session metrics](docs/architecture.md#session-metrics) · [Runtime and peer authorization](docs/runtime.md#通信与授权)
+**Explore a different answer.** Pick a node number from `tree` in an idle Cell session. `preview` leaves the active path alone; `branch` switches paths and sends a new message.
 
-## Privacy and limits
-
-Cosmos fits trusted local and SSH development. It does not isolate untrusted code or provide a multi-tenant execution service.
-
-- **Trust every configured Host.** Personal chat can read public project histories and tool results and delegate across all configured SSH Hosts, including existing entries. Directory approvals are separate from shell and Git permissions. Ordinary project sessions do not gain reverse access to personal chat through delegation.
-- **Local storage does not mean offline.** Prompts, files and tool results can be stored in plain text on the Host and sent to providers. Switching providers may share earlier context. Start a fresh session to avoid carrying it over. Desktop loads public images directly, exposing your IP and the URL to the image server.
-- **Check costs.** Automatic titles can send the first message separately. Delegated follow-ups can incur charges even with Desktop closed. With a DeepSeek key, Cell sends search queries and fetch URLs to DeepSeek for separate billing, regardless of model. If the key is missing, rejected, out of credit or rate-limited, searches go to Exa’s free, rate-limited MCP service; the project host fetches public pages directly and converts HTML to Markdown.
-- **The personal workspace is local.** Cosmos uses [memory and personality files](docs/recollection.md) and a `workspace/` directory under `COSMOS_HOME/personal/`. The agent can consult earlier messages and maintain notes during a conversation. There is no background model extracting memories. Shell commands run as your local user.
+```sh
+cosmos preview SESSION_ID 7
+cosmos branch SESSION_ID 7 'What if we pin the local dependency instead?'
+```
 
 ## SSH
 
@@ -97,15 +146,31 @@ cosmos -H devbox remote --json
 
 Use the configured Host name in place of `devbox`. The Host starts on demand; logout policies can stop it. [Deployment](docs/architecture.md#deployment) · [SSH session](docs/ssh-session.png)
 
+## Privacy and limits
+
+- **Trust every Host.** Cosmos Agent can inspect public project histories and tool results and delegate across configured SSH Hosts. Project sessions do not automatically inherit personal memory. Directory approvals do not restrict shell or Git access.
+- **Local storage is not offline execution.** Plaintext journals may contain prompts, files and tool output. Providers can receive earlier context when you switch models. Start a fresh session to avoid sharing it. Desktop loads public images directly, revealing your IP to the image server.
+- **Check costs and data flows.** Titles and delegated follow-ups can incur charges even with Desktop closed. With a DeepSeek key, Cell sends searches and fetch URLs to DeepSeek for separate billing regardless of model. If the key is missing, rejected, out of credit or rate-limited, searches use Exa’s free, rate-limited MCP service and the Host fetches public pages directly.
+
+<details>
+<summary>Updates, remote Hosts and compatibility</summary>
+
 **Upgrades:** Desktop checks GitHub at startup and hourly by default. **Settings → Updates** shows the actual running Host. Updating Desktop does not replace SSH daemons. Remote updates default to automatic when idle; ask-first and manual policies are available. Drain tasks, save drafts and back up each profile and external agent store before upgrading. **Pre-0.4.0 data is incompatible** with protocol v4 / log v2 and is not migrated. Follow [recovery instructions](RELEASE.md) before replacing binaries.
 
-## Documentation
-
-[中文使用指南](docs/guide.zh.md) · [Architecture](docs/architecture.md) · [Extensions and skills](docs/extensions.md) · [Context checkpoints](docs/epochs.md) · [Usage and caching](docs/prefix.md) · [Themes](docs/themes.md) · [Gallery](docs/themes/gallery.png)
+</details>
 
 ## Build
 
-Use current stable Rust (edition 2024) and the lockfile. For contributions, include reproduction steps, OS, Host version and relevant tests. Redact credentials and private transcripts. See [CI dependencies](.github/workflows/ci.yml).
+Use stable Rust (edition 2024) and the checked-in lockfile. See [CI](.github/workflows/ci.yml) for native dependencies.
+
+```sh
+cargo build --locked --bins                                     # Desktop + matching Host
+cargo build --locked --release --no-default-features --bin cosmos # headless CLI + Host
+cargo test --locked
+```
+
+<details>
+<summary>Development workflow and platform requirements</summary>
 
 For development, start with `cargo build --locked --bins` so Desktop has a matching `cosmos` Host next to it. After edits confined to `src/desktop/`, run `cargo run --locked --bin cosmos-desktop`. Rebuild both binaries after shared source, dependency or configuration template changes. Local dev builds use incremental compilation; CI does not.
 
@@ -122,6 +187,8 @@ cargo clippy --locked --all-targets -- -D warnings
 - Windows: C/C++ build tools and a Windows SDK including `fxc.exe`. If SDK autodetection fails set `GPUI_FXC_PATH` to its full path. The tested Windows toolchain was x86_64 GNU/MinGW with SDK 10.0.26100.0. PowerShell 7 is preferred; Windows PowerShell is the fallback.
 - Linux desktop: install the development packages listed in [CI](.github/workflows/ci.yml); provide a Vulkan-capable driver and X11 or Wayland. A headless host needs no graphical stack.
 - macOS: Xcode command line tools and the macOS SDK. CI is provided but not evidence of a passing native build.
+
+</details>
 
 <details>
 <summary>Maintainers: packaging and release checks</summary>
@@ -146,9 +213,15 @@ With PowerShell 7.4+ and Inno Setup 6, run `./scripts/package.ps1 -Iscc 'C:\Prog
 
 </details>
 
-## Repository
+## Code map
 
-`src/engine.rs` owns admission, queues and cancellation. `src/model.rs` translates provider formats. `src/providers.rs` manages the model catalog and `src/auth.rs` handles credentials. `src/tools.rs` implements file/process effects. `src/store.rs` owns JSONL journals and tree projections. `src/transport.rs` is the only local/SSH split. `src/desktop/` is the GPUI client; `src/main.rs` is the CLI. Black-box tests launch real hosts with temporary state and a deterministic local HTTP fixture.
+| Follow a request | Source |
+| --- | --- |
+| Desktop or CLI → local or SSH Host | [GPUI](src/desktop/) · [CLI](src/main.rs) · [Transport](src/transport.rs) · [Live sync](src/live_sync.rs) |
+| Personal agent → project session → temporary tasks | [Delegation](src/delegation.rs) · [Engine](src/engine.rs) · [Subagents](src/engine/subagents.rs) |
+| Journal → model input → provider | [Store](src/store.rs) · [Context](src/context.rs) · [Request formats](src/model.rs) · [Providers](src/providers.rs) |
+
+[Architecture](docs/architecture.md) · [Context checkpoints](docs/epochs.md) · [Runtime](docs/runtime.md) · [Themes](docs/themes.md) · [中文使用指南](docs/guide.zh.md)
 
 ## License
 
