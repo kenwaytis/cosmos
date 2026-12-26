@@ -106,6 +106,26 @@
           "description": "Tinted background; default selection source",
           "$ref": "#/$defs/layer"
         },
+        "accent.message": {
+          "description": "User message background",
+          "$ref": "#/$defs/solid"
+        },
+        "accent.on_message": {
+          "description": "User message foreground",
+          "$ref": "#/$defs/solid"
+        },
+        "accent.jump": {
+          "description": "Jump to latest background",
+          "$ref": "#/$defs/solid"
+        },
+        "accent.jump_hover": {
+          "description": "Jump to latest hover background",
+          "$ref": "#/$defs/solid"
+        },
+        "accent.on_jump": {
+          "description": "Jump label and icon",
+          "$ref": "#/$defs/solid"
+        },
         "interaction.hover": {
           "description": "Neutral control hover",
           "$ref": "#/$defs/layer"

@@ -198,7 +198,21 @@ impl Desk {
         let session = id.clone();
         let row_id = format!("{key}-{host}-{id}-{ix}");
         let bubble = key == "chat" || key.starts_with("chat-");
-        let style = bubble.then(|| chat::bubble_style(cx));
+        let style = bubble.then(|| {
+            let style = chat::bubble_style(cx);
+            if self.timeline.rows[ix]
+                .entry(self.data())
+                .is_some_and(|e| e.kind == "user")
+            {
+                let p = cx.ink();
+                style
+                    .with_foreground(p.accent.on_message)
+                    .with_link(p.message_link(p.text.link))
+                    .with_link_hover(p.message_link(p.text.link_hover))
+            } else {
+                style
+            }
+        });
         let configure = move |state: &Entity<gpui_base::TextViewState>| {
             let picture = move |uri: &SharedUri| {
                 Self::picture(

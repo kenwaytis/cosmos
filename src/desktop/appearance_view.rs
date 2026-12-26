@@ -237,7 +237,7 @@ impl Desk {
         let valid = self.valid_preview(v, cx);
         let saved = self.prefs.theme.choice(side).accent.clone();
         let mut palette = line().gap_1();
-        for (index, seed) in theme::PRESETS.iter().enumerate() {
+        for (index, seed) in theme::presets(side).iter().enumerate() {
             let c = theme::hex(seed).unwrap();
             palette = palette.child(
                 click(

@@ -4,22 +4,22 @@
   "name": "Cosmos Light",
   "appearance": "light",
   "colors": {
-    "surface.base": "#F3F2ED",
-    "surface.canvas": "#FDFCF9",
-    "surface.subtle": "#F3F2ED",
+    "surface.base": "#F4F4F4",
+    "surface.canvas": "#FCFCFC",
+    "surface.subtle": "#F1F1F1",
     "surface.input": "#FFFFFF",
     "surface.elevated": "#FFFFFF",
-    "foreground.primary": "#292C2C",
-    "foreground.secondary": "#60635E",
-    "border.default": "#E5E4DE",
-    "accent.fill": "#BA512D",
-    "accent.text": "#A74525",
-    "accent.subtle": "#F7E5D8",
+    "foreground.primary": "#202020",
+    "foreground.secondary": "#606060",
+    "border.default": "#E3E3E3",
+    "accent.fill": "#242424",
+    "accent.text": "#343434",
+    "accent.subtle": "#E6E6E6",
     "status.success": "#1B7356",
     "status.error": "#AA3230",
     "status.info": "#3567AC",
     "status.warning": "#88560C",
-    "interaction.hover": "#ECEBE5",
-    "accent.fill_hover": "#A64626"
+    "text.link": "#325FB3",
+    "border.focus": "#5478C6"
   }
 }

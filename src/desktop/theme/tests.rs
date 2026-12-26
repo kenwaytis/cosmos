@@ -134,7 +134,7 @@ fn every_builtin_and_personal_preset_is_readable() {
     let mut failures = vec![];
     for e in &reg.entries {
         assert!(e.warnings.is_empty());
-        for seed in std::iter::once(None).chain(PRESETS.into_iter().map(hex)) {
+        for seed in std::iter::once(None).chain(presets(e.spec.appearance).into_iter().map(hex)) {
             let ink = colors::resolve(&e.spec, seed);
             for warning in ink.diagnostics() {
                 failures.push(format!("{} {seed:?} {warning}", e.spec.id));
@@ -143,6 +143,31 @@ fn every_builtin_and_personal_preset_is_readable() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+#[test]
+fn chat_tints_follow_the_seed_and_keep_text_legible() {
+    for e in &Registry::bundled().entries {
+        let original = &e.original.accent;
+        for seed in presets(e.spec.appearance)
+            .into_iter()
+            .chain(["#000000", "#FFFFFF", "#FFFF00", "#0000FF"])
+        {
+            let ink = colors::resolve(&e.spec, hex(seed));
+            let a = ink.accent;
+            assert_ne!(a.message, original.message);
+            assert_ne!(a.jump, original.jump);
+            assert_ne!(a.jump, a.message);
+            assert_ne!(a.jump, a.jump_hover);
+            assert!(colors::contrast(a.on_message, a.message) >= 7.);
+            for link in [ink.text.link, ink.text.link_hover] {
+                assert!(colors::contrast(ink.message_link(link), a.message) >= 4.5);
+            }
+            for bg in [a.jump, a.jump_hover] {
+                assert!(colors::contrast(a.on_jump, bg) >= 4.5);
+            }
+        }
+    }
+}
+
 #[test]
 fn switching_modes_palettes_and_accents_has_no_history() {
     let reg = Registry::bundled();

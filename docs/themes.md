@@ -4,12 +4,16 @@
 
 [外观设置](themes/appearance.png) · [实时预览](themes/preview.png) · [JSON Schema](theme-v1.schema.json) · [真实窗口验收](verification.md#color-themes)
 
+![紫色强调色下的用户气泡与消息提醒：Linux GPUI 浅色和深色实机对照](themes/chat-accents.png)
+
+下方主题图库为旧版实机截图，最新配色以应用内预览为准。
+
 ![十二套主题，来自同一 Windows GPUI 工作区](themes/gallery.png)
 
 | 浅色实机截图 | 深色实机截图 |
 | --- | --- |
-| [Cosmos Light](themes/cosmos-light.png) · 暖中性 | [Cosmos Dark](themes/cosmos-dark.png) · 炭灰与陶橙 |
-| [Graphite](themes/graphite.png) · 石墨灰 | [Cosmos Midnight](themes/midnight.png) · 纯黑与银白 |
+| [Cosmos Light](themes/cosmos-light.png) · 中性白与炭黑 | [Cosmos Dark](themes/cosmos-dark.png) · 中性深灰与浅灰 |
+| [Graphite](themes/graphite.png) · 冷灰蓝 | [Cosmos Midnight](themes/midnight.png) · 纯黑与银白 |
 | [Parchment](themes/parchment.png) · 纸张与棕墨 | [Kiln](themes/kiln.png) · 暖炭与琥珀 |
 | [Cove](themes/cove.png) · 清浅青绿 | [Frost](themes/frost.png) · 低饱和冷蓝 |
 | [Dawn](themes/dawn.png) · 柔粉 | [Plum Velvet](themes/plum.png) · 梅紫 |
@@ -21,7 +25,7 @@
 - 新配置默认跟随系统。旧 `desktop.json` 的 `dark: true/false` 分别迁移到手动深色/浅色。在「外观模式」中可切换浅色、深色或跟随系统。
 - 点击「浅色主题」或「深色主题」。点击列表或按 ↑ / ↓ 预览；右侧面板不加遮罩，方便观察原有会话。色卡依次是作者的画布、主文字、主按钮和成功色。来源区分内置与本地。
 - 「保存」或 Enter 只更新正在编辑的模式对应的主题与强调色，不改变外观策略。编辑非当前模式时保存后会回到当前模式。「保存并立即使用」同时切换为相应的**手动**模式。Esc、关闭或取消不写入临时选择，恢复的是最新有效设置，不是旧截图。
-- 可点选预设或输入 `#RRGGBB`。浅、深各保存一个个人颜色种子，切换同模式主题时继续生效。「主题原色」暂时移除覆盖，可切回已保存的「个人颜色」比较。确认保存原色才真正清除对应覆盖。「恢复默认外观」重置两个模式的选择、强调色和外观策略，不删除文件。
+- 可点选中性（浅色用炭灰、深色用浅灰）、蓝、青、绿、黄、橙、粉、紫，或输入 `#RRGGBB`。浅、深各保存一个个人颜色种子，切换同模式主题时继续生效。「主题原色」暂时移除覆盖，可切回已保存的「个人颜色」比较。确认保存原色才真正清除对应覆盖。「恢复默认外观」重置两个模式的选择、强调色和外观策略，不删除文件。
 
 ## 制作、安装与分享
 
@@ -80,6 +84,11 @@
 | `accent.on_fill` | 主按钮上的文字、图标和启用的开关滑块。默认优选黑或白。 |
 | `accent.text` | 普通背景上的强调文字、Agent 名、Sweep 波峰。由填色校正明度。 |
 | `accent.subtle` **α** | 低强度强调背景。默认来自填色，作为普通选中背景的缺省来源。 |
+| `accent.message` | 用户气泡底色。由强调色与画布混合。 |
+| `accent.on_message` | 用户气泡正文。由正文与强调色混合，按气泡底色校正。 |
+| `accent.jump` | 跳到最新消息按钮的底色，比气泡更浓。 |
+| `accent.jump_hover` | 跳到最新消息按钮的悬停底色。 |
+| `accent.on_jump` | 跳到最新消息按钮的文字与箭头，同时校验普通和悬停背景。 |
 | `interaction.hover` **α** | 普通按钮、菜单和列表的悬停层。 |
 | `interaction.pressed` **α** | 一般可点击项的按下层。 |
 | `interaction.selected` **α** | 持久选中行。默认来自 `accent.subtle`。 |
@@ -107,6 +116,8 @@
 ## 推导、诊断与恢复
 
 解析顺序为 v1 基础锚点 → 画布与前景 → 表面和其他前景 → 强调色族 → 交互、文本及状态 → 内容和数据。每个角色优先采用合法的作者定义。基础锚点不读取上一个主题或最新的产品主题文件；新增可选字段必须提供默认值。表面混合使用 OKLab，色相和饱和度不变的明度搜索用线性化 sRGB 相对亮度评估。推理等级独立按顺序及稳定等级名取色，渐变、粒子、动效时间基准由 Cosmos 控制。
+
+用户消息和跳到最新消息按钮始终跟随当前强调色，助手正文仍用主题文字色。旧版已保存的个人色值不会被新预设替换。
 
 个人强调色不是逐字替换。它重新生成整个 `accent.*`，必要时调整按钮和文字明度。未独立定义的链接、焦点、选中项等随之重算；作者单独指定的 `text.link`、`interaction.selected` 等保留。若要让选中行跟随个人颜色，请省略该背景及其前景。恢复原色后重新使用文件里的完整定义。
 

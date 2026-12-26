@@ -21,7 +21,7 @@ ink! {
     surface: Surface { base, canvas, subtle, input, elevated },
     foreground: Foreground { primary, secondary, muted, disabled },
     border: Border { default, strong, focus },
-    accent: Accent { fill, fill_hover, fill_pressed, on_fill, text, subtle },
+    accent: Accent { fill, fill_hover, fill_pressed, on_fill, text, subtle, message, on_message, jump, jump_hover, on_jump },
     interaction: Interaction { hover, pressed, selected, selected_foreground },
     text: Text { link, link_hover, selection, caret },
     status: Status { success, warning, error, info, running, waiting, error_background },
@@ -70,6 +70,10 @@ impl Effort {
     }
 }
 impl Ink {
+    pub fn message_link(&self, color: Hsla) -> Hsla {
+        legible(color, &[self.accent.message], 4.55)
+    }
+
     pub fn on_error(&self) -> Hsla {
         if contrast(white(), self.status.error) >= 3.0 {
             white()
@@ -233,7 +237,29 @@ pub fn resolve(spec: &Spec, seed: Option<Hsla>) -> Ink {
         };
         legible(mix(fill, toward, amount), &[on_fill], 4.52)
     };
+    // Opaque tints keep the floating control legible even over scrolling code.
+    // Preserve bright seed hues independently of the solid button's contrast correction.
+    let source = seed.filter(|&s| contrast(s, canvas) >= 1.5).unwrap_or(fill);
+    // Charcoal on a light canvas needs less pigment than a chromatic seed.
+    let tint_weight = if dark {
+        0.16
+    } else {
+        0.08 + 0.055 * (source.s * 2.).min(1.)
+    };
+    let soft = |amount| over(source.alpha(amount), canvas);
+    let message = authored("accent.message", soft(tint_weight));
+    let jump = authored("accent.jump", soft(tint_weight + 0.09));
+    let jump_hover = authored("accent.jump_hover", mix(jump, source, 0.09));
+    let ink = |weight| mix(foreground.primary, fill, weight);
     let accent = Accent {
+        message,
+        on_message: authored("accent.on_message", legible(ink(0.24), &[message], 7.)),
+        jump,
+        jump_hover,
+        on_jump: authored(
+            "accent.on_jump",
+            legible(ink(0.52), &[jump, jump_hover], 4.55),
+        ),
         fill,
         on_fill,
         fill_hover: authored("accent.fill_hover", button_state(0.09)),
@@ -385,6 +411,18 @@ impl Ink {
         }
         check("border.focus", self.border.focus, &bg, 3.);
         check("text.caret", self.text.caret, &bg, 3.);
+        check(
+            "accent.on_message",
+            self.accent.on_message,
+            &[self.accent.message],
+            4.5,
+        );
+        check(
+            "accent.on_jump",
+            self.accent.on_jump,
+            &[self.accent.jump, self.accent.jump_hover],
+            4.5,
+        );
         check(
             "accent.on_fill",
             self.accent.on_fill,

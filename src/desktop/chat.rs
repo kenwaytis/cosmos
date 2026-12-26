@@ -275,8 +275,9 @@ impl Desk {
                     .h(px(32.))
                     .min_w(px(32.))
                     .rounded_full()
-                    .bg(p.accent.fill)
-                    .text_color(p.accent.on_fill)
+                    .bg(p.accent.jump)
+                    .hover(|d| d.bg(p.accent.jump_hover))
+                    .text_color(p.accent.on_jump)
                     .when(count > 0, |d| {
                         let text = if count == 1 {
                             tr("1 message").to_owned()
@@ -1014,7 +1015,8 @@ impl Desk {
                 d.rounded(px(15.))
                     .px(px(18.))
                     .py(px(13.))
-                    .bg(p.surface.subtle)
+                    .bg(p.accent.message)
+                    .text_color(p.accent.on_message)
             })
             .text_size(px(15.))
             .line_height(px(25.))

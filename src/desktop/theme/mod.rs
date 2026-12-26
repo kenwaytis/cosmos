@@ -285,6 +285,12 @@ pub fn preferences<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Preferences
         serde_json::from_value(data).unwrap_or_default()
     })
 }
-pub const PRESETS: [&str; 7] = [
-    "#BA512D", "#CC496C", "#A169CE", "#5177D7", "#188BA2", "#31916C", "#D69C33",
-];
+pub fn presets(side: Appearance) -> [&'static str; 8] {
+    let neutral = match side {
+        Appearance::Light => "#373737",
+        Appearance::Dark => "#DEDEDE",
+    };
+    [
+        neutral, "#4578CC", "#36A6B4", "#58AD70", "#EDBF52", "#EA8749", "#E779A6", "#8658D8",
+    ]
+}
